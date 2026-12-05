@@ -1607,9 +1607,9 @@ input[type="range"]::-webkit-slider-thumb {
 #hud.mode-compact .hud-hotbar,
 #hud.mode-compact .hud-actions { display: none; }
 #hud.mode-immersive .hud-quest,
-#hud.mode-immersive .hud-hotbar,
-#hud.mode-immersive .hud-actions,
-#hud.mode-immersive .hud-icons { display: none; }
+#hud.mode-immersive .hud-hotbar { display: none; }
+/* 沉浸模式只收起功能图标，保留「HUD 模式」入口，否则回不去完整模式 */
+#hud.mode-immersive .hud-icons > button:not(#btnHudMode) { display: none; }
 
 
 /* ============================================================

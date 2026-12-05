@@ -1120,85 +1120,6 @@ function bindLayoutEditorControls(): void {
   });
 }
 
-function bindLayoutDrag(): void {
-  const hudEl = document.getElementById('hud');
-  if (!hudEl) return;
-
-  let dragging: { key: string; pointerId: number; startX: number; startY: number; baseX: number; baseY: number } | null = null;
-  let pinch: { key: string; startScale: number; startDist: number } | null = null;
-  const pointers = new Map<number, { x: number; y: number }>();
-
-  hudEl.addEventListener('pointerdown', (event) => {
-    if (!layoutEditing) return;
-    const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-drag]');
-    if (!target) return;
-
-    const key = target.dataset.drag;
-    if (!key) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-
-    if (pointers.size === 2) {
-      const [a, b] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
-      pinch = {
-        key,
-        startScale: layout[key]?.scale ?? 1,
-        startDist: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)),
-      };
-      return;
-    }
-
-    dragging = {
-      key,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      baseX: layout[key]?.x ?? 0.5,
-      baseY: layout[key]?.y ?? 0.5,
-    };
-    target.setPointerCapture?.(event.pointerId);
-  }, true);
-
-  hudEl.addEventListener('pointermove', (event) => {
-    if (!layoutEditing) return;
-    if (pointers.has(event.pointerId)) {
-      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    }
-
-    if (pinch && pointers.size >= 2) {
-      const [a, b] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
-      const dist = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
-      const next = Math.max(0.7, Math.min(1.6, pinch.startScale * (dist / pinch.startDist)));
-      if (layout[pinch.key]) {
-        layout[pinch.key]!.scale = next;
-        applyLayout(layout);
-      }
-      return;
-    }
-
-    if (!dragging || event.pointerId !== dragging.pointerId) return;
-    const width = window.innerWidth || 1;
-    const height = window.innerHeight || 1;
-    const nextX = dragging.baseX + (event.clientX - dragging.startX) / width;
-    const nextY = dragging.baseY + (event.clientY - dragging.startY) / height;
-
-    const item = layout[dragging.key];
-    if (!item) return;
-    item.x = Math.max(0.04, Math.min(0.96, nextX));
-    item.y = Math.max(0.06, Math.min(0.94, nextY));
-    applyLayout(layout);
-  }, true);
-
-  const endDrag = (event: PointerEvent): void => {
-    pointers.delete(event.pointerId);
-    if (pointers.size < 2) pinch = null;
-    if (dragging && event.pointerId === dragging.pointerId) dragging = null;
-  };
-  hudEl.addEventListener('pointerup', endDrag, true);
-  hudEl.addEventListener('pointercancel', endDrag, true);
-}
 
 // ---- HUD 三模式 ----
 type HudMode = 'full' | 'compact' | 'immersive';
@@ -1353,7 +1274,7 @@ let editingSaveId: string | null = null;
  * 现在只有一个入口 showScreen / 一个出口 closeOverlay。
  */
 const ALL_SCREENS = [
-  'menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits', 'layoutEditor',
+  'menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits', 'layoutEditor', 'archive',
 ] as const;
 type ScreenName = (typeof ALL_SCREENS)[number] | 'none';
 
@@ -1378,6 +1299,9 @@ function closeOverlay(): void {
       return;
     case 'layoutEditor':
       closeLayoutEditor(false);
+      return;
+    case 'archive':
+      closeArchive();
       return;
     case 'confirm':
     case 'saveForm':
@@ -1802,17 +1726,18 @@ function bindSidebar(): void {
 }
 
 function openArchive(): void {
-  const panel = document.getElementById('archive');
-  if (!panel) return;
+  if (!document.getElementById('archive')) return;
   paused = true;
-  hud.classList.add('hidden');
-  panel.classList.remove('hidden');
+  showScreen('archive');
 }
 
 function closeArchive(): void {
-  document.getElementById('archive')?.classList.add('hidden');
-  hud.classList.remove('hidden');
-  paused = false;
+  if (running) {
+    paused = false;
+    showScreen('none');
+  } else {
+    showScreen('menu');
+  }
 }
 
 // ---- 设置页 ----
@@ -2213,7 +2138,6 @@ try {
     closeHudPanel();
   });
   bindSaveScreens();
-  bindLayoutDrag();
   bindLayoutEditorControls();
 
   applyHudMode(hudMode);
