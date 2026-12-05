@@ -1,41 +1,65 @@
 import {
-  BoxGeometry,
-  BufferGeometry,
-  CapsuleGeometry,
-  CylinderGeometry,
+  CatmullRomCurve3,
   Group,
+  IcosahedronGeometry,
   Mesh,
   MeshBasicMaterial,
-  SphereGeometry,
+  TubeGeometry,
+  Vector3,
+  type BufferGeometry,
   type Material,
 } from 'three';
 
 /**
- * Bacteria —— Level 0 里那种瘦长人形实体。
+ * Bacteria —— 后室经典形态：**一团会走路的黑色纤维**。
  *
- * 特征（参考《逃离后室》里那只）：
- * - 两米多高、极度瘦长，比例不对
- * - 没有脸，头是一个光滑的椭球
- * - 手臂过长，垂到膝盖以下
- * - 走路时身体左右晃、手臂大幅摆动
- * - 追人时整个身体前倾，手臂张开
+ * 参考设定图：
+ * - 没有实心躯干，全身由细长的丝状物构成
+ * - 头是几块不规则的黑色团块，像烧焦的木头
+ * - 四肢是垂下来的细线，末端分叉成爪
+ * - 极高、极瘦，比例完全不对
+ *
+ * 实现：用 TubeGeometry 沿 CatmullRomCurve3 生成 30 余根丝线，
+ * 每根 8 段 × 4 径向，总计约 2000 三角面，很轻。
  */
 
-const SKIN_COLOR = 0x1b1b22;
-const RIM_COLOR = 0x463c2a;
+const STRAND_COLOR = 0x040406;
+const CLUMP_COLOR = 0x08080b;
 
-interface Limb {
-  root: Group;
-  upper: Mesh;
-  joint: Group;
-  lower: Mesh;
-  phase: number;
+interface Strand {
+  readonly mesh: Mesh;
+  /** 摆动相位 */
+  readonly phase: number;
+  /** 摆动幅度 */
+  readonly amp: number;
 }
 
 export interface BacteriaModel {
   readonly group: Group;
   update(dt: number, speed: number, chasing: boolean): void;
   dispose(): void;
+}
+
+/** 生成一条带扰动的丝线 */
+function makeStrand(
+  from: Vector3,
+  to: Vector3,
+  seed: number,
+  radius: number,
+): BufferGeometry {
+  const mid = from.clone().add(to).multiplyScalar(0.5);
+  // 横向扰动，让线不是笔直的
+  const jitter = (n: number): number => {
+    const h = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453;
+    return (h - Math.floor(h) - 0.5) * 0.16;
+  };
+
+  const p1 = from.clone().lerp(to, 0.28).add(new Vector3(jitter(1), jitter(2), jitter(3)));
+  const p2 = mid.clone().add(new Vector3(jitter(4) * 1.6, jitter(5) * 1.6, jitter(6) * 1.6));
+  const p3 = from.clone().lerp(to, 0.72).add(new Vector3(jitter(7), jitter(8), jitter(9)));
+
+  const curve = new CatmullRomCurve3([from, p1, p2, p3, to], false, 'catmullrom', 0.4);
+  return new TubeGeometry(curve, 8, radius, 4, false);
 }
 
 export function createBacteria(): BacteriaModel {
@@ -45,118 +69,155 @@ export function createBacteria(): BacteriaModel {
     return item;
   };
 
-  const skin = track(new MeshBasicMaterial({ color: SKIN_COLOR }));
-  const rim = track(
-    new MeshBasicMaterial({ color: RIM_COLOR, transparent: true, opacity: 0.55, side: 1 }),
-  );
+  const strandMat = track(new MeshBasicMaterial({ color: STRAND_COLOR }));
+  const clumpMat = track(new MeshBasicMaterial({ color: CLUMP_COLOR }));
 
   const root = new Group();
-  const hips = new Group();
-  hips.position.y = 1.02;
-  root.add(hips);
+  const core = new Group();
+  root.add(core);
 
-  // ---- 躯干：极细的胶囊，略微驼背 ----
-  const torsoGeo = track(new CapsuleGeometry(0.155, 0.66, 4, 8));
-  const torso = new Mesh(torsoGeo, skin);
-  torso.position.y = 0.44;
-  hips.add(torso);
+  const strands: Strand[] = [];
+  const addStrand = (
+    from: Vector3,
+    to: Vector3,
+    seed: number,
+    radius: number,
+    parent: Group,
+  ): void => {
+    const geo = track(makeStrand(from, to, seed, radius));
+    const mesh = new Mesh(geo, strandMat);
+    parent.add(mesh);
+    strands.push({ mesh, phase: seed * 1.7, amp: radius * 6 });
+  };
 
-  const shellGeo = track(new CapsuleGeometry(0.19, 0.72, 4, 8));
-  const shell = new Mesh(shellGeo, rim);
-  shell.position.copy(torso.position);
-  hips.add(shell);
-
-  // 骨盆
-  const pelvisGeo = track(new SphereGeometry(0.19, 8, 6));
-  const pelvis = new Mesh(pelvisGeo, skin);
-  pelvis.scale.set(1.1, 0.7, 0.9);
-  hips.add(pelvis);
-
-  // ---- 头：光滑椭球，没有五官 ----
+  // ---- 头部：几团不规则的黑色块 ----
   const headPivot = new Group();
-  headPivot.position.set(0, 0.88, 0);
-  hips.add(headPivot);
+  headPivot.position.set(0, 2.02, 0);
+  core.add(headPivot);
 
-  const neckGeo = track(new CylinderGeometry(0.06, 0.075, 0.1, 6));
-  const neck = new Mesh(neckGeo, skin);
-  neck.position.y = 0.02;
-  headPivot.add(neck);
+  const clumpSpecs: Array<[number, number, number, number, number]> = [
+    [0, 0, 0, 0.2, 0],
+    [-0.12, 0.1, 0.04, 0.15, 1.4],
+    [0.13, 0.06, -0.03, 0.16, 2.6],
+    [0.02, 0.16, 0.08, 0.12, 3.9],
+  ];
 
-  // 头：明显偏大的光滑椭球（设定图里最关键的特征）
-  const headGeo = track(new SphereGeometry(0.255, 14, 12));
-  const head = new Mesh(headGeo, skin);
-  head.scale.set(0.82, 1.18, 0.86);
-  head.position.set(0, 0.28, -0.02);
-  headPivot.add(head);
-
-  const headShellGeo = track(new SphereGeometry(0.278, 14, 12));
-  const headShell = new Mesh(headShellGeo, rim);
-  headShell.scale.set(0.82, 1.18, 0.86);
-  headShell.position.copy(head.position);
-  headPivot.add(headShell);
-
-  // ---- 手臂：两节，长到膝盖以下 ----
-  const upperArmGeo = track(new CylinderGeometry(0.05, 0.04, 0.7, 6));
-  const foreArmGeo = track(new CylinderGeometry(0.038, 0.026, 0.78, 6));
-  const fingerGeo = track(new CylinderGeometry(0.011, 0.007, 0.26, 5));
-
-  const arms: Limb[] = [];
-  for (const side of [-1, 1] as const) {
-    const shoulder = new Group();
-    shoulder.position.set(side * 0.2, 0.72, 0);
-    hips.add(shoulder);
-
-    const upper = new Mesh(upperArmGeo, skin);
-    upper.position.y = -0.34;
-    shoulder.add(upper);
-
-    const elbow = new Group();
-    elbow.position.y = -0.7;
-    shoulder.add(elbow);
-
-    const lower = new Mesh(foreArmGeo, skin);
-    lower.position.y = -0.38;
-    elbow.add(lower);
-
-    // 三根垂下来的细长手指
-    for (let f = -1; f <= 1; f += 1) {
-      const finger = new Mesh(fingerGeo, skin);
-      finger.position.set(f * 0.026, -0.9, 0.02);
-      finger.rotation.z = f * 0.12;
-      elbow.add(finger);
-    }
-
-    arms.push({ root: shoulder, upper, joint: elbow, lower, phase: side > 0 ? Math.PI : 0 });
+  for (const [x, y, z, size, rot] of clumpSpecs) {
+    const geo = track(new IcosahedronGeometry(size, 0));
+    const clump = new Mesh(geo, clumpMat);
+    clump.position.set(x, y, z);
+    clump.rotation.set(rot, rot * 1.7, rot * 0.6);
+    clump.scale.set(1, 1.25, 1.1);
+    headPivot.add(clump);
   }
 
-  // ---- 腿：两节，细长 ----
-  const thighGeo = track(new CylinderGeometry(0.075, 0.055, 0.54, 6));
-  const shinGeo = track(new CylinderGeometry(0.05, 0.035, 0.52, 6));
-  const footGeo = track(new BoxGeometry(0.1, 0.06, 0.22));
+  // ---- 躯干：6 根丝线从颈部垂到腰，没有实心体 ----
+  const hipY = 1.06;
+  for (let i = 0; i < 6; i += 1) {
+    const angle = (i / 6) * Math.PI * 2;
+    const rTop = 0.07;
+    const rBottom = 0.1;
+    addStrand(
+      new Vector3(Math.cos(angle) * rTop, 1.86, Math.sin(angle) * rTop),
+      new Vector3(Math.cos(angle) * rBottom, hipY, Math.sin(angle) * rBottom),
+      i + 1,
+      0.018,
+      core,
+    );
+  }
 
-  const legs: Limb[] = [];
+  // 腰部横向的几根，把丝线束起来
+  for (let i = 0; i < 3; i += 1) {
+    addStrand(
+      new Vector3(-0.09, hipY + i * 0.06, 0),
+      new Vector3(0.09, hipY + i * 0.06 + 0.02, 0.02),
+      20 + i,
+      0.014,
+      core,
+    );
+  }
+
+  // ---- 手臂：每侧 4 根，垂到膝盖以下，末端分叉 ----
+  const arms: Group[] = [];
+  for (const side of [-1, 1] as const) {
+    const shoulder = new Group();
+    shoulder.position.set(side * 0.14, 1.8, 0);
+    core.add(shoulder);
+    arms.push(shoulder);
+
+    const elbow = new Vector3(side * 0.34, 1.22, 0.04);
+    for (let i = 0; i < 4; i += 1) {
+      const offset = (i - 1.5) * 0.035;
+      addStrand(
+        new Vector3(offset, 0, offset * 0.5),
+        elbow.clone().add(new Vector3(offset * 2, 0, offset)),
+        side * 10 + i,
+        0.015,
+        shoulder,
+      );
+    }
+
+    // 小臂：从肘往下再垂 0.5 米，分叉三根手指
+    const wrist = new Vector3(side * 0.36, 0.62, 0.08);
+    const fore = new Group();
+    fore.position.copy(elbow);
+    shoulder.add(fore);
+
+    for (let i = 0; i < 3; i += 1) {
+      const spread = (i - 1) * 0.06;
+      addStrand(
+        new Vector3(spread, 0, 0),
+        wrist.clone().sub(elbow).add(new Vector3(spread * 2.4, 0, spread)),
+        side * 20 + i,
+        0.013,
+        fore,
+      );
+      // 指尖再分一根，做出"爪"的感觉
+      addStrand(
+        wrist.clone().sub(elbow).add(new Vector3(spread * 2.4, 0, spread)),
+        wrist.clone().sub(elbow).add(new Vector3(spread * 3.6, -0.26, spread * 1.6)),
+        side * 30 + i,
+        0.009,
+        fore,
+      );
+    }
+  }
+
+  // ---- 腿：每侧 4 根，膝盖处收束 ----
+  const legs: Group[] = [];
   for (const side of [-1, 1] as const) {
     const hip = new Group();
-    hip.position.set(side * 0.12, 0, 0);
-    hips.add(hip);
+    hip.position.set(side * 0.08, hipY, 0);
+    core.add(hip);
+    legs.push(hip);
 
-    const upper = new Mesh(thighGeo, skin);
-    upper.position.y = -0.26;
-    hip.add(upper);
+    const knee = new Vector3(side * 0.12, 0.58, 0.02);
+    for (let i = 0; i < 4; i += 1) {
+      const offset = (i - 1.5) * 0.03;
+      addStrand(
+        new Vector3(offset, 0, offset),
+        knee.clone().add(new Vector3(offset * 1.8, 0, offset)),
+        side * 40 + i,
+        0.016,
+        hip,
+      );
+    }
 
-    const knee = new Group();
-    knee.position.y = -0.54;
-    hip.add(knee);
+    const ankle = new Vector3(side * 0.14, 0.04, 0.06);
+    const shin = new Group();
+    shin.position.copy(knee);
+    hip.add(shin);
 
-    const lower = new Mesh(shinGeo, skin);
-    lower.position.y = -0.26;
-    knee.add(lower);
-
-    const foot = new Mesh(footGeo, skin);
-    foot.position.set(0, -0.54, 0.06);
-    knee.add(foot);
-
-    legs.push({ root: hip, upper, joint: knee, lower, phase: side > 0 ? Math.PI : 0 });
+    for (let i = 0; i < 3; i += 1) {
+      const spread = (i - 1) * 0.05;
+      addStrand(
+        new Vector3(spread, 0, 0),
+        ankle.clone().sub(knee).add(new Vector3(spread * 2, 0, spread)),
+        side * 50 + i,
+        0.013,
+        shin,
+      );
+    }
   }
 
   let phase = 0;
@@ -164,35 +225,40 @@ export function createBacteria(): BacteriaModel {
   return {
     group: root,
     update(dt: number, speed: number, chasing: boolean) {
-      const rate = chasing ? 10.5 : 5.5;
-      phase += dt * rate * Math.max(0.3, Math.min(1.5, speed / 3));
+      const rate = chasing ? 9 : 4.2;
+      phase += dt * rate * Math.max(0.3, Math.min(1.6, speed / 3));
 
-      const swing = Math.min(0.95, 0.25 + speed * 0.12);
+      const swing = Math.min(0.85, 0.2 + speed * 0.1);
 
-      // 腿交替
-      for (const leg of legs) {
-        const s = Math.sin(phase + leg.phase);
-        leg.root.rotation.x = s * swing * 0.55;
-        leg.joint.rotation.x = Math.max(0, Math.cos(phase + leg.phase)) * swing * 0.9;
+      // 腿前后摆
+      legs.forEach((leg, index) => {
+        const dir = index === 0 ? 1 : -1;
+        leg.rotation.x = Math.sin(phase * dir) * swing * 0.5;
+      });
+
+      // 手臂反相，追逐时张开
+      arms.forEach((arm, index) => {
+        const dir = index === 0 ? -1 : 1;
+        arm.rotation.x = chasing
+          ? -0.7 + Math.sin(phase * dir) * 0.2
+          : Math.sin(phase * dir) * swing * 0.8;
+        arm.rotation.z = chasing ? 0.5 * dir : 0.08 * dir;
+      });
+
+      // 整体：左右晃 + 上下起伏 + 追逐时前倾
+      core.rotation.z = Math.sin(phase) * (chasing ? 0.025 : 0.06);
+      core.position.y = Math.abs(Math.cos(phase)) * 0.03;
+      core.rotation.x = chasing ? 0.34 : 0.1;
+
+      // 头部轻点，并让几团黑块缓慢自转，制造"活着"的感觉
+      headPivot.rotation.x = Math.sin(phase * 2) * 0.04 - (chasing ? 0.2 : 0.06);
+      headPivot.rotation.y = Math.sin(phase * 0.6) * 0.12;
+
+      // 丝线微抖：靠每根 mesh 的整体缩放做出呼吸感（不碰顶点，保持性能）
+      for (const strand of strands) {
+        const breathe = 1 + Math.sin(phase * 0.8 + strand.phase) * 0.015;
+        strand.mesh.scale.set(breathe, 1, breathe);
       }
-
-      // 手臂反相，摆动更大
-      for (const arm of arms) {
-        const s = Math.sin(phase + arm.phase);
-        arm.root.rotation.x = chasing ? -0.9 + s * 0.25 : s * swing * 0.9;
-        arm.root.rotation.z = chasing ? 0.55 : 0.12;
-        arm.joint.rotation.x = chasing ? 0.3 : Math.max(0, -s) * 0.7;
-      }
-
-      // 躯干：左右晃 + 上下起伏；追逐时前倾
-      const sway = Math.sin(phase) * (chasing ? 0.03 : 0.08);
-      hips.rotation.z = sway;
-      hips.position.y = 1.02 + Math.abs(Math.cos(phase)) * 0.035;
-      torso.rotation.x = chasing ? 0.42 : 0.12;
-
-      // 头随步态轻点
-      headPivot.rotation.x = Math.sin(phase * 2) * 0.05 - (chasing ? 0.22 : 0.08);
-      headPivot.rotation.z = -sway * 0.6;
     },
     dispose() {
       for (const item of disposables) item.dispose();

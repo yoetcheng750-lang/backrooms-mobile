@@ -258,6 +258,9 @@ async function begin(): Promise<void> {
   const world = initializedWorld;
   void renderer;
 
+  // 进入游戏后连续校正几次尺寸，修「要切前后台才恢复比例」
+  [0, 60, 200, 600].forEach((delay) => window.setTimeout(() => resize(), delay));
+
   // ---- 注册关卡交互 ----
   const setProp = (id: string, state: 'idle' | 'active' | 'open'): void => {
     propState.set(id, state);
@@ -453,7 +456,7 @@ async function begin(): Promise<void> {
     window.setTimeout(() => {
       levelCard.classList.remove('show');
       window.setTimeout(() => levelCard.classList.add('hidden'), 900);
-    }, 2400);
+    }, 1500);
   }
 
   hud.classList.remove('hidden');
@@ -562,6 +565,7 @@ async function begin(): Promise<void> {
           yaw,
           sprint: input.state.sprint || forceRun,
           crouch: crouching,
+          freeRun: entity.mode === 'chase' || entity.mode === 'grab',
         }, dt);
 
         // 蹲着几乎没声，跑动最响
@@ -880,6 +884,13 @@ document.addEventListener('pointerup', (event) => {
 
 // ---- 退出到主菜单 ----
 function quitToMenu(): void {
+  // 回主菜单时务必关掉设置面板，避免残留遮罩
+  inGameSettings = false;
+  paused = false;
+  document.getElementById('settings')?.classList.add('hidden');
+  document.getElementById('archive')?.classList.add('hidden');
+  document.getElementById('levelCard')?.classList.add('hidden');
+  document.getElementById('deathFlash')?.classList.remove('on');
   const stop = stopCurrent;
   stopCurrent = null;
   if (stop) stop();
@@ -980,6 +991,18 @@ try {
   bindSettings();
   startMenuScene();
   bindUiSounds();
+
+  // 冷启动首帧尺寸可能不准：校正菜单画布
+  [0, 80, 300, 800].forEach((delay) => {
+    window.setTimeout(() => {
+      const c = document.getElementById('menuCanvas') as HTMLCanvasElement | null;
+      if (c) menuScene?.resize(c.clientWidth || window.innerWidth, c.clientHeight || window.innerHeight);
+    }, delay);
+  });
+  window.visualViewport?.addEventListener('resize', () => {
+    const c = document.getElementById('menuCanvas') as HTMLCanvasElement | null;
+    if (c) menuScene?.resize(c.clientWidth || window.innerWidth, c.clientHeight || window.innerHeight);
+  });
   bindSidebar();
   document.getElementById('btnCloseArchive')?.addEventListener('pointerup', (event) => {
     event.preventDefault();

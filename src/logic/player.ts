@@ -49,6 +49,8 @@ export interface PlayerInput {
   readonly yaw: number;
   readonly sprint: boolean;
   readonly crouch?: boolean;
+  /** 被实体追逐时不消耗体力（逃命不惩罚） */
+  readonly freeRun?: boolean;
 }
 
 export interface PlayerState {
@@ -248,8 +250,10 @@ export function stepPlayer(
   state.crouching = mode === 'crouch';
 
   // 体力：跑掉、快走微掉、走和站回；耗尽强制降档
+  // 被追逐时（freeRun）不掉体力：逃命不该被惩罚
   state.fatigue = Math.max(0, state.fatigue - dt);
-  if (mode === 'run') {
+  if (state.fatigue > 0 && input.freeRun) state.fatigue = 0;
+  if (mode === 'run' && !input.freeRun) {
     state.stamina -= config.staminaRun * dt;
     if (state.stamina <= 0) {
       state.stamina = 0;

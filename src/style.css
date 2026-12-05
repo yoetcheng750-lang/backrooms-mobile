@@ -547,3 +547,24 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* 任务面板里未解锁的步骤 */
 .hud-quest li.locked { opacity: .38; }
+
+/* 交互键：右侧中部（右手拇指自然位置） */
+.hud-interact {
+  position: absolute;
+  right: max(22px, env(safe-area-inset-right));
+  top: 50%; transform: translateY(-50%);
+  width: 74px; height: 74px; border-radius: 50%;
+  border: 1px solid rgba(216, 178, 74, .35);
+  background: radial-gradient(circle at 50% 45%, rgba(34, 30, 20, .75), rgba(10, 9, 6, .5));
+  font: inherit; font-size: 12px; letter-spacing: 1px;
+  color: rgba(232, 226, 204, .7);
+  pointer-events: auto;
+}
+.hud-interact.on {
+  border-color: rgba(242, 193, 78, .95);
+  background: radial-gradient(circle at 50% 45%, rgba(96, 78, 30, .9), rgba(26, 21, 10, .65));
+  color: #fff2cc;
+  box-shadow: 0 0 22px rgba(242, 193, 78, .35);
+}
+/* 动作键改 1 列 3 行，给交互键让位 */
+.hud-actions { grid-template-columns: 62px; }
