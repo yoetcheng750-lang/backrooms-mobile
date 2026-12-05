@@ -10,6 +10,8 @@ export interface InputSource {
   readonly state: PlayerInput;
   /** 消费拖动产生的视角增量（弧度），调用方取走后清零 */
   takeLook(): LookDelta;
+  reset(): void;
+  setSensitivity(value: number): void;
   dispose(): void;
 }
 
@@ -19,6 +21,7 @@ const STICK_TRAVEL = 44; // 手柄可移动半径（px）
 export interface InputOptions {
   /** 1.0 = 默认灵敏度 */
   sensitivity?: number;
+  enabled?: () => boolean;
 }
 
 interface MutableInput {
@@ -36,7 +39,7 @@ interface MutableInput {
  * - 键盘：WASD / 方向键，Shift 冲刺
  */
 export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {}): InputSource {
-  const lookSensitivity = BASE_SENSITIVITY * (options.sensitivity ?? 1);
+  let lookSensitivity = BASE_SENSITIVITY * (options.sensitivity ?? 1);
   const stick = document.getElementById('stick');
   const knob = document.getElementById('stickKnob');
 
@@ -45,6 +48,8 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   let stickId: number | null = null;
   let stickCenterX = 0;
   let stickCenterY = 0;
+  let stickScale = 1;
+  let stickTravel = STICK_TRAVEL;
   let stickForward = 0;
   let stickStrafe = 0;
 
@@ -91,12 +96,14 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
 
   // ---- 摇杆 ----
   const onStickDown = (event: PointerEvent): void => {
+    if (stickId !== null || !stick || options.enabled?.() === false) return;
     event.preventDefault();
-    if (stickId !== null || !stick) return;
     stickId = event.pointerId;
     const rect = stick.getBoundingClientRect();
     stickCenterX = rect.left + rect.width / 2;
     stickCenterY = rect.top + rect.height / 2;
+    stickScale = rect.width / (stick.offsetWidth || 1) || 1;
+    stickTravel = rect.width * 0.32 || STICK_TRAVEL;
     stick.onpointermove = onStickMove;
     stick.onpointerup = onStickUp;
     stick.onpointercancel = onStickUp;
@@ -110,13 +117,13 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     let dx = event.clientX - stickCenterX;
     let dy = event.clientY - stickCenterY;
     const distance = Math.hypot(dx, dy);
-    if (distance > STICK_TRAVEL) {
-      dx = (dx / distance) * STICK_TRAVEL;
-      dy = (dy / distance) * STICK_TRAVEL;
+    if (distance > stickTravel) {
+      dx = (dx / distance) * stickTravel;
+      dy = (dy / distance) * stickTravel;
     }
-    setKnob(dx, dy);
-    stickStrafe = dx / STICK_TRAVEL;
-    stickForward = -dy / STICK_TRAVEL; // 向上推 = 前进
+    setKnob(dx / stickScale, dy / stickScale);
+    stickStrafe = dx / stickTravel;
+    stickForward = -dy / stickTravel; // 向上推 = 前进
     syncFromStick();
   };
 
@@ -134,7 +141,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
 
   // ---- 右侧拖动转头 ----
   const onCanvasDown = (event: PointerEvent): void => {
-    if (event.clientX < canvas.clientWidth * 0.38) return;
+    if (options.enabled?.() === false || event.clientX < canvas.clientWidth * 0.38) return;
     if (lookId !== null) return;
     lookId = event.pointerId;
     lookLastX = event.clientX;
@@ -159,6 +166,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
 
   // ---- 键盘 ----
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (options.enabled?.() === false) return;
     keys.add(event.code);
     syncFromKeys();
   };
@@ -167,16 +175,35 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     syncFromKeys();
   };
 
+  function reset(): void {
+    const oldStick = stickId;
+    const oldLook = lookId;
+    stickId = null;
+    lookId = null;
+    if (oldStick !== null && stick?.hasPointerCapture(oldStick)) stick.releasePointerCapture(oldStick);
+    if (oldLook !== null && canvas.hasPointerCapture(oldLook)) canvas.releasePointerCapture(oldLook);
+    stickStrafe = 0;
+    stickForward = 0;
+    yawDelta = 0;
+    pitchDelta = 0;
+    keys.clear();
+    setKnob(0, 0);
+    syncFromStick();
+  }
+
   const preventDefault = (event: Event): void => event.preventDefault();
 
   if (stick) {
     stick.addEventListener('pointerdown', onStickDown);
     stick.addEventListener('contextmenu', preventDefault);
+    stick.addEventListener('lostpointercapture', onStickUp);
   }
   canvas.addEventListener('pointerdown', onCanvasDown);
   canvas.addEventListener('pointermove', onCanvasMove);
   canvas.addEventListener('pointerup', onCanvasUp);
   canvas.addEventListener('pointercancel', onCanvasUp);
+  canvas.addEventListener('lostpointercapture', onCanvasUp);
+  window.addEventListener('blur', reset);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
 
@@ -190,10 +217,14 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
       pitchDelta = 0;
       return value;
     },
+    reset,
+    setSensitivity(value) { lookSensitivity = BASE_SENSITIVITY * value; },
     dispose() {
+      reset();
       if (stick) {
         stick.removeEventListener('pointerdown', onStickDown);
         stick.removeEventListener('contextmenu', preventDefault);
+        stick.removeEventListener('lostpointercapture', onStickUp);
         stick.onpointermove = null;
         stick.onpointerup = null;
         stick.onpointercancel = null;
@@ -202,6 +233,8 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
       canvas.removeEventListener('pointermove', onCanvasMove);
       canvas.removeEventListener('pointerup', onCanvasUp);
       canvas.removeEventListener('pointercancel', onCanvasUp);
+      canvas.removeEventListener('lostpointercapture', onCanvasUp);
+      window.removeEventListener('blur', reset);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     },

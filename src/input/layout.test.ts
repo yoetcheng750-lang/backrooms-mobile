@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_LAYOUT, LAYOUT_KEY, inspectLayout, loadLayout, resetLayout, saveLayout,
+  DEFAULT_LAYOUT, LAYOUT_KEY, loadLayout, normalizeLayout, resetLayout, saveLayout,
 } from './layout';
 
 function installStorage(): void {
@@ -53,25 +53,27 @@ describe('按键布局', () => {
     expect(loadLayout().stick!.x).toBe(DEFAULT_LAYOUT.stick!.x);
   });
 
-  it('默认布局没有越界与重叠', () => {
-    expect(inspectLayout(DEFAULT_LAYOUT)).toEqual([]);
+  it('编辑独立副本时不会改动默认布局', () => {
+    const draft = normalizeLayout(DEFAULT_LAYOUT);
+    draft.stick!.x = 0.4;
+    expect(loadLayout()).toEqual(DEFAULT_LAYOUT);
+    expect(draft.stick!.x).not.toBe(DEFAULT_LAYOUT.stick.x);
   });
 
-  it('把两个按钮拖到一起能被检出', () => {
-    const layout = {
-      ...DEFAULT_LAYOUT,
-      stick: { x: 0.5, y: 0.5, scale: 1 },
-      interact: { x: 0.52, y: 0.51, scale: 1 },
-    };
-    const issues = inspectLayout(layout);
-    expect(issues.some((issue) => issue.kind === 'overlap')).toBe(true);
+  it('只保留支持的布局项，非法数字回退到默认值', () => {
+    const layout = normalizeLayout({
+      stick: { x: Infinity, y: 0.6, scale: NaN },
+      questPanel: { x: 0.1, y: 0.1, scale: 1 },
+    });
+    expect(layout.stick).toEqual({ ...DEFAULT_LAYOUT.stick, y: 0.6 });
+    expect(layout.questPanel).toBeUndefined();
   });
 
-  it('超出屏幕的坐标会被拉回安全区', () => {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ stick: { x: 1.2, y: 1.5, scale: 1 } }));
-    const loaded = loadLayout();
-    const issues = inspectLayout(loaded);
-    expect(issues.filter((i) => i.key === 'stick' && i.kind === 'outside')).toEqual([]);
+  it('预设和读档使用相同的缩放边界', () => {
+    const layout = normalizeLayout({ actions: { x: 0.9, y: 0.8, scale: 1.6 } });
+    expect(layout.actions!.scale).toBe(1.5);
+    expect(saveLayout(layout)).toBe(true);
+    expect(loadLayout()).toEqual(layout);
   });
 
   it('旧版 v1 布局会被清除，不污染新版', () => {

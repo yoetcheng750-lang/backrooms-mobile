@@ -121,7 +121,7 @@ export function cycleSlot(inv: InventoryState, dir: number): number {
 
 /** 选中某个槽位 */
 export function selectSlot(inv: InventoryState, index: number): void {
-  if (index < 0 || index >= inv.slots.length) return;
+  if (!Number.isInteger(index) || index < 0 || index >= inv.slots.length) return;
   inv.selected = index;
 }
 

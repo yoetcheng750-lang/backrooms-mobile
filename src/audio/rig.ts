@@ -21,6 +21,7 @@ export interface AudioState {
 export interface AudioRig {
   readonly running: boolean;
   start(): Promise<void>;
+  setVolume(value: number): void;
   update(dt: number, state: AudioState): void;
   /** 被抓的那一下：低频重击 + 噪声爆裂 */
   impact(): void;
@@ -33,7 +34,7 @@ export interface AudioOptions {
 }
 
 export function createAudio(options: AudioOptions = {}): AudioRig {
-  const volume = Math.max(0, Math.min(1, options.volume ?? 0.85));
+  let volume = Math.max(0, Math.min(1, options.volume ?? 0.85));
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
   let humGain: GainNode | null = null;
@@ -162,6 +163,11 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       }
 
       running = true;
+    },
+
+    setVolume(value) {
+      volume = Math.max(0, Math.min(1, value));
+      if (master) master.gain.value = volume;
     },
 
     update(dt: number, state: AudioState) {

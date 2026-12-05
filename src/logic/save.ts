@@ -1,4 +1,4 @@
-import type { InventoryState, TorchState } from './inventory';
+import type { InventoryState, ItemStack, TorchState } from './inventory';
 
 /**
  * 存档系统：localStorage 持久化。
@@ -25,6 +25,8 @@ export interface SaveSnapshot {
   quest: { id: string; steps: Array<{ id: string; progress: number; done: boolean }> };
   /** 已解锁的档案条目 */
   archives: string[];
+  propStates?: Record<string, 'idle' | 'active' | 'open'>;
+  remainingLoot?: Record<string, readonly ItemStack[]>;
 }
 
 export interface SaveSlot {
@@ -65,8 +67,8 @@ function isValidSlot(value: unknown): value is SaveSlot {
   if (!slot.snapshot || typeof slot.snapshot !== 'object') return false;
 
   const snap = slot.snapshot as Partial<SaveSnapshot>;
-  if (typeof snap.seed !== 'number') return false;
-  if (!snap.player || typeof snap.player.x !== 'number' || typeof snap.player.z !== 'number') {
+  if (!Number.isSafeInteger(snap.seed)) return false;
+  if (!snap.player || !Number.isFinite(snap.player.x) || !Number.isFinite(snap.player.z)) {
     return false;
   }
   if (!snap.inventory || !Array.isArray(snap.inventory.slots)) return false;
@@ -131,8 +133,9 @@ export function updateSave(
 
 export function deleteSave(id: string): boolean {
   const slots = readAll().filter((slot) => slot.id !== id);
-  if (localStorage.getItem(ACTIVE_KEY) === id) localStorage.removeItem(ACTIVE_KEY);
-  return writeAll(slots);
+  if (!writeAll(slots)) return false;
+  if (getActiveSaveId() === id) setActiveSave(null);
+  return true;
 }
 
 export function setActiveSave(id: string | null): void {

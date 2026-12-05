@@ -129,9 +129,9 @@ export function createWorld(init: WorldInit): WorldRender {
   const post: PostFX = createPostFX(width, height);
 
   // ---- 贴图与材质 ----
-  const wallTex = makeWallTexture();
-  const carpetTex = makeCarpetTexture();
-  const ceilingTex = makeCeilingTexture();
+  const wallTex = library ? null : makeWallTexture();
+  const carpetTex = library ? null : makeCarpetTexture();
+  const ceilingTex = library ? null : makeCeilingTexture();
 
   const wallMat = new MeshStandardMaterial({
     map: library?.wall.albedo ?? wallTex,
@@ -420,9 +420,9 @@ export function createWorld(init: WorldInit): WorldRender {
       floors.dispose();
       ceilings.dispose();
       walls.dispose();
-      wallTex.dispose();
-      carpetTex.dispose();
-      ceilingTex.dispose();
+      wallTex?.dispose();
+      carpetTex?.dispose();
+      ceilingTex?.dispose();
       wallMat.dispose();
       floorMat.dispose();
       ceilMat.dispose();

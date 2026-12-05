@@ -43,7 +43,7 @@ export function createPropView(kind: PropKind): PropView {
 
   const group = new Group();
   let lever: Mesh | null = null;
-  let doorPanel: Mesh | null = null;
+  let hinge: Group | undefined;
 
   if (kind === 'breaker' || kind === 'mains') {
     const isMains = kind === 'mains';
@@ -76,31 +76,36 @@ export function createPropView(kind: PropKind): PropView {
       group.add(lever);
     }
   } else if (kind === 'exit') {
-    const frameGeo = track(new BoxGeometry(1.5, 2.3, 0.2));
-    const frame = new Mesh(frameGeo, trimMat);
-    frame.position.y = 1.15;
-    group.add(frame);
+    const frameW = 1.5;
+    const frameH = 2.3;
+    const jambWidth = 0.11;
+    const headerHeight = 0.16;
+    for (const side of [-1, 1]) {
+      const jamb = new Mesh(track(new BoxGeometry(jambWidth, frameH, 0.2)), trimMat);
+      jamb.position.set(side * (frameW - jambWidth) / 2, frameH / 2, 0);
+      group.add(jamb);
+    }
+    const header = new Mesh(track(new BoxGeometry(frameW - 2 * jambWidth, headerHeight, 0.2)), trimMat);
+    header.position.set(0, frameH - headerHeight / 2, 0);
+    group.add(header);
 
-    // 门板挂在合页上，绕左侧边缘旋转
-    const hinge = new Group();
-    hinge.position.set(-0.65, 1.1, 0.13);
+    const doorWidth = frameW - 2 * jambWidth - 0.024;
+    const doorHeight = frameH - headerHeight - 0.03;
+    hinge = new Group();
+    hinge.position.set(-doorWidth / 2, doorHeight / 2 + 0.016, 0.126);
     group.add(hinge);
 
-    const panelGeo = track(new BoxGeometry(1.3, 2.1, 0.08));
-    doorPanel = new Mesh(panelGeo, doorMat);
-    doorPanel.position.set(0.65, 0, 0);
+    const doorPanel = new Mesh(track(new BoxGeometry(doorWidth, doorHeight, 0.065)), doorMat);
+    doorPanel.position.set(doorWidth / 2, 0, 0.0325);
     hinge.add(doorPanel);
 
-    group.userData.hinge = hinge;
-
-    const knobGeo = track(new BoxGeometry(0.06, 0.06, 0.12));
-    const knob = new Mesh(knobGeo, trimMat);
-    knob.position.set(0.5, 1.05, 0.22);
-    group.add(knob);
+    const knob = new Mesh(track(new BoxGeometry(0.06, 0.08, 0.08)), trimMat);
+    knob.position.set(doorWidth - 0.14, -0.05, 0.095);
+    hinge.add(knob);
 
     const lampGeo = track(new BoxGeometry(0.1, 0.1, 0.04));
     const lamp = new Mesh(lampGeo, lampMat);
-    lamp.position.set(0, 2.05, 0.16);
+    lamp.position.set(0, frameH - headerHeight / 2, 0.12);
     group.add(lamp);
   } else if (kind === 'locker') {
     // 真实结构：中空柜体（5 块板）+ 内部搁板 + 侧挂合页门
@@ -111,20 +116,20 @@ export function createPropView(kind: PropKind): PropView {
 
     // 背板
     const back = new Mesh(track(new BoxGeometry(W, H, T)), bodyMat);
-    back.position.set(0, H / 2, -D / 2);
+    back.position.set(0, H / 2, -(D - T) / 2);
     group.add(back);
 
     // 左右侧板
     for (const side of [-1, 1] as const) {
-      const panel = new Mesh(track(new BoxGeometry(T, H, D)), bodyMat);
-      panel.position.set(side * (W / 2 - T / 2), H / 2, 0);
+      const panel = new Mesh(track(new BoxGeometry(T, H, D - T)), bodyMat);
+      panel.position.set(side * (W / 2 - T / 2), H / 2, T / 2);
       group.add(panel);
     }
 
     // 顶板 / 底板
     for (const y of [H - T / 2, T / 2]) {
-      const plate = new Mesh(track(new BoxGeometry(W, T, D)), trimMat);
-      plate.position.set(0, y, 0);
+      const plate = new Mesh(track(new BoxGeometry(W - 2 * T, T, D - T)), trimMat);
+      plate.position.set(0, y, T / 2);
       group.add(plate);
     }
 
@@ -137,21 +142,21 @@ export function createPropView(kind: PropKind): PropView {
 
     // 合页：位于左侧前缘，门板绕它旋转
     const hingeX = -W / 2;
-    const hingeZ = D / 2;
-    const hinge = new Group();
+    const hingeZ = D / 2 + 0.012;
+    hinge = new Group();
     hinge.position.set(hingeX, H / 2, hingeZ);
     group.add(hinge);
 
     const doorW = W - 0.015;
     const doorH = H - 0.03;
-    doorPanel = new Mesh(track(new BoxGeometry(doorW, doorH, 0.022)), trimMat);
+    const doorPanel = new Mesh(track(new BoxGeometry(doorW, doorH, 0.022)), trimMat);
     // 门板中心相对合页偏移半个门宽，这样关闭时正好盖住柜口
     doorPanel.position.set(doorW / 2, 0, 0.011);
     hinge.add(doorPanel);
 
     // 把手：装在门的右侧
     const handle = new Mesh(track(new BoxGeometry(0.035, 0.16, 0.035)), bodyMat);
-    handle.position.set(doorW - 0.06, 0, 0.03);
+    handle.position.set(doorW - 0.06, 0, 0.039);
     hinge.add(handle);
 
     // 门轴上的合页片
@@ -161,8 +166,6 @@ export function createPropView(kind: PropKind): PropView {
       hinge.add(knuckle);
     }
 
-    // 记录合页，状态切换时改它的 rotation.y
-    group.userData.hinge = hinge;
   } else {
     // 档案：地上一叠纸 + 一个小夹子
     const stackGeo = track(new BoxGeometry(0.34, 0.05, 0.26));
@@ -189,12 +192,9 @@ export function createPropView(kind: PropKind): PropView {
         if (lever) lever.rotation.x = state === 'active' ? 0.5 : -0.5;
       } else if (kind === 'exit') {
         lampMat.color.setHex(state === 'open' ? LAMP_ON : LAMP_OFF);
-        const hinge = group.userData.hinge as Group | undefined;
-        if (hinge) hinge.rotation.y = state === 'open' ? -1.5 : 0;
+        if (hinge) hinge.rotation.y = state === 'open' ? -Math.PI / 2 : 0;
       } else if (kind === 'locker') {
-        // 绕合页旋转，限制在 100°，不会穿进柜体或墙里
-        const hinge = group.userData.hinge as Group | undefined;
-        if (hinge) hinge.rotation.y = state === 'open' ? -1.75 : 0;
+        if (hinge) hinge.rotation.y = state === 'open' ? -Math.PI / 2 : 0;
       } else if (kind === 'archive') {
         group.visible = state !== 'open';
       }

@@ -8,15 +8,15 @@ import { createAmbient, type Ambient } from './audio/samples';
 import { createSfx, type Sfx } from './audio/sfx';
 import { createMenuScene, type MenuScene } from './render/menuScene';
 import { WebGLRenderer } from 'three';
-import { bakeLibrary, estimateTextureMemory, type BakedLibrary } from './render/bakeTextures';
+import { bakeLibrary, disposeBakedLibrary, estimateTextureMemory, type BakedLibrary } from './render/bakeTextures';
 import {
-  DRAGGABLE, applyLayout, inspectLayout, loadLayout, resetLayout,
+  DRAGGABLE, applyLayout, inspectLayout, loadLayout, normalizeLayout,
   saveLayout, type LayoutMap,
 } from './input/layout';
 import { InteractRegistry, type Interactable } from './logic/interact';
 import {
-  addItem, createInventory, createTorch, cycleSlot,
-  ITEMS, type InventoryState, type TorchState,
+  addItem, createInventory, createTorch, cycleSlot, selectSlot,
+  ITEMS, type InventoryState, type ItemStack, type TorchState,
 } from './logic/inventory';
 import { createLevel0, validateLevel, type LevelDef } from './logic/level';
 import { clearErrors, formatErrors, installGlobalErrorHook, logError } from './logic/log';
@@ -70,11 +70,12 @@ function loadSettings(): Settings {
 
 const settings = loadSettings();
 
-function saveSettings(): void {
+function saveSettings(): boolean {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    return true;
   } catch {
-    /* 隐私模式下忽略 */
+    return false;
   }
 }
 
@@ -96,7 +97,6 @@ const MAP_H = readInteger('h', 58, 16, 80);
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const menu = document.querySelector<HTMLElement>('#menu')!;
-const credits = document.querySelector<HTMLElement>('#credits')!;
 const hud = document.querySelector<HTMLElement>('#hud')!;
 const hudFps = document.querySelector<HTMLElement>('#hudFps')!;
 const hudState = document.querySelector<HTMLElement>('#hudState')!;
@@ -114,8 +114,9 @@ let music: MusicPlayer | null = null;
 
 let sfx: Sfx | null = null;
 let ambient: Ambient | null = null;
-/** 局内打开设置时暂停主循环 */
-let paused = false;
+let resetGameInput: (() => void) | null = null;
+let updateGameSensitivity: ((sensitivity: number) => void) | null = null;
+let updateGameVolume: ((volume: number) => void) | null = null;
 
 function showError(stage: string, error: unknown): void {
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
@@ -124,10 +125,7 @@ function showError(stage: string, error: unknown): void {
 }
 
 function showMenuScreen(heading: string, buttonText: string, tipText: string): void {
-  menu.classList.remove('hidden');
-  credits.classList.add('hidden');
-  hud.classList.add('hidden');
-  hud.classList.add('hidden');
+  showScreen('menu');
   const title = menu.querySelector('h1')!;
   const first = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
   title.textContent = heading;
@@ -163,7 +161,6 @@ function labelOf(mode: string): string {
   }
 }
 
-let bakedLibrary: BakedLibrary | null = null;
 let textureMemoryMB = 0;
 let lastBakeMs = 0;
 let debugMode = false;
@@ -172,13 +169,21 @@ let debugMode = false;
 const hudSession: {
   inventory: InventoryState;
   player: { x: number; z: number };
-  props: ReadonlyArray<{ kind: string; x: number; z: number }>;
+  props: LevelDef['props'];
+  archives: ReadonlySet<string>;
   grid: MazeGrid | null;
+  selectSlot: (index: number) => void;
+  useBattery: () => boolean;
+  getTorchCharge: () => number;
 } = {
   inventory: { slots: [null, null, null, null, null], selected: 0 },
   player: { x: 0, z: 0 },
   props: [],
+  archives: new Set(),
   grid: null,
+  selectSlot: () => {},
+  useBattery: () => false,
+  getTorchCharge: () => 0,
 };
 let bakeSizeUsed = 0;
 
@@ -188,18 +193,12 @@ function showLoading(stage: string, progress: number): void {
   const pct = document.getElementById('loadingPct');
   const bar = document.getElementById('loadingBar');
   if (!panel) return;
-  panel.classList.remove('hidden');
   if (stageLabel) stageLabel.textContent = stage;
   if (pct) pct.textContent = `${Math.round(progress * 100)}%`;
   if (bar) bar.style.width = `${Math.round(progress * 100)}%`;
 }
 
-function hideLoading(): void {
-  document.getElementById('loading')?.classList.add('hidden');
-}
-
 let currentSaveId: string | null = null;
-let sessionStartedAt = 0;
 
 async function begin(slot: SaveSlot | null = null): Promise<void> {
   if (running) return;
@@ -208,37 +207,40 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const seed = slot?.snapshot.seed ?? SEED;
   grid = generate(seed, { w: MAP_W, h: MAP_H });
   level = createLevel0(grid, grid.spawn.x, grid.spawn.y, seed);
+  const validation = validateLevel(grid, grid.spawn.x, grid.spawn.y, level);
+  if (!validation.ok) {
+    showError('关卡生成失败', new Error(validation.problems.join('；')));
+    return;
+  }
+
 
   running = true;
   currentSaveId = slot?.id ?? null;
   setActiveSave(currentSaveId);
-  sessionStartedAt = Date.now();
+  showScreen('loading');
   const activeGrid = grid;
 
   stopMenuScene();
   music?.setActive(false);
   music?.halt();
-  menu.classList.add('hidden');
-  credits.classList.add('hidden');
   errorBox.classList.remove('show');
   errorBox.textContent = '';
 
-  // ---- 关卡：数据驱动的物件与任务 ----
-  const validation = validateLevel(grid, grid.spawn.x, grid.spawn.y, level);
-  if (!validation.ok) {
-    console.warn('[level] 连通性校验未通过：', validation.problems);
-  }
-
   const quests = new QuestLog(level.quests);
-  const inventory: InventoryState = createInventory();
+  const inventory = createInventory();
+  const archives = new Set(Array.isArray(slot?.snapshot.archives) ? slot.snapshot.archives : []);
   const torch: TorchState = createTorch();
   const registry = new InteractRegistry();
 
   hudSession.inventory = inventory;
+  hudSession.archives = archives;
   hudSession.props = level.props;
   hudSession.grid = activeGrid;
 
+  hudSession.getTorchCharge = () => torch.charge;
+
   const propState = new Map<string, 'idle' | 'active' | 'open'>();
+  const remainingLoot = new Map<string, readonly ItemStack[]>();
   let powered = false;
   let cleared = false;
   let growlTimer = 6;
@@ -250,10 +252,22 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   const player = createPlayer(grid);
   hudSession.player = player;
-  const entity = createEntity(grid, pickEntitySpawn(grid), SEED);
+  const entity = createEntity(grid, pickEntitySpawn(grid), seed);
   let initializedWorld: WorldRender | undefined;
+  let exitTimer = 0;
+  const timers = new Set<number>();
+  function later(action: () => void, delay: number): number {
+    const timer = window.setTimeout(() => {
+      timers.delete(timer);
+      if (!sig.aborted) action();
+    }, delay);
+    timers.add(timer);
+    return timer;
+  }
+  sig.addEventListener('abort', () => timers.forEach((timer) => window.clearTimeout(timer)));
 
   // ---- 首次（或画质变化）烘焙材质，带进度 ----
+  let bakedLibrary: BakedLibrary | undefined;
   let renderer: WebGLRenderer | undefined;
   let glContext: WebGL2RenderingContext | undefined;
 
@@ -298,20 +312,22 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       props: level.props,
     });
     initializedWorld.render(player, 0, 0, entity, 0);
-    hideLoading();
   } catch (error) {
-    hideLoading();
-    initializedWorld?.dispose();
+    session.abort();
+    if (initializedWorld) initializedWorld.dispose();
+    else renderer?.dispose();
+    if (bakedLibrary) disposeBakedLibrary(bakedLibrary);
+    hudSession.grid = null;
     running = false;
     showError('场景启动失败', error);
     return;
   }
 
   const world = initializedWorld;
-  void renderer;
+
 
   // 进入游戏后连续校正几次尺寸，修「要切前后台才恢复比例」
-  [0, 60, 200, 600].forEach((delay) => window.setTimeout(() => resize(), delay));
+  [0, 60, 200, 600].forEach((delay) => later(resize, delay));
 
   // ---- 注册关卡交互 ----
   const setProp = (id: string, state: 'idle' | 'active' | 'open'): void => {
@@ -374,36 +390,37 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           if (!cleared) {
             cleared = true;
             quests.complete('level0-main', 'escape');
-            window.setTimeout(() => finishLevel(), 900);
+            exitTimer = later(finishLevel, 900);
           }
           return true;
         }
 
-        // 储物柜与档案：开箱取物
-        setProp(def.id, 'open');
-
-        const loot = def.loot ?? [];
+        const loot = remainingLoot.get(def.id) ?? def.loot ?? [];
         if (loot.length === 0) {
+          setProp(def.id, 'open');
           notify('柜子是空的', 'warn');
           return true;
         }
 
         const gained: string[] = [];
-        const full: string[] = [];
+        const pending: ItemStack[] = [];
         for (const entry of loot) {
           const added = addItem(inventory, entry.id, entry.count);
           if (added > 0) gained.push(`${ITEMS[entry.id].name}${added > 1 ? ` ×${added}` : ''}`);
-          if (added < entry.count) full.push(ITEMS[entry.id].name);
+          if (added < entry.count) pending.push({ id: entry.id, count: entry.count - added });
         }
 
-        ensureSfx().play('click');
-        refreshHotbar();
+        if (pending.length) {
+          if (gained.length) remainingLoot.set(def.id, pending);
+          notify(gained.length ? `获得 ${gained.join('、')}。剩余物品留在原处` : '背包已满，物品仍在原处', 'warn');
+        } else {
+          remainingLoot.delete(def.id);
+          setProp(def.id, 'open');
+          notify(`获得 ${gained.join('、')}`, 'good');
+        }
 
-        if (gained.length > 0) notify(`获得 ${gained.join('、')}`, 'good');
-        if (full.length > 0) notify(`背包已满，${full.join('、')} 没能装下`, 'warn');
-
-        // 进入存档快照，读档后还有
-        return true;
+        if (def.kind === 'archive' && gained.length) archives.add(def.id);
+        return gained.length > 0;
       },
     };
     registry.add(item);
@@ -412,8 +429,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   // ---- HUD 刷新 ----
   const questList = document.getElementById('questList');
   const questCount = document.getElementById('questCount');
-  const hotbar = document.querySelector('.hud-hotbar');
+  const hotbar = hud.querySelector('.hud-hotbar');
   const interactBtn = document.getElementById('btnInteract');
+  const interactLabel = document.getElementById('interactLabel');
+  if (interactLabel) interactLabel.textContent = '交互';
+  interactBtn?.classList.remove('on');
+  interactBtn?.setAttribute('aria-label', '交互');
   const torchMeter = document.getElementById('torchMeter');
 
   function refreshQuestUi(): void {
@@ -461,9 +482,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     torchMeter.classList.toggle('low', torch.charge < 0.2);
   }
 
-  document.getElementById('btnInteract')?.addEventListener('pointerup', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
+  interactBtn?.addEventListener('click', () => {
+    if (currentScreen !== 'none' || dying > 0) return;
     const label = registry.trigger();
     if (label) {
       ensureSfx().play('click');
@@ -500,33 +520,39 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   refreshTorch();
 
   // 物品栏左右切换
-  document.querySelectorAll<HTMLButtonElement>('[data-hot]').forEach((button) => {
-    button.addEventListener('pointerup', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
+  hotbar?.querySelectorAll<HTMLButtonElement>('[data-hot]').forEach((button) => {
+    button.addEventListener('click', () => {
       cycleSlot(inventory, button.dataset.hot === 'next' ? 1 : -1);
       refreshHotbar();
       ensureSfx().play('click');
     }, { capture: true, signal: sig });
   });
 
-  // 点头切换槽位
-  hotbar?.querySelectorAll<HTMLElement>('.slot').forEach((slotEl, index) => {
-    slotEl.addEventListener('pointerup', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      inventory.selected = index;
-      refreshHotbar();
-      ensureSfx().play('click');
-    }, { capture: true, signal: sig });
+  hudSession.selectSlot = (index) => {
+    selectSlot(inventory, index);
+    refreshHotbar();
+  };
+  hudSession.useBattery = () => {
+    const index = inventory.selected;
+    const stack = inventory.slots[index];
+    if (stack?.id !== 'battery' || torch.charge >= 1) return false;
+    stack.count -= 1;
+    if (stack.count === 0) inventory.slots[index] = null;
+    torch.charge = Math.min(1, torch.charge + 0.5);
+    refreshTorch();
+    refreshHotbar();
+    return true;
+  };
+  hotbar?.querySelectorAll<HTMLButtonElement>('[data-slot]').forEach((button) => {
+    button.addEventListener('click', () => hudSession.selectSlot(Number(button.dataset.slot)), { signal: sig });
   });
 
   // ---- 存档：读档恢复 + 定时自动保存 ----
   if (slot) {
     const snap = slot.snapshot;
     // 恢复玩家位置（只在可达格上才用）
-    const gx = Math.floor(snap.player.x / 3);
-    const gy = Math.floor(snap.player.z / 3);
+    const gx = Math.floor(snap.player.x / CELL_SIZE_METERS);
+    const gy = Math.floor(snap.player.z / CELL_SIZE_METERS);
     if (isWalkable(activeGrid, gx, gy) && (snap.player.x !== 0 || snap.player.z !== 0)) {
       player.x = snap.player.x;
       player.z = snap.player.z;
@@ -534,29 +560,59 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     // 恢复背包与手电
     for (let i = 0; i < inventory.slots.length; i += 1) {
       const slotData = snap.inventory?.slots?.[i] ?? null;
-      inventory.slots[i] = slotData ? { ...slotData } : null;
+      inventory.slots[i] = slotData && Object.hasOwn(ITEMS, slotData.id) &&
+        Number.isSafeInteger(slotData.count) && slotData.count > 0 ? { ...slotData } : null;
     }
-    inventory.selected = snap.inventory?.selected ?? 0;
-    if (snap.torch) {
+    selectSlot(inventory, snap.inventory?.selected ?? 0);
+    if (snap.torch && Number.isFinite(snap.torch.charge)) {
       torch.charge = Math.max(0, Math.min(1, snap.torch.charge));
-      torch.on = snap.torch.on && torch.charge > 0;
+      torch.on = snap.torch.on === true && torch.charge > 0;
     }
     // 恢复任务进度
-    for (const step of snap.quest?.steps ?? []) {
+    for (const step of Array.isArray(snap.quest?.steps) ? snap.quest.steps : []) {
+      if (!step || typeof step.id !== 'string') continue;
       if (step.done) quests.complete(snap.quest.id, step.id);
       else if (step.progress > 0) quests.advance(snap.quest.id, step.id, step.progress);
     }
+    const savedBreakers = quests.get('level0-main')?.steps.find((step) => step.def.id === 'breakers')?.progress ?? 0;
+    const breakerIds = level.props.filter((prop) => prop.kind === 'breaker').map((prop) => prop.id);
+    const activeBreakers = snap.propStates
+      ? breakerIds.filter((id) => snap.propStates?.[id] === 'active')
+      : breakerIds.slice(0, savedBreakers);
+    activeBreakers.forEach((id) => setProp(id, 'active'));
+    powered = quests.isStepDone('level0-main', 'mains');
+    if (powered) {
+      setProp('mains', 'active');
+      world.setPowered(true);
+    }
+    for (const prop of level.props) {
+      if (prop.kind !== 'locker' && prop.kind !== 'archive') continue;
+      if (snap.propStates?.[prop.id] === 'open' || archives.has(prop.id)) {
+        setProp(prop.id, 'open');
+        continue;
+      }
+      const pending = snap.remainingLoot?.[prop.id];
+      if (Array.isArray(pending)) {
+        const loot = pending.filter((entry) => entry && Object.hasOwn(ITEMS, entry.id) &&
+          Number.isSafeInteger(entry.count) && entry.count > 0);
+        if (loot.length) remainingLoot.set(prop.id, loot);
+      }
+    }
     refreshQuestUi();
+    refreshQuestMini();
     refreshHotbar();
     refreshTorch();
   }
 
   /** 把当前状态写回存档 */
-  function writeCurrentSave(extraPlayTime: number): void {
-    if (!currentSaveId) return;
+  let savedThrough = performance.now();
+  function writeCurrentSave(): boolean {
+    if (!currentSaveId) return false;
+    const now = performance.now();
+    const delta = Math.floor((now - savedThrough) / 1000);
     const prev = getSave(currentSaveId);
-    updateSave(currentSaveId, {
-      playTime: (prev?.playTime ?? 0) + extraPlayTime,
+    const saved = updateSave(currentSaveId, {
+      playTime: (prev?.playTime ?? 0) + delta,
       snapshot: {
         seed,
         levelId: 'level-0',
@@ -569,30 +625,32 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
             id: st.def.id, progress: st.progress, done: st.done,
           })),
         },
-        archives: [],
+        archives: [...archives],
+        propStates: Object.fromEntries(propState),
+        remainingLoot: Object.fromEntries(remainingLoot),
       },
     });
+    if (saved) savedThrough += delta * 1000;
+    return saved;
   }
 
   // 每 25 秒自动存一次；退出时再存一次
   const autoSaveTimer = window.setInterval(() => {
-    if (!running) return;
-    writeCurrentSave(25);
+    if (!running || !writeCurrentSave()) return;
     // 右上角短暂提示保存成功
     const tip = document.getElementById('saveTip');
     if (tip) {
       tip.classList.add('show');
-      window.setTimeout(() => tip.classList.remove('show'), 1200);
+      later(() => tip.classList.remove('show'), 1200);
     }
   }, 25000);
   sig.addEventListener('abort', () => {
     window.clearInterval(autoSaveTimer);
-    if (running) writeCurrentSave(Math.round((Date.now() - sessionStartedAt) / 1000) % 100000);
+    if (running) writeCurrentSave();
   });
 
   function finishLevel(): void {
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
-    writeCurrentSave(seconds);
     stop();
     showMenuScreen('你离开了这一层', '再玩一次', `用时 ${seconds} 秒 · Level 0 已通关`);
     const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
@@ -601,11 +659,17 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     ensureMusic().setActive(true);
     ensureMusic().play();
   }
-  const input = createInput(canvas, { sensitivity: settings.sensitivity });
+  const input = createInput(canvas, {
+    sensitivity: settings.sensitivity / 100,
+    enabled: () => currentScreen === 'none' && dying === 0,
+  });
+  resetGameInput = input.reset;
+  updateGameSensitivity = input.setSensitivity;
   const amb = ensureAmbient();
   amb.startWind();
 
   const audio = createAudio({ volume: settings.volume });
+  updateGameVolume = audio.setVolume;
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
   });
@@ -614,20 +678,19 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const levelCard = document.getElementById('levelCard');
   if (levelCard) {
     levelCard.classList.remove('hidden');
-    requestAnimationFrame(() => levelCard.classList.add('show'));
-    window.setTimeout(() => {
+    later(() => levelCard.classList.add('show'), 0);
+    later(() => {
       levelCard.classList.remove('show');
-      window.setTimeout(() => levelCard.classList.add('hidden'), 900);
+      later(() => levelCard.classList.add('hidden'), 900);
     }, 1500);
   }
 
-  hud.classList.remove('hidden');
   const perf = document.getElementById('hudPerf');
   applyDebugUi();
+  refreshStamina();
   if (perf) {
     perf.textContent = `烘焙 ${lastBakeMs}ms · ${bakeSizeUsed}px · 贴图 ${textureMemoryMB.toFixed(0)}MB`;
   }
-  hud.classList.remove('hidden');
 
   const crouchButton = document.getElementById('btnCrouch');
   const runButton = document.getElementById('btnRun');
@@ -635,39 +698,39 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   let crouching = false;
   let forceRun = false;
 
-  const toggleCrouch = (event: Event): void => {
-    event.preventDefault();
-    event.stopPropagation();
-    crouching = !crouching;
-    crouchButton?.classList.toggle('on', crouching);
-  };
-  crouchButton?.addEventListener('pointerup', toggleCrouch, { capture: true, signal: sig });
+  crouchButton?.classList.remove('on');
+  runButton?.classList.remove('on');
+  function setTorchOn(on: boolean): void {
+    if (torch.on !== on) world.toggleTorch?.();
+    torch.on = on;
+    torchButton?.classList.toggle('on', on);
+    torchButton?.setAttribute('aria-pressed', String(on));
+  }
+  // The renderer begins with its light enabled.
+  if (!torch.on) world.toggleTorch?.();
+  setTorchOn(torch.on);
 
-  runButton?.addEventListener('pointerup', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
+  crouchButton?.addEventListener('click', () => {
+    crouching = !crouching;
+    crouchButton.classList.toggle('on', crouching);
+  }, { signal: sig });
+  runButton?.addEventListener('click', () => {
     forceRun = !forceRun;
     runButton.classList.toggle('on', forceRun);
-  }, { capture: true, signal: sig });
+  }, { signal: sig });
+  torchButton?.addEventListener('click', () => {
+    if (torch.charge > 0) setTorchOn(!torch.on);
+  }, { signal: sig });
 
-  torchButton?.addEventListener('pointerup', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    torchButton.classList.toggle('on');
-    world.toggleTorch?.();
-  }, { capture: true, signal: sig });
-
-
-  stopCurrent = () => {
-    stop();
-    hud.classList.add('hidden');
-  };
+  stopCurrent = stop;
 
   const startedAt = performance.now();
   let last = startedAt;
   let raf = 0;
-  let yaw = 0;
-  let pitch = 0;
+  const savedYaw = slot?.snapshot.player.yaw ?? 0;
+  const savedPitch = slot?.snapshot.player.pitch ?? 0;
+  let yaw = Number.isFinite(savedYaw) ? savedYaw : 0;
+  let pitch = Number.isFinite(savedPitch) ? Math.max(-1.2, Math.min(1.2, savedPitch)) : 0;
   let dying = 0; // 0 = 活着；>0 = 死亡镜头进度（秒）
   let hudElapsed = 0;
   let hudFrames = 0;
@@ -680,6 +743,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   function visibilityChanged(): void {
     if (document.hidden) {
+      input.reset();
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
     } else if (raf === 0) {
@@ -689,6 +753,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }
 
   function stop(): void {
+    if (sig.aborted) return;
     // 1) 先断开这一局的所有 DOM 监听，避免下次进入时重复注册
     session.abort();
     // 2) 停掉动画帧与输入
@@ -699,12 +764,23 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     audio.dispose();
     ambient?.stopWind();
     // 4) 释放渲染资源，画布交回菜单场景
+    if (bakedLibrary) disposeBakedLibrary(bakedLibrary);
     world.dispose();
     // 5) 清空交互与任务状态，下次进入重新建
     registry.clear();
-    dying = 0;
-    paused = false;
+    resetGameInput = null;
+    updateGameSensitivity = null;
+    updateGameVolume = null;
+    stopCurrent = null;
     running = false;
+    hudSession.grid = null;
+    hudSession.selectSlot = () => {};
+    hudSession.useBattery = () => false;
+    hudSession.getTorchCharge = () => 0;
+    document.getElementById('levelCard')?.classList.add('hidden');
+    document.getElementById('levelCard')?.classList.remove('show');
+    document.getElementById('saveTip')?.classList.remove('show');
+    document.getElementById('deathFlash')?.classList.remove('on');
   }
 
   function contextLost(): void {
@@ -728,7 +804,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     const frameTime = (now - last) / 1000;
     last = now;
 
-    if (paused) {
+    if (currentScreen !== 'none' && currentScreen !== 'cutscene') {
       raf = requestAnimationFrame(loop);
       return;
     }
@@ -802,7 +878,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           const label = currentTarget?.label ?? '交互';
           if (label !== lastInteractLabel) {
             lastInteractLabel = label;
-            interactBtn.textContent = label;
+            if (interactLabel) interactLabel.textContent = label;
+            interactBtn.setAttribute('aria-label', label);
             interactBtn.classList.toggle('on', currentTarget !== null);
           }
         }
@@ -811,8 +888,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         if (torch.on) {
           torch.charge = Math.max(0, torch.charge - dt * 0.006);
           if (torch.charge <= 0) {
-            torch.on = false;
-            world.toggleTorch?.();
+            setTorchOn(false);
             refreshTorch();
           } else {
             const percent = Math.round(torch.charge * 25);
@@ -835,10 +911,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         });
 
         // 被抓：先播 1.4 秒死亡镜头，再结算
-        if (info.grabbed && dying === 0) {
+        if (info.grabbed && dying === 0 && !exitTimer) {
           dying = 0.0001;
           document.getElementById('deathFlash')?.classList.add('on');
-          hud.classList.add('hidden');
+          showScreen('cutscene');
           audio.impact();
         }
 
@@ -851,8 +927,6 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           if (debugMode) refreshDebugReadout();
           entityDebugText = `mode=${entity.mode} dist=${dist.toFixed(1)}m alert=${entity.alert.toFixed(2)}`;
           if (debugMode) hudState.textContent = `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}`;
-          const bar = document.getElementById('staminaBar');
-          if (bar) bar.style.width = `${Math.round(player.stamina * 100)}%`;
           hudElapsed = 0;
           hudFrames = 0;
         }
@@ -872,254 +946,209 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   };
   canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
   window.addEventListener('pointerdown', wakeAudio, { signal: sig });
+  showScreen('none');
   resize();
   raf = requestAnimationFrame(loop);
 }
 
-// ---- 布局预设 ----
+// ---- 自定义按键布局 ----
 const PRESET_KEY = 'backrooms.layout.presets.v1';
-
 interface Preset { name: string; layout: LayoutMap }
 
 function loadPresets(): Preset[] {
   try {
-    const raw = localStorage.getItem(PRESET_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(localStorage.getItem(PRESET_KEY) ?? '[]');
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((p): p is Preset =>
-      !!p && typeof p === 'object' &&
-      typeof (p as Preset).name === 'string' &&
-      !!(p as Preset).layout);
+    return parsed.flatMap((entry) =>
+      typeof entry?.name === 'string' && entry.name !== '默认'
+        ? [{ name: entry.name, layout: normalizeLayout(entry.layout) }]
+        : []);
   } catch {
     return [];
   }
 }
 
-function savePresets(list: Preset[]): void {
+function storePresets(next: Preset[]): boolean {
   try {
-    localStorage.setItem(PRESET_KEY, JSON.stringify(list));
+    localStorage.setItem(PRESET_KEY, JSON.stringify(next));
+    presets = next;
+    return true;
   } catch {
-    /* 忽略 */
+    notify('无法写入布局预设', 'warn');
+    return false;
   }
 }
 
 let presets = loadPresets();
-let activePresetName = '默认';
+let layout = loadLayout();
+const defaultLayout = normalizeLayout();
 
-// ---- 自定义按键布局 ----
-let layout: LayoutMap = loadLayout();
-applyLayout(layout);
+function applyGameLayout(): void {
+  applyLayout(layout, hud);
+  if (inspectLayout(hud, true).length > 0) applyLayout(defaultLayout, hud);
+}
+let layoutDraft = normalizeLayout(layout);
+let activePresetName = '';
+const layoutStage = document.getElementById('layoutStage')!;
+const layoutScale = document.querySelector<HTMLInputElement>('#layoutScale')!;
+const layoutScaleValue = document.getElementById('layoutScaleValue')!;
+let layoutTarget: HTMLElement | null = null;
 
-let layoutEditing = false;
+function selectLayoutControl(el: HTMLElement | null): void {
+  layoutTarget?.classList.remove('dragging');
+  layoutTarget = el;
+  el?.classList.add('dragging');
+  layoutScale.disabled = !el;
+  const scale = el ? layoutDraft[el.dataset.drag!]?.scale ?? 1 : 1;
+  layoutScale.value = String(Math.round(scale * 100));
+  layoutScaleValue.textContent = `${layoutScale.value}%`;
+}
 
-let layoutEditorTarget: string | null = null;
-
-/** 打开独立的布局编辑界面：暂停游戏，只显示可拖动的 HUD */
 function openLayoutEditor(): void {
   if (!running) {
-    // 主菜单里没进游戏，HUD 不存在，先提示
-    const state = document.getElementById('settingsSaveState');
-    if (state) {
-      state.textContent = '请先进入游戏，再编辑按键布局';
-      state.style.color = '#ad4842';
-      window.setTimeout(() => {
-        state.textContent = '';
-        state.style.color = '';
-      }, 2200);
-    }
+    notify('进入游戏后可编辑按键布局', 'warn');
     return;
   }
-
-  const editor = document.getElementById('layoutEditor');
-  const stage = document.getElementById('layoutStage');
-  if (!editor || !stage) return;
-
-  // 把真实的 HUD 元素搬进编辑舞台，保存时再搬回
-  stage.innerHTML = '';
-  const hudEl = document.getElementById('hud');
-  if (hudEl) hudEl.style.visibility = 'hidden';
-
+  layoutDraft = normalizeLayout(layout);
+  activePresetName = '';
+  layoutStage.replaceChildren();
   for (const key of DRAGGABLE) {
-    const source = document.querySelector<HTMLElement>(`#hud [data-drag="${key}"]`);
+    const source = hud.querySelector<HTMLElement>(`[data-drag="${key}"]`);
     if (!source) continue;
     const clone = source.cloneNode(true) as HTMLElement;
-    clone.dataset.drag = key;
-    clone.style.left = `${(layout[key]?.x ?? 0.5) * 100}%`;
-    clone.style.top = `${(layout[key]?.y ?? 0.5) * 100}%`;
-    clone.style.transform = `translate(-50%, -50%) scale(${layout[key]?.scale ?? 1})`;
-    stage.appendChild(clone);
+    clone.removeAttribute('id');
+    clone.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+    clone.setAttribute('aria-hidden', 'true');
+    clone.querySelectorAll('button').forEach((node) => { node.tabIndex = -1; });
+    clone.tabIndex = -1;
+    layoutStage.appendChild(clone);
   }
-
-  paused = true;
-  editor.classList.remove('hidden');
-  document.getElementById('settings')?.classList.add('hidden');
-  renderPresets();
-
-  // 选中态
-  stage.querySelectorAll<HTMLElement>('[data-drag]').forEach((el) => {
-    el.addEventListener('pointerdown', () => {
-      layoutEditorTarget = el.dataset.drag ?? null;
-      stage.querySelectorAll('[data-drag]').forEach((x) => x.classList.remove('dragging'));
-      el.classList.add('dragging');
-      const scale = layout[layoutEditorTarget ?? '']?.scale ?? 1;
-      const slider = document.getElementById('layoutScale') as HTMLInputElement | null;
-      if (slider) slider.value = String(Math.round(scale * 100));
-      const label = document.getElementById('layoutScaleValue');
-      if (label) label.textContent = `${Math.round(scale * 100)}%`;
-    });
-  });
+  showScreen('layoutEditor');
+  renderLayoutDraft();
 }
 
-function closeLayoutEditor(save: boolean): void {
-  document.getElementById('layoutEditor')?.classList.add('hidden');
-  const hudEl = document.getElementById('hud');
-  if (hudEl) hudEl.style.visibility = '';
-  if (save) saveLayout(layout);
-  applyLayout(layout);
-  paused = false;
-  showScreen(running ? 'none' : 'menu');
+function closeLayoutEditor(): void {
+  layoutStage.replaceChildren();
+  selectLayoutControl(null);
+  showScreen('settings');
 }
 
-function renderPresets(): void {
-  const box = document.getElementById('layoutPresets');
-  if (!box) return;
-  box.innerHTML = ['默认', ...presets.map((p) => p.name)]
-    .map((name) => `<button type="button" data-preset="${escapeHtml(name)}" class="${name === activePresetName ? 'active' : ''}">${escapeHtml(name)}</button>`)
-    .join('');
-
-  box.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((button) => {
+function renderLayoutDraft(): void {
+  applyLayout(layoutDraft, layoutStage);
+  selectLayoutControl(null);
+  const buttons = document.getElementById('layoutPresets')!;
+  buttons.replaceChildren();
+  for (const name of ['默认', ...presets.map((preset) => preset.name)]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = name;
+    button.classList.toggle('active', activePresetName === name);
     button.addEventListener('click', () => {
-      const name = button.dataset.preset ?? '默认';
-      const preset = presets.find((p) => p.name === name);
-      layout = preset ? { ...preset.layout } : { ...loadLayout() };
+      layoutDraft = normalizeLayout(presets.find((preset) => preset.name === name)?.layout);
       activePresetName = name;
-      applyLayout(layout);
-      renderPresets();
-      // 同步到编辑舞台
-      document.querySelectorAll<HTMLElement>('#layoutStage [data-drag]').forEach((el) => {
-        const key = el.dataset.drag;
-        if (!key || !layout[key]) return;
-        el.style.left = `${layout[key]!.x * 100}%`;
-        el.style.top = `${layout[key]!.y * 100}%`;
-        el.style.transform = `translate(-50%, -50%) scale(${layout[key]!.scale})`;
-      });
+      renderLayoutDraft();
     });
-  });
-}
-
-function setLayoutEditing(editing: boolean): void {
-  layoutEditing = editing;
-  const hudEl = document.getElementById('hud');
-  hudEl?.classList.toggle('editing', editing);
-  document.getElementById('layoutTools')?.classList.toggle('hidden', !editing);
-
-  if (!editing) {
-    saveLayout(layout);
-    const issues = inspectLayout(layout);
-    if (issues.length > 0) {
-      console.warn('[layout] 检测到问题：', issues);
-      notify(`布局有 ${issues.length} 处问题，已自动修正`, 'warn');
-      layout = loadLayout();
-      applyLayout(layout);
-    }
+    buttons.appendChild(button);
   }
 }
 
 function bindLayoutEditorControls(): void {
-  const stage = document.getElementById('layoutStage');
-  if (!stage) return;
+  let drag: { key: string; id: number; offsetX: number; offsetY: number } | null = null;
 
-  let drag: { key: string; id: number; sx: number; sy: number; bx: number; by: number } | null = null;
-
-  stage.addEventListener('pointerdown', (event) => {
-    const el = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-drag]');
-    if (!el) return;
-    const key = el.dataset.drag;
-    if (!key || !layout[key]) return;
-
+  layoutStage.addEventListener('pointerdown', (event) => {
+    const el = (event.target as Element).closest<HTMLElement>('[data-drag]');
+    if (!el || drag || event.button !== 0) return;
     event.preventDefault();
-    event.stopPropagation();
-    layoutEditorTarget = key;
-    el.classList.add('dragging');
-    drag = { key, id: event.pointerId, sx: event.clientX, sy: event.clientY, bx: layout[key]!.x, by: layout[key]!.y };
-    el.setPointerCapture?.(event.pointerId);
+    const rect = el.getBoundingClientRect();
+    selectLayoutControl(el);
+    drag = {
+      key: el.dataset.drag!, id: event.pointerId,
+      offsetX: event.clientX - (rect.left + rect.width / 2),
+      offsetY: event.clientY - (rect.top + rect.height / 2),
+    };
+    el.setPointerCapture(event.pointerId);
+  });
 
-    const slider = document.getElementById('layoutScale') as HTMLInputElement | null;
-    if (slider) slider.value = String(Math.round(layout[key]!.scale * 100));
-    const label = document.getElementById('layoutScaleValue');
-    if (label) label.textContent = `${Math.round(layout[key]!.scale * 100)}%`;
-  }, true);
+  layoutStage.addEventListener('pointermove', (event) => {
+    if (!drag || drag.id !== event.pointerId || !layoutTarget) return;
+    const bounds = layoutStage.getBoundingClientRect();
+    const rect = layoutTarget.getBoundingClientRect();
+    const width = layoutStage.clientWidth;
+    const height = layoutStage.clientHeight;
+    if (!width || !height) return;
+    const x = (event.clientX - drag.offsetX - bounds.left - layoutStage.clientLeft) / width;
+    const y = (event.clientY - drag.offsetY - bounds.top - layoutStage.clientTop) / height;
+    const halfX = Math.min(rect.width / (2 * width), 0.5);
+    const halfY = Math.min(rect.height / (2 * height), 0.5);
+    const item = layoutDraft[drag.key]!;
+    item.x = Math.max(halfX, Math.min(1 - halfX, x));
+    item.y = Math.max(halfY, Math.min(1 - halfY, y));
+    applyLayout(layoutDraft, layoutStage);
+  });
 
-  stage.addEventListener('pointermove', (event) => {
-    if (!drag || event.pointerId !== drag.id) return;
-    const rect = stage.getBoundingClientRect();
-    const nx = drag.bx + (event.clientX - drag.sx) / Math.max(1, rect.width);
-    const ny = drag.by + (event.clientY - drag.sy) / Math.max(1, rect.height);
-    const item = layout[drag.key];
+  layoutStage.addEventListener('lostpointercapture', (event) => {
+    if (drag?.id === event.pointerId) drag = null;
+  });
+
+  layoutScale.addEventListener('input', () => {
+    const item = layoutTarget && layoutDraft[layoutTarget.dataset.drag!];
     if (!item) return;
-    item.x = Math.max(0.04, Math.min(0.96, nx));
-    item.y = Math.max(0.06, Math.min(0.94, ny));
+    item.scale = Number(layoutScale.value) / 100;
+    layoutScaleValue.textContent = `${layoutScale.value}%`;
+    applyLayout(layoutDraft, layoutStage);
+  });
 
-    const el = stage.querySelector<HTMLElement>(`[data-drag="${drag.key}"]`);
-    if (el) {
-      el.style.left = `${item.x * 100}%`;
-      el.style.top = `${item.y * 100}%`;
-      el.style.transform = `translate(-50%, -50%) scale(${item.scale})`;
+  document.getElementById('btnLayoutClose')?.addEventListener('click', closeLayoutEditor);
+  document.getElementById('btnLayoutSave')?.addEventListener('click', () => {
+    const issues = inspectLayout(layoutStage);
+    if (issues.length) {
+      notify('请先分开重叠的控件，或调小超出边界的控件', 'warn');
+      return;
     }
-  }, true);
-
-  const end = (): void => { drag = null; };
-  stage.addEventListener('pointerup', end, true);
-  stage.addEventListener('pointercancel', end, true);
-
-  // 大小滑块
-  document.getElementById('layoutScale')?.addEventListener('input', (event) => {
-    const value = Number((event.target as HTMLInputElement).value) || 100;
-    const label = document.getElementById('layoutScaleValue');
-    if (label) label.textContent = `${value}%`;
-    const key = layoutEditorTarget;
-    if (!key || !layout[key]) return;
-    layout[key]!.scale = value / 100;
-    const el = stage.querySelector<HTMLElement>(`[data-drag="${key}"]`);
-    if (el) el.style.transform = `translate(-50%, -50%) scale(${layout[key]!.scale})`;
-  });
-
-  document.getElementById('btnLayoutClose')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    closeLayoutEditor(false);
-  });
-  document.getElementById('btnLayoutSave')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    closeLayoutEditor(true);
+    // Check the actual game area as well, since the editor stage has different dimensions.
+    const probe = hud.cloneNode(true) as HTMLElement;
+    probe.querySelectorAll('#btnHudTools, #questMini, #hudModePanel').forEach((node) => node.remove());
+    probe.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+    probe.removeAttribute('id');
+    probe.className = 'hud-probe';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.inert = true;
+    document.body.appendChild(probe);
+    applyLayout(layoutDraft, probe);
+    const gameIssues = inspectLayout(probe, true);
+    probe.remove();
+    if (gameIssues.length) {
+      notify('实战区域的控件会重叠，请拉开间距', 'warn');
+      return;
+    }
+    if (!saveLayout(layoutDraft)) {
+      notify('无法保存按键布局', 'warn');
+      return;
+    }
+    layout = normalizeLayout(layoutDraft);
+    closeLayoutEditor();
     notify('按键布局已保存', 'good');
   });
   document.getElementById('btnLayoutReset')?.addEventListener('click', () => {
-    layout = resetLayout();
+    layoutDraft = normalizeLayout();
     activePresetName = '默认';
-    closeLayoutEditor(true);
-    openLayoutEditor();
+    renderLayoutDraft();
   });
-
   document.getElementById('btnPresetNew')?.addEventListener('click', () => {
-    const name = `预设 ${presets.length + 1}`;
-    presets = [...presets, { name, layout: JSON.parse(JSON.stringify(layout)) as LayoutMap }];
-    savePresets(presets);
+    let number = 1;
+    while (presets.some((preset) => preset.name === `预设 ${number}`)) number += 1;
+    const name = `预设 ${number}`;
+    if (!storePresets([...presets, { name, layout: normalizeLayout(layoutDraft) }])) return;
     activePresetName = name;
-    renderPresets();
+    renderLayoutDraft();
   });
-
   document.getElementById('btnPresetDelete')?.addEventListener('click', () => {
-    if (activePresetName === '默认') return;
-    presets = presets.filter((p) => p.name !== activePresetName);
-    savePresets(presets);
-    activePresetName = '默认';
-    renderPresets();
+    if (!presets.some((preset) => preset.name === activePresetName)) return;
+    if (!storePresets(presets.filter((preset) => preset.name !== activePresetName))) return;
+    activePresetName = '';
+    renderLayoutDraft();
   });
 }
-
 
 // ---- HUD 三模式 ----
 type HudMode = 'full' | 'compact' | 'immersive';
@@ -1137,112 +1166,135 @@ let hudMode: HudMode = ((): HudMode => {
 
 function applyHudMode(mode: HudMode): void {
   hudMode = mode;
-  const hudEl = document.getElementById('hud');
-  if (hudEl) {
-    hudEl.classList.remove('mode-full', 'mode-compact', 'mode-immersive');
-    hudEl.classList.add(`mode-${mode}`);
+  hud.dataset.mode = mode;
+  setHudPopovers(null);
+  if (currentScreen === 'none') applyGameLayout();
+  for (const button of hud.querySelectorAll<HTMLButtonElement>('#hudModePanel [data-mode]')) {
+    const selected = button.dataset.mode === mode;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
   }
-
-  // 直接控制 display：不依赖 CSS 优先级，点了就一定有变化
-  const show = (selector: string, visible: boolean): void => {
-    document.querySelectorAll<HTMLElement>(`#hud ${selector}`).forEach((el) => {
-      el.style.display = visible ? '' : 'none';
-    });
-  };
-
-  // 基础操作：任何模式都必须保留（沉浸模式不是无 UI）
-  show('#stick', true);
-  show('#btnRun', true);
-  show('#btnCrouch', true);
-  show('#btnTorch', true);
-  show('#btnInteract', true);
-  show('#btnHudMode', true);
-
-  // 状态与任务
-  show('.hud-status', mode !== 'immersive');
-  show('.hud-quest', mode === 'full');
-  show('.hud-quest--mini', mode === 'compact');
-
-  // 物品栏与功能导航
-  show('.hud-hotbar', mode === 'full');
-  show('.hud-icons', mode === 'full');
-  show('#hudMore', mode !== 'full');
-
-  // 同步模式面板的选中态
-  document.querySelectorAll('#hudModePanel [data-mode]').forEach((el) => {
-    el.classList.toggle('active', (el as HTMLElement).dataset.mode === mode);
-  });
-
   try {
     localStorage.setItem(HUD_MODE_KEY, mode);
   } catch {
-    /* 忽略 */
+    /* The mode still applies when storage is unavailable. */
   }
 }
 
-function toggleHudModePanel(): void {
-  document.getElementById('hudModePanel')?.classList.toggle('hidden');
+function setHudPopovers(open: 'tools' | 'modes' | null): void {
+  document.getElementById('hudTools')?.classList.toggle('open', open === 'tools');
+  document.getElementById('hudModePanel')?.classList.toggle('hidden', open !== 'modes');
+  document.getElementById('btnHudTools')?.setAttribute('aria-expanded', String(open === 'tools'));
+  document.getElementById('btnHudMode')?.setAttribute('aria-expanded', String(open === 'modes'));
 }
 
+type HudPanel = 'bag' | 'map' | 'archive';
 
-// ---- 背包与地图浮层 ----
-function openHudPanel(kind: 'bag' | 'map', deps: {
-  inventory: InventoryState;
-  grid: MazeGrid;
-  player: { x: number; z: number };
-  props: ReadonlyArray<{ kind: string; x: number; z: number }>;
-}): void {
-  const panel = document.getElementById('hudPanel');
-  const title = document.getElementById('hudPanelTitle');
-  const body = document.getElementById('hudPanelBody');
-  if (!panel || !title || !body) return;
+function openHudPanel(kind: HudPanel): void {
+  const title = document.getElementById('hudPanelTitle')!;
+  const body = document.getElementById('hudPanelBody')!;
+  const { inventory, player, props, grid, archives } = hudSession;
+  if (!grid || !running) return;
 
-  title.textContent = kind === 'bag' ? '背包' : '地图';
-  body.innerHTML = '';
-
+  title.textContent = { bag: '背包', map: '附近地图', archive: '调查档案' }[kind];
   if (kind === 'bag') {
-    const rows = deps.inventory.slots.map((stack, index) => {
-      const active = index === deps.inventory.selected ? ' active' : '';
-      if (!stack) {
-        return `<div class="bag-row${active}"><b>${index + 1}</b><span class="grow">空</span></div>`;
-      }
-      const def = ITEMS[stack.id];
-      return `<div class="bag-row${active}"><b>${index + 1}</b><span class="grow">${def.name}</span><span class="cnt">×${stack.count}</span></div>`;
-    });
-    body.innerHTML = rows.join('') || '<p class="ui-row__note">背包是空的，去储物柜找点东西</p>';
-  } else {
-    // 只画出已探索区域：以玩家为中心 21×21 格
+    const rows = inventory.slots.map((stack, index) => {
+      const active = index === inventory.selected ? ' active' : '';
+      const name = stack ? ITEMS[stack.id].name : '空';
+      const count = stack ? `<span class="cnt">×${stack.count}</span>` : '';
+      return `<button type="button" data-bag-slot="${index}" class="bag-row${active}" aria-pressed="${!!active}">
+        <b>${index + 1}</b><span class="grow">${name}</span>${count}
+      </button>`;
+    }).join('');
+    const canRecharge = inventory.slots[inventory.selected]?.id === 'battery' && hudSession.getTorchCharge() < 1;
+    body.innerHTML = rows + `<footer class="bag-footer"><span>手电电量 ${Math.round(hudSession.getTorchCharge() * 100)}%</span>
+      <button type="button" class="ui-btn" data-use-battery ${canRecharge ? '' : 'disabled'}>使用电池</button></footer>`;
+  } else if (kind === 'map') {
     const radius = 10;
-    const cellX = Math.floor(deps.player.x / CELL_SIZE_METERS);
-    const cellY = Math.floor(deps.player.z / CELL_SIZE_METERS);
+    const cellX = Math.floor(player.x / CELL_SIZE_METERS);
+    const cellY = Math.floor(player.z / CELL_SIZE_METERS);
     const propCells = new Set(
-      deps.props.map((p) => `${Math.floor(p.x / CELL_SIZE_METERS)},${Math.floor(p.z / CELL_SIZE_METERS)}`),
+      props.map((prop) => `${Math.floor(prop.x / CELL_SIZE_METERS)},${Math.floor(prop.z / CELL_SIZE_METERS)}`),
     );
 
     const cells: string[] = [];
     for (let y = cellY - radius; y <= cellY + radius; y += 1) {
       for (let x = cellX - radius; x <= cellX + radius; x += 1) {
-        const walkable = isWalkable(deps.grid, x, y);
-        const cls: string[] = [walkable ? 'seen' : 'wall'];
+        const cls = [isWalkable(grid, x, y) ? 'walkable' : 'wall'];
         if (propCells.has(`${x},${y}`)) cls.push('prop');
         if (x === cellX && y === cellY) cls.push('player');
         cells.push(`<i class="${cls.join(' ')}"></i>`);
       }
     }
-    body.innerHTML = `<div class="map-grid" style="grid-template-columns:repeat(${radius * 2 + 1},1fr)">${cells.join('')}</div>`;
+    body.innerHTML = `<div class="map-grid" role="img" aria-label="玩家周围的 21 × 21 格地图" style="grid-template-columns:repeat(${radius * 2 + 1},1fr)">${cells.join('')}</div>`;
+  } else {
+    const recovered = props.filter((prop) => prop.kind === 'archive' && archives.has(prop.id));
+    const notes: Record<string, string> = {
+      'archive-1': '走廊里有两个配电箱。指示灯都亮起来以后，再去找总闸。',
+      'archive-2': '它会循声靠近。听见脚步逼近时，停下奔跑，找掩护并蹲下。',
+    };
+    body.innerHTML = `<article class="archive-entry"><h3>实体 · Bacteria</h3>
+      <p>Level 0 的游荡实体。它会追逐视野中的目标，也会调查附近的响动。</p></article>` +
+      (recovered.length ? recovered.map((prop) => `<article class="archive-entry">
+        <h3>${escapeHtml(prop.name)}</h3><p>${notes[prop.id] ?? '已回收。'}</p>
+      </article>`).join('') : '<p class="ui-row__note">尚未收集到调查档案。</p>');
   }
-
-  panel.classList.remove('hidden');
-  paused = true;
+  if (currentScreen !== 'hudPanel') {
+    showScreen('hudPanel');
+    document.getElementById('btnHudPanelClose')?.focus();
+  }
 }
 
-function closeHudPanel(): void {
-  document.getElementById('hudPanel')?.classList.add('hidden');
-  if (running) paused = false;
+function bindHudControls(): void {
+  const bar = document.getElementById('sideBar')!;
+  bar.addEventListener('click', (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button');
+    if (!button || !running || currentScreen !== 'none') return;
+    const expanded = button.getAttribute('aria-expanded') === 'true';
+    if (button.id === 'btnHudMode') setHudPopovers(expanded ? null : 'modes');
+    else if (button.id === 'btnHudTools') setHudPopovers(expanded ? null : 'tools');
+    else if (button.id === 'btnSettings') showScreen('settings');
+    else {
+      const panel = button.dataset.panel;
+      if (panel === 'bag' || panel === 'map' || panel === 'archive') openHudPanel(panel);
+    }
+  });
+
+  document.getElementById('hudModePanel')?.addEventListener('click', (event) => {
+    const mode = (event.target as Element).closest<HTMLButtonElement>('button[data-mode]')?.dataset.mode;
+    if (mode === 'full' || mode === 'compact' || mode === 'immersive') applyHudMode(mode);
+  });
+  document.getElementById('hudPanelBody')?.addEventListener('click', (event) => {
+    if (currentScreen !== 'hudPanel') return;
+    const target = event.target as Element;
+    if (target.closest('[data-use-battery]')) {
+      if (hudSession.useBattery()) {
+        openHudPanel('bag');
+        notify('手电筒已充电', 'good');
+        document.querySelector<HTMLElement>('[data-use-battery]:not(:disabled), [data-bag-slot].active')?.focus();
+      }
+      return;
+    }
+    const button = target.closest<HTMLButtonElement>('[data-bag-slot]');
+    if (!button) return;
+    const index = Number(button.dataset.bagSlot);
+    hudSession.selectSlot(index);
+    openHudPanel('bag');
+    document.querySelector<HTMLElement>(`[data-bag-slot="${index}"]`)?.focus();
+  });
+  document.getElementById('hudPanel')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeOverlay();
+  });
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (currentScreen === 'none') setHudPopovers(null);
+    else closeOverlay();
+  });
 }
 
 // ---- 轻量通知 ----
 let noticeTimer = 0;
+let noticeHideTimer = 0;
 
 /** 统一的短提示：拾取、任务、保存结果都走它 */
 function notify(text: string, tone: 'info' | 'warn' | 'good' = 'info'): void {
@@ -1252,10 +1304,11 @@ function notify(text: string, tone: 'info' | 'warn' | 'good' = 'info'): void {
   box.dataset.tone = tone;
   box.classList.remove('hidden');
   requestAnimationFrame(() => box.classList.add('show'));
-  if (noticeTimer) window.clearTimeout(noticeTimer);
+  window.clearTimeout(noticeTimer);
+  window.clearTimeout(noticeHideTimer);
   noticeTimer = window.setTimeout(() => {
     box.classList.remove('show');
-    window.setTimeout(() => box.classList.add('hidden'), 200);
+    noticeHideTimer = window.setTimeout(() => box.classList.add('hidden'), 200);
   }, 1800);
 }
 
@@ -1264,59 +1317,47 @@ let selectedSaveId: string | null = null;
 let pendingLevelId = 'level-0';
 let editingSaveId: string | null = null;
 
-/**
- * 界面状态机。
- *
- * 这是本版所有「按钮点了没反应」的根因所在：
- * 之前每个入口各自 add/remove hidden，没有统一出口，
- * 关一个界面时另一层还盖在上面，看起来就是按钮全失效。
- *
- * 现在只有一个入口 showScreen / 一个出口 closeOverlay。
- */
 const ALL_SCREENS = [
-  'menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits', 'layoutEditor', 'archive',
+  'menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits', 'layoutEditor', 'hudPanel', 'loading',
 ] as const;
-type ScreenName = (typeof ALL_SCREENS)[number] | 'none';
+type ScreenName = (typeof ALL_SCREENS)[number] | 'none' | 'cutscene';
 
 let currentScreen: ScreenName = 'menu';
 
 function showScreen(id: ScreenName): void {
+  if (id !== 'none') {
+    resetGameInput?.();
+    setHudPopovers(null);
+  }
   for (const screen of ALL_SCREENS) {
     document.getElementById(screen)?.classList.toggle('hidden', screen !== id);
   }
+  hud.classList.toggle('hidden', id !== 'none' || !running);
   currentScreen = id;
-
-  // 游戏进行中（id === 'none'）才显示 HUD，其余覆盖层一律让位
-  const hudEl = document.getElementById('hud');
-  if (hudEl) hudEl.classList.toggle('hidden', id !== 'none');
+  if (id === 'none') applyGameLayout();
 }
 
-/** 关闭当前覆盖层，回到上一层。所有「返回 / 取消 / ✕」都走这里 */
+/** Return to the owner of the current overlay. */
 function closeOverlay(): void {
   switch (currentScreen) {
     case 'settings':
-      closeSettings();
-      return;
+    case 'hudPanel':
+      showScreen(running ? 'none' : 'menu');
+      break;
     case 'layoutEditor':
-      closeLayoutEditor(false);
-      return;
-    case 'archive':
-      closeArchive();
-      return;
+      closeLayoutEditor();
+      break;
     case 'confirm':
+      confirmAction = null;
+      showScreen('saves');
+      break;
     case 'saveForm':
       showScreen('saves');
-      return;
+      break;
+    case 'saves':
     case 'credits':
       showScreen('menu');
-      return;
-    case 'saves':
-      if (running) showScreen('none');
-      else showScreen('menu');
-      return;
-    default:
-      if (running) showScreen('none');
-      else showScreen('menu');
+      break;
   }
 }
 
@@ -1467,7 +1508,7 @@ function openSaveForm(editId: string | null): void {
   if (hint) hint.textContent = '';
 
   const ok = document.getElementById('btnSaveFormOk');
-  if (ok) ok.textContent = slot ? '保存并进入' : '创建并进入';
+  if (ok) ok.textContent = slot ? '保存档案' : '创建并进入';
 
   showScreen('saveForm');
 }
@@ -1516,18 +1557,18 @@ function stopMenuScene(): void {
 
 function ensureMusic(): MusicPlayer {
   if (!music) {
-    music = createMusic('music/menu.ogg', 1);
+    music = createMusic('music/menu.ogg', settings.musicVolume);
   }
   return music;
 }
 
 function ensureSfx(): Sfx {
-  if (!sfx) sfx = createSfx(Math.max(0.6, settings.volume));
+  if (!sfx) sfx = createSfx(settings.volume);
   return sfx;
 }
 
 function ensureAmbient(): Ambient {
-  if (!ambient) ambient = createAmbient(Math.max(0.7, settings.volume));
+  if (!ambient) ambient = createAmbient(settings.volume);
   return ambient;
 }
 
@@ -1559,7 +1600,10 @@ function bindSaveScreens(): void {
     if (!selectedSaveId) return;
     const slot = getSave(selectedSaveId);
     askConfirm(`确定删除「${slot?.name ?? '这份档案'}」吗？`, () => {
-      if (selectedSaveId) deleteSave(selectedSaveId);
+      if (!selectedSaveId || !deleteSave(selectedSaveId)) {
+        notify('无法删除档案', 'warn');
+        return;
+      }
       selectedSaveId = null;
       renderSaveList();
       showScreen('saves');
@@ -1575,7 +1619,6 @@ function bindSaveScreens(): void {
       askConfirm('这份档案已损坏，无法读取。', () => showScreen('saves'));
       return;
     }
-    showScreen('menu');
     void begin(slot);
   });
 
@@ -1604,7 +1647,10 @@ function bindSaveScreens(): void {
     }
 
     if (editingSaveId) {
-      updateSave(editingSaveId, { name: name.trim(), note: note.trim() });
+      if (!updateSave(editingSaveId, { name: name.trim(), note: note.trim() })) {
+        if (hint) hint.textContent = '存档写入失败，请检查存储空间';
+        return;
+      }
       selectedSaveId = editingSaveId;
       renderSaveList();
       showScreen('saves');
@@ -1635,25 +1681,7 @@ function bindSaveScreens(): void {
     }
 
     selectedSaveId = slot.id;
-    showScreen('menu');
     void begin(slot);
-  });
-
-  // 布局编辑
-  document.getElementById('btnLayoutEdit')?.addEventListener('click', () => {
-    const editing = !layoutEditing;
-    setLayoutEditing(editing);
-    const button = document.getElementById('btnLayoutEdit');
-    if (button) button.textContent = editing ? '完成' : '自定义按键';
-  });
-  document.getElementById('btnLayoutDone')?.addEventListener('click', () => {
-    setLayoutEditing(false);
-    const button = document.getElementById('btnLayoutEdit');
-    if (button) button.textContent = '自定义按键';
-  });
-  document.getElementById('btnLayoutReset')?.addEventListener('click', () => {
-    layout = resetLayout();
-    applyLayout(layout);
   });
 
   // 确认框
@@ -1675,7 +1703,7 @@ function bindSaveScreens(): void {
       logError('confirm-action', error);
       notify('操作失败，已记录日志', 'warn');
     }
-    closeOverlay();
+    if (currentScreen === 'confirm') closeOverlay();
   });
 }
 
@@ -1689,55 +1717,6 @@ function bindUiSounds(): void {
     const target = event.target as HTMLElement | null;
     if (target?.closest?.('#menuItems button')) ensureSfx().play('hover');
   }, true);
-}
-
-// ---- 左侧功能栏 ----
-function bindSidebar(): void {
-  const sidebar = document.getElementById('sideBar');
-  if (!sidebar) return;
-
-  sidebar.addEventListener('pointerup', (event) => {
-    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-panel]');
-    if (!button) return;
-    event.preventDefault();
-    event.stopPropagation();
-
-    const panel = button.dataset.panel;
-    sidebar.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
-    button.classList.add('active');
-
-    if (panel === 'archive') {
-      openArchive();
-      return;
-    }
-    if (panel === 'bag') {
-      if (hudSession.grid) openHudPanel('bag', { inventory: hudSession.inventory, grid: hudSession.grid, player: hudSession.player, props: hudSession.props });
-      return;
-    }
-    if (panel === 'map') {
-      if (hudSession.grid) openHudPanel('map', { inventory: hudSession.inventory, grid: hudSession.grid, player: hudSession.player, props: hudSession.props });
-      return;
-    }
-    if (panel === 'quest') {
-      applyHudMode(hudMode === 'immersive' ? 'full' : hudMode);
-      return;
-    }
-  }, true);
-}
-
-function openArchive(): void {
-  if (!document.getElementById('archive')) return;
-  paused = true;
-  showScreen('archive');
-}
-
-function closeArchive(): void {
-  if (running) {
-    paused = false;
-    showScreen('none');
-  } else {
-    showScreen('menu');
-  }
 }
 
 // ---- 设置页 ----
@@ -1784,24 +1763,26 @@ function refreshDebugReadout(): void {
 let fpsSample = 0;
 let entityDebugText = '未生成';
 
-function markSettingsChanged(): void {
-  saveSettings();
+let settingsNoticeTimer = 0;
+function markSettingsChanged(): boolean {
+  const saved = saveSettings();
   const state = document.getElementById('settingsSaveState');
   if (state) {
-    state.textContent = '已保存';
-    state.classList.add('saved');
-    window.setTimeout(() => {
+    state.textContent = saved ? '已保存' : '无法保存设置';
+    state.classList.toggle('saved', saved);
+    window.clearTimeout(settingsNoticeTimer);
+    if (saved) settingsNoticeTimer = window.setTimeout(() => {
       state.textContent = '';
       state.classList.remove('saved');
     }, 1400);
   }
+  return saved;
 }
 
 function persistSettings(): void {
-  saveSettings();
-  markSettingsChanged();
-  notify('设置已保存');
-  closeSettings();
+  if (markSettingsChanged()) notify('设置已保存');
+  else notify('当前设置已应用，但无法写入本机', 'warn');
+  closeOverlay();
 }
 
 function syncSettingsUi(): void {
@@ -1882,12 +1863,14 @@ function bindSettings(): void {
   // 滑块
   sensitivity?.addEventListener('input', () => {
     settings.sensitivity = Number(sensitivity.value) || 100;
+    updateGameSensitivity?.(settings.sensitivity / 100);
     syncSettingsUi();
     markSettingsChanged();
   });
 
   volumeInput?.addEventListener('input', () => {
     settings.volume = (Number(volumeInput.value) || 0) / 100;
+    updateGameVolume?.(settings.volume);
     sfx?.setVolume(settings.volume);
     ambient?.setVolume(settings.volume);
     syncSettingsUi();
@@ -1942,97 +1925,25 @@ function bindSettings(): void {
     settings.musicVolume = 1;
     settings.fpsCap = 120;
     debugMode = false;
+    updateGameSensitivity?.(settings.sensitivity / 100);
+    updateGameVolume?.(settings.volume);
+    sfx?.setVolume(settings.volume);
+    ambient?.setVolume(settings.volume);
+    music?.setVolume(settings.musicVolume);
     syncSettingsUi();
     applyDebugUi();
     persistSettings();
   });
 }
 
-// ---- 局内设置 ----
-let inGameSettings = false;
-
-function openSettingsInGame(): void {
-  inGameSettings = true;
-  paused = true;
-  // 摇杆和蹲键必须让开，否则会盖住设置页的按钮
-  hud.classList.add('hidden');
-  document.getElementById('settings')?.classList.remove('hidden');
-}
-
-/**
- * 关闭设置。**不再依赖 inGameSettings** ——
- * 之前主菜单打开设置时 inGameSettings 是 false，函数第一行就 return，
- * 于是 ✕、「完成」、「恢复默认」三个按钮全部表现为「点了没反应」。
- */
-function closeSettings(): void {
-  document.getElementById('settings')?.classList.add('hidden');
-
-  if (inGameSettings) {
-    inGameSettings = false;
-    paused = false;
-    showScreen('none');
-  } else {
-    showScreen('menu');
-  }
-}
-
-/** 兼容旧调用名 */
-function closeSettingsInGame(): void {
-  closeSettings();
-}
-
-document.addEventListener('pointerup', (event) => {
-  const target = event.target as HTMLElement | null;
-  if (!target) return;
-
-  if (target.closest('#btnSettings') && running) {
-    event.preventDefault();
-    event.stopPropagation();
-    openSettingsInGame();
-    return;
-  }
-  if (target.closest('#btnToMenu') && running) {
-    event.preventDefault();
-    event.stopPropagation();
-    inGameSettings = false;
-    quitToMenu();
-  }
-}, true);
-
-// ---- 退出到主菜单 ----
 function quitToMenu(): void {
-  // 回主菜单时务必关掉设置面板，避免残留遮罩
-  inGameSettings = false;
-  paused = false;
-  document.getElementById('settings')?.classList.add('hidden');
-  document.getElementById('archive')?.classList.add('hidden');
-  document.getElementById('levelCard')?.classList.add('hidden');
-  document.getElementById('deathFlash')?.classList.remove('on');
-  const stop = stopCurrent;
-  stopCurrent = null;
-  if (stop) stop();
-  hud.classList.add('hidden');
-  showMenuScreen('THE BACKROOMS', '继续游戏', '档案已保存。');
+  stopCurrent?.();
+  showMenuScreen('THE BACKROOMS', '继续游戏', '选择探索档案继续。');
   startMenuScene();
-  ensureMusic().setActive(true);
-  ensureMusic().play();
+  const player = ensureMusic();
+  player.setActive(true);
+  player.play();
 }
-
-// 用捕获阶段绑，避免被 canvas 的指针捕获吃掉
-document.addEventListener('pointerup', (event) => {
-  const target = event.target as HTMLElement | null;
-  if (!target || !target.closest('#btnQuit')) return;
-  event.preventDefault();
-  event.stopPropagation();
-  quitToMenu();
-}, true);
-
-document.addEventListener('click', (event) => {
-  const target = event.target as HTMLElement | null;
-  if (!target || !target.closest('#btnQuit')) return;
-  event.preventDefault();
-  quitToMenu();
-}, true);
 
 // ---- 菜单交互 ----
 function bindMenu(): void {
@@ -2054,19 +1965,9 @@ function bindMenu(): void {
       // 先进入探索档案中心，不再直接进 Level 0
       openSavesScreen();
     } else if (action === 'credits') {
-      menu.classList.add('hidden');
-      credits.classList.remove('hidden');
+      showScreen('credits');
     } else if (action === 'settings') {
-      menu.classList.add('hidden');
-      document.getElementById('settings')?.classList.remove('hidden');
-    } else if (action === 'back') {
-      if (inGameSettings) {
-        closeSettingsInGame();
-        return;
-      }
-      credits.classList.add('hidden');
-      document.getElementById('settings')?.classList.add('hidden');
-      menu.classList.remove('hidden');
+      showScreen('settings');
     } else if (action === 'quit') {
       const cap = (window as unknown as { Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } } }).Capacitor;
       if (cap?.Plugins?.App?.exitApp) cap.Plugins.App.exitApp();
@@ -2076,7 +1977,7 @@ function bindMenu(): void {
 
   // 键盘：上下选择 + 回车
   window.addEventListener('keydown', (event) => {
-    if (running) return;
+    if (currentScreen !== 'menu') return;
     const items = Array.from(
       menu.querySelectorAll<HTMLButtonElement>('#menuItems button:not(:disabled)'),
     );
@@ -2131,46 +2032,17 @@ try {
     const c = document.getElementById('menuCanvas') as HTMLCanvasElement | null;
     if (c) menuScene?.resize(c.clientWidth || window.innerWidth, c.clientHeight || window.innerHeight);
   });
-  bindSidebar();
-  document.getElementById('btnHudPanelClose')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    closeHudPanel();
-  });
   bindSaveScreens();
   bindLayoutEditorControls();
-
+  bindHudControls();
+  new ResizeObserver(() => {
+    if (currentScreen === 'none') applyGameLayout();
+  }).observe(hud);
   applyHudMode(hudMode);
-  document.getElementById('btnHudMode')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    toggleHudModePanel();
-    ensureSfx().play('click');
+  document.getElementById('btnToMenu')?.addEventListener('click', () => {
+    if (running) quitToMenu();
+    else closeOverlay();
   });
-
-  document.getElementById('btnSettingsMini')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openSettingsInGame();
-  });
-
-  document.getElementById('hudModePanel')?.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-mode]');
-    if (!button) return;
-    const mode = button.dataset.mode as HudMode | undefined;
-    if (!mode) return;
-    event.preventDefault();
-    event.stopPropagation();
-    applyHudMode(mode);
-    toggleHudModePanel();
-    notify(mode === 'full' ? 'HUD：完整模式' : mode === 'compact' ? 'HUD：折叠模式' : 'HUD：沉浸模式');
-    ensureSfx().play('toggle');
-  });
-  document.getElementById('btnCloseArchive')?.addEventListener('pointerup', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    closeArchive();
-  }, true);
   // 主菜单一出现就尝试播放；被浏览器拦会在第一次点击时自动补上
   ensureMusic().play();
 } catch (error) {

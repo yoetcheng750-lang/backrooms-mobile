@@ -79,7 +79,7 @@
       </div>
 
       <footer class="saves-foot">
-        <button type="button" class="ui-btn" data-action="back">返回</button>
+        <button type="button" class="ui-btn" data-overlay-close>返回</button>
         <div class="right">
           <button type="button" class="ui-btn" id="btnEditSave" disabled>编辑档案</button>
           <button type="button" class="ui-btn ui-btn--danger" id="btnDeleteSave" disabled>删除档案</button>
@@ -254,7 +254,7 @@
         <button type="button" class="ui-btn" id="btnPresetDelete">删除预设</button>
         <span style="flex:1"></span>
         <span class="label">大小</span>
-        <input id="layoutScale" class="ui-range" type="range" min="70" max="160" step="5" value="100" />
+        <input id="layoutScale" class="ui-range" type="range" min="75" max="150" step="5" value="100" />
         <span class="ui-row__value" id="layoutScaleValue">100%</span>
         <button type="button" class="ui-btn" id="btnLayoutReset">恢复默认</button>
         <button type="button" class="ui-btn ui-btn--primary" id="btnLayoutSave">保存并完成</button>
@@ -273,62 +273,68 @@
         <dt>代码审查</dt><dd>ChatGPT Plus</dd>
         <dt>灵感</dt><dd>《逃离后室》Escape the Backrooms</dd>
       </dl>
-      <button type="button" data-action="back">返回</button>
+      <button type="button" data-overlay-close>返回</button>
     </div>
   </div>
 
   <!-- 游戏内 HUD（按设计稿重排） -->
-  <div id="hud" class="hidden">
-    <!-- 左上：层级与状态 -->
-    <div class="hud-status">
-      <div class="hud-level" id="hudLevel">LEVEL 0 · 大厅</div>
-      <div class="hud-statrow">
-        <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M13 3l-1 8h5l-6 10 1-8H7z"/></svg>
-        <span class="nm">体力</span>
-        <div class="hud-bar"><i id="staminaBar"></i></div>
+  <div id="hud" class="hidden" data-mode="full">
+    <div class="hud-info">
+      <!-- 左上：层级与状态 -->
+      <div class="hud-status">
+        <div class="hud-level" id="hudLevel">LEVEL 0 · 大厅</div>
+        <div class="hud-statrow">
+          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M13 3l-1 8h5l-6 10 1-8H7z"/></svg>
+          <span class="nm">体力</span>
+          <div class="hud-bar"><i id="staminaBar"></i></div>
+        </div>
+        <div class="hud-statrow">
+          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 3a6 6 0 00-3 11v4h6v-4a6 6 0 00-3-11z"/></svg>
+          <span class="nm">理智</span>
+          <div class="hud-bar hud-bar--sanity"><i id="sanityBar"></i></div>
+        </div>
+        <div class="hud-debug" id="hudTop">
+          <span id="hudFps">– fps</span>
+          <span id="hudState"></span>
+          <span class="torch-gauge"><i id="torchMeter"></i></span>
+        </div>
       </div>
-      <div class="hud-statrow">
-        <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 3a6 6 0 00-3 11v4h6v-4a6 6 0 00-3-11z"/></svg>
-        <span class="nm">理智</span>
-        <div class="hud-bar hud-bar--sanity"><i id="sanityBar"></i></div>
-      </div>
-      <div class="hud-debug" id="hudTop">
-        <span id="hudFps">– fps</span>
-        <span id="hudState"></span>
-        <span class="torch-gauge"><i id="torchMeter"></i></span>
-        <span id="saveTip" aria-live="polite">已保存</span>
-      </div>
+
+      <!-- 左中：任务 -->
+      <section class="hud-quest" id="questPanel">
+        <header>
+          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/></svg>
+          <span>当前任务</span>
+          <b id="questCount">(0/3)</b>
+        </header>
+        <ul id="questList"></ul>
+      </section>
+
+      <div class="hud-quest--mini" id="questMini"></div>
     </div>
 
-    <!-- 左中：任务 -->
-    <section class="hud-quest" id="questPanel" data-drag="questPanel">
-      <header>
-        <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/></svg>
-        <span>当前任务</span>
-        <b id="questCount">(0/3)</b>
-      </header>
-      <ul id="questList"></ul>
-    </section>
-
     <!-- 右上：功能图标栏 -->
-    <nav class="hud-icons" id="sideBar" data-drag="sideBar">
-      <button type="button" data-panel="bag" aria-label="背包">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V6a3 3 0 016 0v2h3v12H4V8zm2 0h4V6a2 2 0 00-4 0z"/></svg>
-        <span>背包</span>
-      </button>
-      <button type="button" data-panel="map" aria-label="地图">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9a2.5 2.5 0 110-5 2.5 2.5 0 010 5z"/></svg>
-        <span>地图</span>
-      </button>
-      <button type="button" data-panel="archive" aria-label="档案">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM13 4v5h5"/></svg>
-        <span>档案</span>
-      </button>
+    <nav class="hud-icons" id="sideBar" aria-label="局内菜单">
+      <div class="hud-tools" id="hudTools">
+        <button type="button" data-panel="bag" aria-label="背包">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V6a3 3 0 016 0v2h3v12H4V8zm2 0h4V6a2 2 0 00-4 0z"/></svg>
+          <span>背包</span>
+        </button>
+        <button type="button" data-panel="map" aria-label="地图">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9a2.5 2.5 0 110-5 2.5 2.5 0 010 5z"/></svg>
+          <span>地图</span>
+        </button>
+        <button type="button" data-panel="archive" aria-label="档案">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM13 4v5h5"/></svg>
+          <span>档案</span>
+        </button>
+      </div>
+      <button type="button" id="btnHudTools" aria-label="更多功能" aria-controls="hudTools" aria-expanded="false">更多</button>
       <button type="button" id="btnSettings" aria-label="设置">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 100 8 4 4 0 000-8zm9 4l-2-1 1-2-2-2-2 1-1-2h-3l-1 2-2-1-2 2 1 2-2 1v3l2 1-1 2 2 2 2-1 1 2h3l1-2 2 1 2-2-1-2z"/></svg>
         <span>设置</span>
       </button>
-      <button type="button" id="btnHudMode" aria-label="HUD 模式">
+      <button type="button" id="btnHudMode" aria-label="HUD 模式" aria-controls="hudModePanel" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>
       </button>
     </nav>
@@ -341,38 +347,10 @@
       <button type="button" data-mode="immersive"><em></em>沉浸模式<b>✓</b></button>
     </div>
 
-    <!-- 折叠模式：功能收纳入口 -->
-    <nav class="hud-more hidden" id="hudMore">
-      <button type="button" data-panel="bag" aria-label="背包">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V6a3 3 0 016 0v2h3v12H4V8zm2 0h4V6a2 2 0 00-4 0z"/></svg>
-      </button>
-      <button type="button" data-panel="map" aria-label="地图">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9a2.5 2.5 0 110-5 2.5 2.5 0 010 5z"/></svg>
-      </button>
-      <button type="button" data-panel="archive" aria-label="档案">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM13 4v5h5"/></svg>
-      </button>
-      <button type="button" id="btnSettingsMini" aria-label="设置">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 100 8 4 4 0 000-8zm9 4l-2-1 1-2-2-2-2 1-1-2h-3l-1 2-2-1-2 2 1 2-2 1v3l2 1-1 2 2 2 2-1 1 2h3l1-2 2 1 2-2-1-2z"/></svg>
-      </button>
-    </nav>
-
-    <!-- 背包 / 地图 通用浮层 -->
-    <div class="hud-panel hidden" id="hudPanel">
-      <header>
-        <span id="hudPanelTitle">背包</span>
-        <button type="button" class="ui-close" id="btnHudPanelClose" aria-label="关闭">✕</button>
-      </header>
-      <div class="hud-panel__body" id="hudPanelBody"></div>
-    </div>
-
-    <!-- 折叠模式：简化任务提示 -->
-    <div class="hud-quest--mini hidden" id="questMini"></div>
-
     <!-- 右侧中部：交互 -->
-    <button type="button" id="btnInteract" class="hud-interact" data-drag="interact">
+    <button type="button" id="btnInteract" aria-label="交互" class="hud-interact" data-drag="interact">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 013 0v6h1V4a1.5 1.5 0 013 0v7h1V6a1.5 1.5 0 013 0v9a6 6 0 01-6 6h-1a6 6 0 01-6-6v-3a1.5 1.5 0 013 0z"/></svg>
-      <span>交互</span>
+      <span id="interactLabel">交互</span>
     </button>
 
     <!-- 右下：道具与动作 -->
@@ -390,17 +368,17 @@
     <!-- 底部：快捷物品栏 -->
     <div class="hud-hotbar" data-drag="hotbar">
       <button type="button" class="hud-hotbar__arrow" data-hot="prev" aria-label="上一格">‹</button>
-      <div class="hud-slot" data-slot="0"><b>1</b><i>空</i></div>
-      <div class="hud-slot" data-slot="1"><b>2</b><i>空</i></div>
-      <div class="hud-slot" data-slot="2"><b>3</b><i>空</i></div>
-      <div class="hud-slot" data-slot="3"><b>4</b><i>空</i></div>
-      <div class="hud-slot" data-slot="4"><b>5</b><i>空</i></div>
+      <button type="button" class="hud-slot" data-slot="0"><b>1</b><i>空</i></button>
+      <button type="button" class="hud-slot" data-slot="1"><b>2</b><i>空</i></button>
+      <button type="button" class="hud-slot" data-slot="2"><b>3</b><i>空</i></button>
+      <button type="button" class="hud-slot" data-slot="3"><b>4</b><i>空</i></button>
+      <button type="button" class="hud-slot" data-slot="4"><b>5</b><i>空</i></button>
       <button type="button" class="hud-hotbar__arrow" data-hot="next" aria-label="下一格">›</button>
     </div>
 
     <!-- 左下：摇杆与奔跑 -->
-    <div id="stick" data-drag="stick">
-      <div id="stickKnob"></div>
+    <div id="stick" class="hud-stick" data-drag="stick">
+      <div id="stickKnob" class="stick-knob"></div>
       <span class="stick-arrow up">▲</span>
       <span class="stick-arrow down">▼</span>
       <span class="stick-arrow left">◀</span>
@@ -411,6 +389,26 @@
       <span>奔跑</span>
     </button>
   </div>
+
+  <div id="loading" class="hidden" role="status">
+    <div class="loading-box">
+      <div class="spinner" aria-hidden="true"></div>
+      <p id="loadingStage">正在进入大厅…</p>
+      <div class="loading-row"><div class="loading-track"><div id="loadingBar"></div></div><span id="loadingPct">0%</span></div>
+    </div>
+  </div>
+
+  <div class="hud-overlay hidden" id="hudPanel" role="dialog" aria-modal="true" aria-labelledby="hudPanelTitle">
+    <div class="hud-panel">
+      <header>
+        <span id="hudPanelTitle">背包</span>
+        <button type="button" class="ui-close" id="btnHudPanelClose" data-overlay-close aria-label="关闭">✕</button>
+      </header>
+      <div class="hud-panel__body" id="hudPanelBody"></div>
+    </div>
+  </div>
+
+  <div id="saveTip" class="save-tip" role="status">档案已自动保存</div>
 
   <div id="notice" class="hidden" data-tone="info"></div>
 

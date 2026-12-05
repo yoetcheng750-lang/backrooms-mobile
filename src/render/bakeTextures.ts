@@ -213,12 +213,20 @@ function openDb(): Promise<IDBDatabase> {
 async function readCache(key: string): Promise<Blob[] | null> {
   try {
     const db = await openDb();
-    return await new Promise((resolve) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const req = tx.objectStore(STORE).get(key);
-      req.onsuccess = () => resolve((req.result as Blob[] | undefined) ?? null);
-      req.onerror = () => resolve(null);
-    });
+    try {
+      return await new Promise<Blob[] | null>((resolve) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).get(key);
+        req.onsuccess = () => {
+          const blobs: unknown = req.result;
+          resolve(Array.isArray(blobs) && blobs.length === 3 &&
+            blobs.every((blob) => blob instanceof Blob && blob.size > 0) ? blobs : null);
+        };
+        req.onerror = tx.onabort = () => resolve(null);
+      });
+    } finally {
+      db.close();
+    }
   } catch {
     return null;
   }
@@ -227,14 +235,17 @@ async function readCache(key: string): Promise<Blob[] | null> {
 async function writeCache(key: string, blobs: Blob[]): Promise<void> {
   try {
     const db = await openDb();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(blobs, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
+    try {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put(blobs, key);
+        tx.oncomplete = tx.onerror = tx.onabort = () => resolve();
+      });
+    } finally {
+      db.close();
+    }
   } catch {
-    /* 隐私模式下写不进去，忽略 */
+    /* Cache writes are optional. */
   }
 }
 
@@ -329,58 +340,80 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
     return rt.current;
   };
 
-  let index = 0;
-  for (const kind of kinds) {
-    const kindSize = sizeFor(kind, size);
-    const key = `${MATERIAL_VERSION}:${kind}:${kindSize}`;
-    const cached = await readCache(key);
-
-    if (cached) {
-      const [a, n, r] = await Promise.all([
-        blobToTexture(cached[0]!, true),
-        blobToTexture(cached[1]!, false),
-        blobToTexture(cached[2]!, false),
-      ]);
-      result[kind] = { albedo: a, normal: n, roughness: r, size: kindSize };
-    } else {
-      const material = quad.material as ShaderMaterial;
-      const blobs: Blob[] = [];
-
-      for (let channel = 0; channel < 3; channel += 1) {
-        material.uniforms.uKind!.value = KIND_ID[kind];
-        material.uniforms.uChannel!.value = channel;
-        material.uniforms.uSize!.value = kindSize;
-        material.uniforms.uSeed!.value = 1.0 + KIND_ID[kind] * 7.3;
-
-        const target = ensureTarget(kindSize);
-        renderer.setRenderTarget(target);
-        renderer.render(scene, camera);
-        const blob = await readPixels(renderer, target);
-        renderer.setRenderTarget(null);
-        blobs.push(blob);
-
-        // 让出主线程，加载界面的进度条能刷出来
-        await new Promise((resolve) => requestAnimationFrame(resolve));
+  const previousTarget = renderer.getRenderTarget();
+  try {
+    for (const [index, kind] of kinds.entries()) {
+      const kindSize = sizeFor(kind, size);
+      const key = `${MATERIAL_VERSION}:${kind}:${kindSize}`;
+      const cached = await readCache(key);
+      if (cached) {
+        // An interrupted or older write may contain blobs that cannot be decoded.
+        try {
+          result[kind] = await decodeMaterial(cached, kindSize);
+        } catch {
+          // Regenerate and replace the failed entry below.
+        }
       }
-
-      await writeCache(key, blobs);
-      const [a, n, r] = await Promise.all([
-        blobToTexture(blobs[0]!, true),
-        blobToTexture(blobs[1]!, false),
-        blobToTexture(blobs[2]!, false),
-      ]);
-      result[kind] = { albedo: a, normal: n, roughness: r, size: kindSize };
+      if (!result[kind]) {
+        const material = quad.material as ShaderMaterial;
+        const blobs: Blob[] = [];
+        for (let channel = 0; channel < 3; channel += 1) {
+          material.uniforms.uKind!.value = KIND_ID[kind];
+          material.uniforms.uChannel!.value = channel;
+          material.uniforms.uSize!.value = kindSize;
+          material.uniforms.uSeed!.value = 1.0 + KIND_ID[kind] * 7.3;
+          const target = ensureTarget(kindSize);
+          renderer.setRenderTarget(target);
+          renderer.render(scene, camera);
+          blobs.push(await readPixels(renderer, target));
+          renderer.setRenderTarget(previousTarget);
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        result[kind] = await decodeMaterial(blobs, kindSize);
+        await writeCache(key, blobs);
+      }
+      onProgress?.(index + 1, total, kind);
     }
-
-    index += 1;
-    onProgress?.(index, total, kind);
+    return result;
+  } catch (error) {
+    disposeBakedLibrary(result);
+    throw error;
+  } finally {
+    renderer.setRenderTarget(previousTarget);
+    quad.geometry.dispose();
+    (quad.material as ShaderMaterial).dispose();
+    rt.current?.dispose();
   }
+}
 
-  quad.geometry.dispose();
-  (quad.material as ShaderMaterial).dispose();
-  rt.current?.dispose();
+function disposeBakedTexture(texture: Texture): void {
+  texture.dispose();
+  const bitmap: unknown = texture.image;
+  if (bitmap instanceof ImageBitmap) bitmap.close();
+}
 
-  return result;
+async function decodeMaterial(blobs: Blob[], size: number): Promise<BakedMaterial> {
+  const textures: Texture[] = [];
+  try {
+    for (const [index, blob] of blobs.entries()) {
+      const texture = await blobToTexture(blob, index === 0);
+      textures.push(texture);
+      const bitmap: unknown = texture.image;
+      if (!(bitmap instanceof ImageBitmap) || bitmap.width !== size || bitmap.height !== size) {
+        throw new Error('材质缓存的贴图尺寸不正确');
+      }
+    }
+    return { albedo: textures[0]!, normal: textures[1]!, roughness: textures[2]!, size };
+  } catch (error) {
+    textures.forEach(disposeBakedTexture);
+    throw error;
+  }
+}
+
+export function disposeBakedLibrary(library: Partial<BakedLibrary>): void {
+  for (const { albedo, normal, roughness } of Object.values(library)) {
+    [albedo, normal, roughness].forEach(disposeBakedTexture);
+  }
 }
 
 /** 估算贴图显存占用（MB），perf 叠加层用 */

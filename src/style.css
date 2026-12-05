@@ -198,7 +198,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-#loadingText {
+#loadingStage {
   margin: 0 0 18px; font-size: 13px; line-height: 1.8; letter-spacing: 1px;
   color: rgba(232, 226, 204, .8);
 }
@@ -268,307 +268,6 @@ input[type="range"]::-webkit-slider-thumb {
 }
 #hud.hidden { display: none; }
 
-.hud-top {
-  position: absolute; top: calc(env(safe-area-inset-top) + 10px);
-  left: max(14px, env(safe-area-inset-left));
-  right: max(14px, env(safe-area-inset-right));
-  display: flex; align-items: center; gap: 14px;
-}
-.hud-stat {
-  display: flex; align-items: center; gap: 8px;
-  font: 12px/1 ui-monospace, monospace; color: rgba(232, 226, 204, .55);
-  flex: 0 0 auto;
-}
-.sig { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
-.sig i {
-  display: block; width: 3px; background: rgba(232, 226, 204, .5); border-radius: 1px;
-}
-.sig i:nth-child(1) { height: 4px; }
-.sig i:nth-child(2) { height: 7px; }
-.sig i:nth-child(3) { height: 10px; }
-.bat {
-  width: 20px; height: 10px; border: 1px solid rgba(232, 226, 204, .5);
-  border-radius: 2px; position: relative;
-}
-.bat::after {
-  content: ""; position: absolute; right: -3px; top: 3px; width: 2px; height: 4px;
-  background: rgba(232, 226, 204, .5); border-radius: 0 1px 1px 0;
-}
-.bat::before {
-  content: ""; position: absolute; left: 1px; top: 1px; bottom: 1px; width: 70%;
-  background: rgba(232, 226, 204, .45);
-}
-
-#staminaWrap {
-  flex: 1; height: 7px; border-radius: 4px; overflow: hidden;
-  background: rgba(120, 100, 50, .28);
-  box-shadow: inset 0 0 6px rgba(0, 0, 0, .6);
-  max-width: 640px; margin: 0 auto;
-}
-#staminaBar {
-  height: 100%; width: 100%;
-  background: linear-gradient(90deg, #f2c14e, #ffe9a8);
-  box-shadow: 0 0 12px rgba(242, 193, 78, .55);
-  transition: width .08s linear;
-}
-
-.hud-entity {
-  flex: 0 0 auto; font-size: 12px; letter-spacing: 1px;
-  color: rgba(240, 200, 190, .75);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, .8);
-}
-#btnSettings {
-  flex: 0 0 auto; pointer-events: auto;
-  padding: 7px 16px; border-radius: 3px;
-  border: 1px solid rgba(216, 178, 74, .4);
-  background: rgba(16, 14, 9, .55);
-  font: inherit; font-size: 12px; letter-spacing: 2px;
-  color: rgba(232, 226, 204, .8);
-}
-#btnSettings:active { background: rgba(60, 50, 24, .85); color: #fff; }
-
-/* --- 左侧功能栏 --- */
-.hud-side {
-  position: absolute;
-  left: max(12px, env(safe-area-inset-left));
-  top: 50%; transform: translateY(-52%);
-  display: flex; flex-direction: column; gap: 10px;
-  pointer-events: auto;
-}
-.hud-side button {
-  width: 52px; height: 52px; border-radius: 50%;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 1px; padding: 0;
-  border: 1px solid rgba(216, 178, 74, .22);
-  background: rgba(14, 12, 8, .5);
-  color: rgba(232, 226, 204, .6);
-}
-.hud-side button b {
-  font-weight: 400; font-size: 15px; line-height: 1;
-}
-.hud-side button span {
-  font-size: 9px; letter-spacing: 1px; color: rgba(232, 226, 204, .45);
-}
-.hud-side button.active,
-.hud-side button:active {
-  border-color: rgba(216, 178, 74, .8);
-  background: rgba(70, 58, 24, .6);
-  color: #f0e9d0;
-}
-
-/* --- 任务面板 --- */
-.hud-quest {
-  position: absolute; right: max(14px, env(safe-area-inset-right));
-  top: calc(env(safe-area-inset-top) + 56px);
-  width: min(300px, 42vw);
-  border: 1px solid rgba(216, 178, 74, .28);
-  background: rgba(10, 9, 6, .62);
-  padding: 10px 12px; border-radius: 3px;
-  pointer-events: auto;
-}
-.hud-quest header {
-  display: flex; align-items: center; gap: 8px;
-  font-size: 11px; letter-spacing: 2px; color: rgba(232, 226, 204, .72);
-  padding-bottom: 8px; border-bottom: 1px solid rgba(216, 178, 74, .16);
-}
-.hud-quest header b {
-  font-weight: 400; color: rgba(216, 178, 74, .9);
-}
-.hud-quest ul { list-style: none; margin: 8px 0 0; padding: 0; }
-.hud-quest li {
-  display: flex; align-items: flex-start; gap: 8px;
-  font-size: 11px; line-height: 1.6; color: rgba(232, 226, 204, .6);
-  padding: 3px 0;
-}
-.hud-quest li em {
-  flex: 0 0 10px; height: 10px; margin-top: 3px;
-  border: 1px solid rgba(216, 178, 74, .5); border-radius: 1px;
-}
-.hud-quest li.done em { background: rgba(216, 178, 74, .8); }
-.hud-quest li.done span { text-decoration: line-through; opacity: .5; }
-
-/* --- 物品栏 --- */
-.hud-hotbar {
-  position: absolute; bottom: max(12px, env(safe-area-inset-bottom));
-  left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 6px;
-  pointer-events: auto;
-}
-.hud-hotbar .arrow {
-  width: 26px; height: 26px; border: 0; background: none;
-  color: rgba(232, 226, 204, .45); font-size: 16px;
-}
-.hud-hotbar .slot {
-  width: 56px; height: 56px; border-radius: 3px;
-  border: 1px solid rgba(216, 178, 74, .28);
-  background: rgba(12, 11, 7, .62);
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 2px; position: relative;
-}
-.hud-hotbar .slot i {
-  font-style: normal; font-size: 10px; letter-spacing: 1px;
-  color: rgba(232, 226, 204, .55);
-}
-.hud-hotbar .slot b {
-  position: absolute; right: 4px; bottom: 2px;
-  font-weight: 400; font-size: 9px; color: rgba(216, 178, 74, .7);
-}
-.hud-hotbar .slot.active {
-  border-color: rgba(216, 178, 74, .8);
-  background: rgba(60, 50, 22, .7);
-}
-.hud-hotbar .slot.empty { opacity: .35; }
-
-/* --- 右下动作键 --- */
-.hud-actions {
-  position: absolute;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(16px, env(safe-area-inset-bottom));
-  display: grid;
-  grid-template-columns: repeat(2, 62px);
-  gap: 10px;
-  pointer-events: auto;
-}
-.hud-actions button {
-  width: 62px; height: 62px; border-radius: 50%;
-  border: 1px solid rgba(216, 178, 74, .3);
-  background: radial-gradient(circle at 50% 45%, rgba(30, 27, 18, .7), rgba(10, 9, 6, .45));
-  font: inherit; font-size: 11px; letter-spacing: 1px;
-  color: rgba(232, 226, 204, .72);
-}
-.hud-actions button:active,
-.hud-actions button.on {
-  border-color: rgba(216, 178, 74, .9);
-  background: radial-gradient(circle at 50% 45%, rgba(90, 74, 30, .85), rgba(24, 20, 10, .6));
-  color: #fff2cc;
-}
-
-/* --- 摇杆（左下，避开功能栏） --- */
-#stick {
-  position: absolute; left: max(78px, calc(env(safe-area-inset-left) + 70px));
-  bottom: max(24px, env(safe-area-inset-bottom));
-  width: 136px; height: 136px; border-radius: 50%;
-  border: 1px solid rgba(216, 178, 74, .3);
-  background: radial-gradient(circle at 50% 50%, rgba(28, 26, 18, .5), rgba(10, 9, 6, .28));
-  pointer-events: auto; touch-action: none;
-}
-#stickKnob {
-  position: absolute; left: 50%; top: 50%; width: 58px; height: 58px;
-  margin: -29px 0 0 -29px; border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, rgba(240, 233, 208, .32), rgba(150, 140, 100, .16));
-  border: 1px solid rgba(240, 233, 208, .5);
-}
-
-/* 竖屏兜底：功能栏与任务面板缩小 */
-@media (orientation: portrait) {
-  .hud-side button { width: 46px; height: 46px; }
-  .hud-quest { width: min(240px, 56vw); top: calc(env(safe-area-inset-top) + 52px); }
-  #stick { width: 118px; height: 118px; left: max(66px, calc(env(safe-area-inset-left) + 58px)); }
-}
-@media (orientation: landscape) and (max-height: 420px) {
-  .hud-side button { width: 42px; height: 42px; }
-  .hud-actions button { width: 54px; height: 54px; }
-  .hud-hotbar .slot { width: 46px; height: 46px; }
-}
-
-/* ============================================================
-   实体档案
-   ============================================================ */
-#archive { z-index: 70; justify-content: center; align-items: center; }
-.archive-wrap {
-  width: min(880px, 94vw); max-height: 92vh; overflow: auto;
-}
-.archive-head { margin-bottom: 14px; }
-.archive-head h2 {
-  margin: 0; font-weight: 200; font-size: 20px; letter-spacing: 6px; color: #f0e9d0;
-}
-.archive-head p {
-  margin: 4px 0 0; font-size: 10px; letter-spacing: 3px; color: rgba(232, 226, 204, .4);
-}
-.archive-body { display: flex; gap: 22px; align-items: flex-start; }
-.archive-views {
-  flex: 0 0 auto; display: flex; gap: 12px;
-  padding: 12px; border: 1px solid rgba(216, 178, 74, .18);
-  background: rgba(8, 8, 6, .5);
-}
-.archive-views figure { margin: 0; display: flex; flex-direction: column; align-items: center; }
-.archive-views svg { width: 56px; height: 140px; }
-.archive-views .f { fill: rgba(200, 170, 110, .22); stroke: rgba(216, 178, 74, .55); stroke-width: 1; }
-.archive-views .l { fill: none; stroke: rgba(216, 178, 74, .5); stroke-width: 2.4; stroke-linecap: round; }
-.archive-views figcaption {
-  margin-top: 6px; font-size: 9px; letter-spacing: 1px; color: rgba(232, 226, 204, .4);
-}
-.archive-info { flex: 1; display: flex; flex-direction: column; gap: 12px; }
-.archive-info .card {
-  border: 1px solid rgba(216, 178, 74, .22);
-  background: rgba(10, 9, 6, .55);
-  padding: 12px 14px;
-}
-.archive-info h3 {
-  margin: 0 0 10px; font-weight: 300; font-size: 13px; letter-spacing: 2px;
-  color: rgba(240, 233, 208, .92);
-  padding-bottom: 8px; border-bottom: 1px solid rgba(216, 178, 74, .18);
-}
-.archive-info h3 span {
-  font-size: 10px; letter-spacing: 1px; color: rgba(232, 226, 204, .38); margin-left: 6px;
-}
-.archive-info dl {
-  margin: 0; display: grid; grid-template-columns: 5.5em 1fr; gap: 6px 12px;
-  font-size: 11px; line-height: 1.7;
-}
-.archive-info dt { color: rgba(232, 226, 204, .4); letter-spacing: 1px; }
-.archive-info dd { margin: 0; color: rgba(232, 226, 204, .78); }
-.archive-info dd.danger { color: #e2705a; }
-#archive .back {
-  margin-top: 16px; appearance: none;
-  padding: 9px 24px; border: 1px solid rgba(216, 178, 74, .3);
-  background: rgba(16, 14, 9, .55);
-  font: inherit; font-size: 12px; letter-spacing: 3px; color: rgba(232, 226, 204, .75);
-}
-@media (orientation: portrait) {
-  .archive-body { flex-direction: column; }
-  .archive-views { align-self: center; }
-}
-@media (orientation: landscape) and (max-height: 420px) {
-  .archive-views svg { width: 42px; height: 104px; }
-  .archive-info dl { font-size: 10px; }
-}
-
-/* 手电电量 */
-.torch-gauge {
-  display: inline-block; width: 34px; height: 4px; border-radius: 2px;
-  background: rgba(232, 226, 204, .14); overflow: hidden;
-}
-.torch-gauge i {
-  display: block; height: 100%; width: 100%;
-  background: rgba(242, 193, 78, .85); transition: width .3s linear;
-}
-.torch-gauge i.low { background: #e2705a; }
-
-/* 任务面板里未解锁的步骤 */
-.hud-quest li.locked { opacity: .38; }
-
-/* 交互键：右侧中部（右手拇指自然位置） */
-.hud-interact {
-  position: absolute;
-  right: max(22px, env(safe-area-inset-right));
-  top: 50%; transform: translateY(-50%);
-  width: 74px; height: 74px; border-radius: 50%;
-  border: 1px solid rgba(216, 178, 74, .35);
-  background: radial-gradient(circle at 50% 45%, rgba(34, 30, 20, .75), rgba(10, 9, 6, .5));
-  font: inherit; font-size: 12px; letter-spacing: 1px;
-  color: rgba(232, 226, 204, .7);
-  pointer-events: auto;
-}
-.hud-interact.on {
-  border-color: rgba(242, 193, 78, .95);
-  background: radial-gradient(circle at 50% 45%, rgba(96, 78, 30, .9), rgba(26, 21, 10, .65));
-  color: #fff2cc;
-  box-shadow: 0 0 22px rgba(242, 193, 78, .35);
-}
-/* 动作键改 1 列 3 行，给交互键让位 */
-.hud-actions { grid-template-columns: 62px; }
-
 /* ============================================================
    探索档案中心
    ============================================================ */
@@ -725,104 +424,6 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 /* ============================================================
-   实体档案
-   ============================================================ */
-#archive { z-index: 70; justify-content: center; align-items: center; }
-.archive-wrap {
-  width: min(880px, 94vw); max-height: 92vh; overflow: auto;
-}
-.archive-head { margin-bottom: 14px; }
-.archive-head h2 {
-  margin: 0; font-weight: 200; font-size: 20px; letter-spacing: 6px; color: #f0e9d0;
-}
-.archive-head p {
-  margin: 4px 0 0; font-size: 10px; letter-spacing: 3px; color: rgba(232, 226, 204, .4);
-}
-.archive-body { display: flex; gap: 22px; align-items: flex-start; }
-.archive-views {
-  flex: 0 0 auto; display: flex; gap: 12px;
-  padding: 12px; border: 1px solid rgba(216, 178, 74, .18);
-  background: rgba(8, 8, 6, .5);
-}
-.archive-views figure { margin: 0; display: flex; flex-direction: column; align-items: center; }
-.archive-views svg { width: 56px; height: 140px; }
-.archive-views .f { fill: rgba(200, 170, 110, .22); stroke: rgba(216, 178, 74, .55); stroke-width: 1; }
-.archive-views .l { fill: none; stroke: rgba(216, 178, 74, .5); stroke-width: 2.4; stroke-linecap: round; }
-.archive-views figcaption {
-  margin-top: 6px; font-size: 9px; letter-spacing: 1px; color: rgba(232, 226, 204, .4);
-}
-.archive-info { flex: 1; display: flex; flex-direction: column; gap: 12px; }
-.archive-info .card {
-  border: 1px solid rgba(216, 178, 74, .22);
-  background: rgba(10, 9, 6, .55);
-  padding: 12px 14px;
-}
-.archive-info h3 {
-  margin: 0 0 10px; font-weight: 300; font-size: 13px; letter-spacing: 2px;
-  color: rgba(240, 233, 208, .92);
-  padding-bottom: 8px; border-bottom: 1px solid rgba(216, 178, 74, .18);
-}
-.archive-info h3 span {
-  font-size: 10px; letter-spacing: 1px; color: rgba(232, 226, 204, .38); margin-left: 6px;
-}
-.archive-info dl {
-  margin: 0; display: grid; grid-template-columns: 5.5em 1fr; gap: 6px 12px;
-  font-size: 11px; line-height: 1.7;
-}
-.archive-info dt { color: rgba(232, 226, 204, .4); letter-spacing: 1px; }
-.archive-info dd { margin: 0; color: rgba(232, 226, 204, .78); }
-.archive-info dd.danger { color: #e2705a; }
-#archive .back {
-  margin-top: 16px; appearance: none;
-  padding: 9px 24px; border: 1px solid rgba(216, 178, 74, .3);
-  background: rgba(16, 14, 9, .55);
-  font: inherit; font-size: 12px; letter-spacing: 3px; color: rgba(232, 226, 204, .75);
-}
-@media (orientation: portrait) {
-  .archive-body { flex-direction: column; }
-  .archive-views { align-self: center; }
-}
-@media (orientation: landscape) and (max-height: 420px) {
-  .archive-views svg { width: 42px; height: 104px; }
-  .archive-info dl { font-size: 10px; }
-}
-
-/* 手电电量 */
-.torch-gauge {
-  display: inline-block; width: 34px; height: 4px; border-radius: 2px;
-  background: rgba(232, 226, 204, .14); overflow: hidden;
-}
-.torch-gauge i {
-  display: block; height: 100%; width: 100%;
-  background: rgba(242, 193, 78, .85); transition: width .3s linear;
-}
-.torch-gauge i.low { background: #e2705a; }
-
-/* 任务面板里未解锁的步骤 */
-.hud-quest li.locked { opacity: .38; }
-
-/* 交互键：右侧中部（右手拇指自然位置） */
-.hud-interact {
-  position: absolute;
-  right: max(22px, env(safe-area-inset-right));
-  top: 50%; transform: translateY(-50%);
-  width: 74px; height: 74px; border-radius: 50%;
-  border: 1px solid rgba(216, 178, 74, .35);
-  background: radial-gradient(circle at 50% 45%, rgba(34, 30, 20, .75), rgba(10, 9, 6, .5));
-  font: inherit; font-size: 12px; letter-spacing: 1px;
-  color: rgba(232, 226, 204, .7);
-  pointer-events: auto;
-}
-.hud-interact.on {
-  border-color: rgba(242, 193, 78, .95);
-  background: radial-gradient(circle at 50% 45%, rgba(96, 78, 30, .9), rgba(26, 21, 10, .65));
-  color: #fff2cc;
-  box-shadow: 0 0 22px rgba(242, 193, 78, .35);
-}
-/* 动作键改 1 列 3 行，给交互键让位 */
-.hud-actions { grid-template-columns: 62px; }
-
-/* ============================================================
    探索档案中心
    ============================================================ */
 #saves, #saveForm, #confirm { z-index: 68; align-items: center; justify-content: center; }
@@ -975,78 +576,6 @@ input[type="range"]::-webkit-slider-thumb {
 @media (orientation: landscape) and (max-height: 420px) {
   .level-cards { grid-template-columns: repeat(4, 1fr); }
   .level-card .thumb { height: 36px; }
-}
-
-/* ============================================================
-   可拖动布局：所有 HUD 元素都用 CSS 变量定位
-   变量在 applyLayout() 里由 JS 写入，默认值写在下面
-   ============================================================ */
-:root {
-  --stick-x: 17%; --stick-y: 74%; --stick-s: 1;
-  --interact-x: 88%; --interact-y: 50%; --interact-s: 1;
-  --questPanel-x: 79%; --questPanel-y: 20%; --questPanel-s: 1;
-  --sideBar-x: 4.5%; --sideBar-y: 46%; --sideBar-s: 1;
-  --hotbar-x: 50%; --hotbar-y: 93%; --hotbar-s: 1;
-  --actions-x: 93%; --actions-y: 80%; --actions-s: 1;
-}
-
-#stick {
-  left: var(--stick-x); top: var(--stick-y);
-  transform: translate(-50%, -50%) scale(var(--stick-s));
-  bottom: auto;
-}
-.hud-interact {
-  left: var(--interact-x); top: var(--interact-y);
-  transform: translate(-50%, -50%) scale(var(--interact-s));
-  right: auto;
-}
-.hud-quest {
-  left: var(--questPanel-x); top: var(--questPanel-y);
-  transform: translate(-50%, -50%) scale(var(--questPanel-s));
-  right: auto;
-}
-.hud-side {
-  left: var(--sideBar-x); top: var(--sideBar-y);
-  transform: translate(-50%, -50%) scale(var(--sideBar-s));
-}
-.hud-hotbar {
-  left: var(--hotbar-x); top: var(--hotbar-y);
-  transform: translate(-50%, -50%) scale(var(--hotbar-s));
-  bottom: auto;
-}
-.hud-actions {
-  left: var(--actions-x); top: var(--actions-y);
-  transform: translate(-50%, -50%) scale(var(--actions-s));
-  right: auto; bottom: auto;
-}
-
-/* 编辑模式 */
-#hud.editing [data-drag] {
-  outline: 1px dashed rgba(242, 193, 78, .8);
-  outline-offset: 4px;
-  cursor: move;
-}
-#hud.editing::after {
-  content: "拖动调整位置 · 双指缩放 · 再点「完成」";
-  position: absolute; left: 50%; top: 12px; transform: translateX(-50%);
-  font-size: 10px; letter-spacing: 2px; color: rgba(242, 193, 78, .85);
-  z-index: 99; pointer-events: none;
-}
-#hud.editing { pointer-events: none; }
-#hud.editing [data-drag] { pointer-events: auto; touch-action: none; }
-
-/* 布局编辑浮层按钮 */
-.layout-tools {
-  position: fixed; right: 14px; bottom: 14px; z-index: 99;
-  display: flex; gap: 8px;
-}
-.layout-tools.hidden { display: none; }
-.layout-tools button {
-  appearance: none; padding: 8px 16px; border-radius: 2px;
-  border: 1px solid rgba(216, 178, 74, .4);
-  background: rgba(16, 14, 9, .8);
-  font: inherit; font-size: 11px; letter-spacing: 2px;
-  color: rgba(232, 226, 204, .8);
 }
 
 /* ============================================================
@@ -1278,7 +807,6 @@ input[type="range"]::-webkit-slider-thumb {
   touch-action: none;
 }
 .ui-layout__stage [data-drag] {
-  position: absolute !important;
   cursor: grab;
   outline: 1px dashed rgba(212, 183, 106, .55);
   outline-offset: 3px;
@@ -1299,18 +827,6 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--text-sub); border-radius: 2px;
 }
 .ui-presets button.active { border-color: var(--gold); color: var(--text); background: rgba(212,183,106,.16); }
-
-/* 布局编辑器里的元素（复用 HUD 类名但绝对定位在 stage 内） */
-.ui-layout__stage #stick,
-.ui-layout__stage .hud-interact,
-.ui-layout__stage .hud-quest,
-.ui-layout__stage .hud-side,
-.ui-layout__stage .hud-hotbar,
-.ui-layout__stage .hud-actions {
-  position: absolute;
-  transform: translate(-50%, -50%) scale(var(--layout-scale, 1));
-  pointer-events: auto;
-}
 
 .ui-debug-readout {
   margin: 0; padding: 10px;
@@ -1353,62 +869,12 @@ input[type="range"]::-webkit-slider-thumb {
 #notice[data-tone="warn"] { border-color: rgba(173, 72, 66, .7); color: #e0897f; }
 
 /* ============================================================
-   HUD 三模式：完整 / 折叠 / 沉浸
-   ============================================================ */
-#hud.mode-compact .hud-quest,
-#hud.mode-compact .hud-hotbar { display: none; }
-#hud.mode-immersive .hud-quest,
-#hud.mode-immersive .hud-hotbar,
-#hud.mode-immersive .hud-side,
-#hud.mode-immersive .hud-top .hud-stat,
-#hud.mode-immersive .hud-actions #btnRun,
-#hud.mode-immersive .hud-actions #btnTorch { display: none; }
-
-/* 折叠状态下弹出的功能面板 */
-.hud-more {
-  position: absolute; left: var(--sideBar-x); top: calc(var(--sideBar-y) + 90px);
-  transform: translateX(-50%);
-  display: none; flex-direction: column; gap: 4px;
-  padding: 6px; z-index: 46;
-  border: 1px solid var(--gold-dim); border-radius: 2px;
-  background: rgba(16, 18, 14, .95);
-  pointer-events: auto;
-}
-#hud.mode-compact .hud-more.open { display: flex; }
-.hud-more button {
-  appearance: none; border: 0; background: none;
-  padding: 9px 16px; border-radius: 2px;
-  font: inherit; font-size: 11px; letter-spacing: 2px;
-  color: var(--text-sub); text-align: left; min-width: 84px;
-}
-.hud-more button:active { background: rgba(212, 183, 106, .16); color: var(--text); }
-
-/* 自动存档提示 */
-#saveTip {
-  font-size: 10px; letter-spacing: 1px; color: var(--gold);
-  opacity: 0; transition: opacity 200ms ease; pointer-events: none;
-}
-#saveTip.show { opacity: 1; }
-
-#btnHudMode {
-  appearance: none; pointer-events: auto;
-  width: 34px; height: 30px; padding: 0;
-  border: 1px solid var(--gold-dim); border-radius: 2px;
-  background: rgba(16, 18, 14, .6);
-  color: var(--text-sub); font-size: 15px; line-height: 1;
-}
-
-/* ============================================================
    HUD 重排（按设计稿）
    ============================================================ */
-#hud .ico { width: 15px; height: 15px; fill: currentColor; opacity: .85; flex: 0 0 auto; }
+#hud .ico, .hud-probe .ico { width: 15px; height: 15px; fill: currentColor; opacity: .85; flex: 0 0 auto; }
 
 /* 左上状态卡 */
 .hud-status {
-  position: absolute;
-  left: max(14px, env(safe-area-inset-left));
-  top: calc(env(safe-area-inset-top) + 12px);
-  width: min(300px, 34vw);
   display: flex; flex-direction: column; gap: 6px;
 }
 .hud-level {
@@ -1434,16 +900,11 @@ input[type="range"]::-webkit-slider-thumb {
 .hud-debug {
   display: flex; align-items: center; gap: 8px;
   font: 10px/1 ui-monospace, monospace; color: rgba(163,164,154,.7);
-  min-height: 12px;
 }
 .hud-debug > *:empty { display: none; }
 
 /* 任务面板 */
 .hud-quest {
-  position: absolute;
-  left: max(14px, env(safe-area-inset-left));
-  top: calc(env(safe-area-inset-top) + 96px);
-  width: min(280px, 33vw);
   border: 1px solid var(--line); border-radius: 2px;
   background: rgba(10, 11, 9, .62);
   padding: 9px 11px;
@@ -1472,13 +933,14 @@ input[type="range"]::-webkit-slider-thumb {
 /* 右上图标栏 */
 .hud-icons {
   position: absolute;
-  right: max(14px, env(safe-area-inset-right));
-  top: calc(env(safe-area-inset-top) + 12px);
+  right: 0;
+  top: 0;
   display: flex; gap: 8px; align-items: flex-start;
   pointer-events: auto;
 }
 .hud-icons button {
-  width: 54px; min-height: 52px; padding: 6px 4px 5px;
+  font-size: 11px;
+  width: var(--nav-size); min-height: 44px; padding: 6px 4px 5px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   border: 1px solid rgba(212,183,106,.3); border-radius: 3px;
   background: rgba(12, 13, 10, .55);
@@ -1490,13 +952,12 @@ input[type="range"]::-webkit-slider-thumb {
   border-color: var(--gold); color: var(--text);
   background: rgba(212,183,106,.16);
 }
-#btnHudMode { width: 46px; }
 
 /* HUD 模式弹窗 */
 .hud-modes {
   position: absolute;
-  right: max(14px, env(safe-area-inset-right));
-  top: calc(env(safe-area-inset-top) + 74px);
+  right: 0;
+  top: 56px;
   width: 176px; padding: 8px;
   border: 1px solid var(--line); border-radius: 2px;
   background: rgba(12, 13, 10, .94);
@@ -1526,7 +987,7 @@ input[type="range"]::-webkit-slider-thumb {
 /* 交互 */
 .hud-interact {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  width: 78px; height: 78px; border-radius: 50%;
+  border-radius: 50%;
   border: 1px solid rgba(212,183,106,.42);
   background: radial-gradient(circle at 50% 44%, rgba(38,34,22,.8), rgba(10,11,9,.6));
   color: var(--text-sub);
@@ -1540,10 +1001,10 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* 右下动作 */
 .hud-actions {
-  display: flex; flex-direction: column; gap: 10px;
+  display: flex; gap: var(--action-gap);
 }
 .hud-actions button {
-  width: 62px; height: 62px; border-radius: 50%;
+  flex: 0 0 var(--action-size); height: 100%; border-radius: 50%;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   border: 1px solid rgba(212,183,106,.32);
   background: radial-gradient(circle at 50% 44%, rgba(30,28,18,.72), rgba(10,11,9,.5));
@@ -1555,14 +1016,14 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* 底部物品栏 */
 .hud-hotbar {
-  display: flex; align-items: center; gap: 6px;
+  display: flex; align-items: center; gap: var(--slot-gap);
 }
 .hud-hotbar__arrow {
-  width: 22px; height: 22px; border: 0; background: none;
+  flex: 0 0 var(--arrow-size); height: 100%; padding: 0; border: 0; background: none;
   color: rgba(232,229,220,.4); font-size: 15px;
 }
 .hud-slot {
-  width: 62px; height: 62px; border-radius: 3px;
+  flex: 0 0 var(--slot-size); min-width: 0; height: 100%; padding: 12px 0 0; border-radius: 3px;
   border: 1px solid rgba(212,183,106,.28);
   background: rgba(12,13,10,.6);
   display: flex; align-items: center; justify-content: center;
@@ -1580,20 +1041,27 @@ input[type="range"]::-webkit-slider-thumb {
 .hud-slot.empty { opacity: .5; }
 
 /* 摇杆 */
-#stick { position: absolute; }
-.stick-arrow {
-  position: absolute; font-size: 9px; color: rgba(232,229,220,.28);
-  left: 50%; top: 50%;
+.hud-stick {
+  border: 1px solid rgba(216, 178, 74, .38); border-radius: 50%;
+  background: radial-gradient(circle, rgba(28, 26, 18, .62), rgba(10, 9, 6, .33));
 }
-.stick-arrow.up { transform: translate(-50%, -58px); }
-.stick-arrow.down { transform: translate(-50%, 50px); }
-.stick-arrow.left { transform: translate(-58px, -50%); }
-.stick-arrow.right { transform: translate(52px, -50%); }
+.stick-knob {
+  position: absolute; inset: 29%; border-radius: 50%;
+  background: radial-gradient(circle, rgba(240, 233, 208, .32), rgba(150, 140, 100, .16));
+  border: 1px solid rgba(240, 233, 208, .5);
+}
+.stick-arrow {
+  position: absolute; font-size: 9px; color: rgba(232,229,220,.38);
+}
+.stick-arrow.up { top: 5%; left: 50%; transform: translateX(-50%); }
+.stick-arrow.down { bottom: 5%; left: 50%; transform: translateX(-50%); }
+.stick-arrow.left { left: 5%; top: 50%; transform: translateY(-50%); }
+.stick-arrow.right { right: 5%; top: 50%; transform: translateY(-50%); }
 
 /* 奔跑 */
 .hud-run {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  width: 62px; height: 62px; border-radius: 50%;
+  border-radius: 50%;
   border: 1px solid rgba(212,183,106,.32);
   background: radial-gradient(circle at 50% 44%, rgba(30,28,18,.72), rgba(10,11,9,.5));
   color: var(--text-sub);
@@ -1602,120 +1070,15 @@ input[type="range"]::-webkit-slider-thumb {
 .hud-run span { font-size: 9px; }
 .hud-run.on { border-color: var(--gold); color: #fff2cc; }
 
-/* 三模式：JS 也会直接控制 display，这里兜底 */
-#hud.mode-compact .hud-quest,
-#hud.mode-compact .hud-hotbar,
-#hud.mode-compact .hud-actions { display: none; }
-#hud.mode-immersive .hud-quest,
-#hud.mode-immersive .hud-hotbar { display: none; }
-/* 沉浸模式只收起功能图标，保留「HUD 模式」入口，否则回不去完整模式 */
-#hud.mode-immersive .hud-icons > button:not(#btnHudMode) { display: none; }
-
-
-/* ============================================================
-   HUD 定位 v2：只有 5 个操作元素可拖动，其余固定
-   旧版 v1 的布局缓存全部作废（见 layout.ts 的版本号）
-   ============================================================ */
-#stick {
-  position: absolute;
-  left: var(--stick-x, 15%); top: var(--stick-y, 76%);
-  transform: translate(-50%, -50%) scale(var(--stick-s, 1));
-}
-.hud-interact {
-  position: absolute;
-  left: var(--interact-x, 88%); top: var(--interact-y, 58%);
-  transform: translate(-50%, -50%) scale(var(--interact-s, 1));
-}
-.hud-actions {
-  position: absolute;
-  left: var(--actions-x, 93%); top: var(--actions-y, 82%);
-  transform: translate(-50%, -50%) scale(var(--actions-s, 1));
-}
-.hud-hotbar {
-  position: absolute;
-  left: var(--hotbar-x, 50%); top: var(--hotbar-y, 92%);
-  transform: translate(-50%, -50%) scale(var(--hotbar-s, 1));
-}
-.hud-run {
-  position: absolute;
-  left: var(--run-x, 30%); top: var(--run-y, 84%);
-  transform: translate(-50%, -50%) scale(var(--run-s, 1));
-}
-
-/* 固定不动的部分：状态卡、任务面板、图标栏 */
-.hud-status {
-  position: absolute;
-  left: max(14px, env(safe-area-inset-left));
-  top: calc(env(safe-area-inset-top) + 12px);
-}
-.hud-quest {
-  position: absolute;
-  left: max(14px, env(safe-area-inset-left));
-  top: calc(env(safe-area-inset-top) + 92px);
-}
-.hud-icons {
-  position: absolute;
-  right: max(14px, env(safe-area-inset-right));
-  top: calc(env(safe-area-inset-top) + 12px);
-}
-
-/* 编辑模式下可拖动的元素显示虚线框 */
-#hud.editing [data-drag] {
-  outline: 1px dashed rgba(212, 183, 106, .8);
-  outline-offset: 4px;
-}
-
-/* 折叠模式的收纳入口：竖排小圆按钮 */
-.hud-more {
-  position: absolute;
-  right: max(14px, env(safe-area-inset-right));
-  top: 50%; transform: translateY(-50%);
-  display: flex; flex-direction: column; gap: 8px;
-  pointer-events: auto; z-index: 46;
-}
-.hud-more.hidden { display: none; }
-.hud-more button {
-  width: 42px; height: 42px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  border: 1px solid rgba(212,183,106,.32);
-  background: rgba(12,13,10,.6);
-  color: var(--text-sub);
-}
-.hud-more button svg { width: 18px; height: 18px; fill: currentColor; }
-
-/* 折叠模式的简化任务提示 */
-.hud-quest--mini {
-  position: absolute;
-  left: max(14px, env(safe-area-inset-left));
-  top: calc(env(safe-area-inset-top) + 92px);
-  max-width: 42vw;
-  padding: 6px 10px; border-radius: 2px;
-  border: 1px solid var(--line);
-  background: rgba(10,11,9,.6);
-  font-size: 10px; letter-spacing: 1px; color: var(--text-sub);
-  pointer-events: none;
-}
-.hud-quest--mini.hidden { display: none; }
-
-/* 奔跑/蹲下/手电在紧凑屏幕上缩一点 */
-@media (orientation: landscape) and (max-height: 420px) {
-  .hud-run, .hud-actions button { width: 52px; height: 52px; }
-  .hud-interact { width: 64px; height: 64px; }
-  .hud-slot { width: 50px; height: 50px; }
-  .hud-icons button { width: 46px; min-height: 44px; }
-}
-
 /* 背包 / 地图浮层 */
 .hud-panel {
-  position: absolute;
-  left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(560px, 76vw); max-height: 76vh;
+  width: min(540px, 86vw); max-height: 82vh;
   display: flex; flex-direction: column;
   border: 1px solid var(--line); border-radius: 3px;
   background: rgba(12, 13, 10, .96);
   pointer-events: auto; z-index: 48;
 }
-.hud-panel.hidden { display: none; }
+.hud-overlay.hidden { display: none; }
 .hud-panel header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 12px; border-bottom: 1px solid var(--line);
@@ -1741,10 +1104,153 @@ input[type="range"]::-webkit-slider-thumb {
   gap: 1px;
   background: rgba(212,183,106,.08);
   border: 1px solid var(--line);
-  width: 100%; aspect-ratio: 1;
+  width: min(100%, 56vh); aspect-ratio: 1; margin-inline: auto;
 }
 .map-grid i { display: block; background: #14150f; }
-.map-grid i.wall { background: #0a0b08; }
-.map-grid i.seen { background: #22241b; }
-.map-grid i.player { background: var(--gold); }
+.hud-debug > .hidden { display: none; }
+.map-grid i.walkable { background: #363923; }
 .map-grid i.prop { background: #8a6f34; }
+.map-grid i.player { background: #ffdf75; }
+
+/* The same control sizes and center-based bounds apply in the HUD and the editor. */
+#hud, #layoutStage, .hud-probe {
+  --stick-size: clamp(86px, 27vh, 124px);
+  --action-size: clamp(44px, 13vh, 60px);
+  --interact-size: calc(var(--action-size) + 8px);
+  --action-gap: 8px;
+  --slot-size: clamp(30px, 5.5vw, 50px);
+  --arrow-size: 22px;
+  --slot-gap: 3px;
+  --nav-size: clamp(44px, 6vw, 54px);
+  --control-gap: 8px;
+}
+#hud, .hud-probe {
+  inset: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+         max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+.hud-probe { position: fixed; visibility: hidden; pointer-events: none; }
+.hud-info {
+  position: absolute; top: 0; left: 0;
+  display: grid; gap: 8px;
+  width: min(250px, 37%);
+}
+.hud-quest {
+  touch-action: pan-y;
+  overflow: auto;
+  max-height: max(48px, calc(100vh - var(--stick-size) - 103px
+                            - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+}
+.hud-quest--mini {
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 2px;
+  background: rgba(10, 11, 9, .65);
+  color: var(--text-sub); font-size: 10px;
+}
+.hud-tools { display: flex; gap: 6px; }
+.hud-icons { gap: 6px; z-index: 46; }
+#hud[data-mode="full"] #btnHudTools,
+#hud:not([data-mode="full"]) .hud-tools:not(.open),
+#hud:not([data-mode="full"]) .hud-quest,
+#hud:not([data-mode="full"]) .hud-hotbar,
+#hud:not([data-mode="compact"]) .hud-quest--mini,
+#hud[data-mode="immersive"] .hud-info { display: none; }
+#hud:not([data-mode="full"]) .hud-tools {
+  position: absolute; top: 52px; right: 0;
+  padding: 5px; border: 1px solid var(--line);
+  background: rgba(12, 13, 10, .94);
+}
+.hud-modes button { min-height: 38px; }
+
+[data-drag="stick"] {
+  --control-width: var(--stick-size);
+  --control-height: var(--stick-size);
+  --default-x: calc(var(--control-width) / 2 + var(--control-gap));
+  --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));
+}
+[data-drag="run"] {
+  --control-width: var(--action-size);
+  --control-height: var(--action-size);
+  --default-x: calc(var(--stick-size) + var(--control-width) / 2 + 2 * var(--control-gap));
+  --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));
+}
+[data-drag="actions"] {
+  --control-width: calc(2 * var(--action-size) + var(--action-gap));
+  --control-height: var(--action-size);
+  --default-x: calc(100% - var(--control-width) / 2 - var(--control-gap));
+  --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));
+}
+[data-drag="interact"] {
+  --control-width: var(--interact-size);
+  --control-height: var(--interact-size);
+  --default-x: calc(100% - var(--control-width) / 2 - var(--control-gap));
+  --default-y: calc(100% - var(--action-size) - var(--control-height) / 2 - 2 * var(--control-gap));
+}
+[data-drag="hotbar"] {
+  --control-width: calc(5 * var(--slot-size) + 2 * var(--arrow-size) + 6 * var(--slot-gap));
+  --control-height: var(--slot-size);
+  --default-x: 50%;
+  --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));
+}
+#hud [data-drag], #layoutStage [data-drag], .hud-probe [data-drag] {
+  --scale: var(--control-scale, 1);
+  --half-x: calc(var(--control-width) * var(--scale) / 2);
+  --half-y: calc(var(--control-height) * var(--scale) / 2);
+  position: absolute;
+  width: var(--control-width);
+  height: var(--control-height);
+  left: clamp(var(--half-x), var(--control-x, var(--default-x)), calc(100% - var(--half-x)));
+  top: clamp(var(--half-y), var(--control-y, var(--default-y)), calc(100% - var(--half-y)));
+  transform: translate(-50%, -50%) scale(var(--scale));
+  pointer-events: auto;
+  touch-action: none;
+}
+#layoutStage [data-drag] > * { pointer-events: none; }
+
+@media (max-width: 690px) {
+  #hud, #layoutStage, .hud-probe { --slot-size: clamp(29px, 5.5vw, 36px); }
+  [data-drag="run"] {
+    --default-x: calc(var(--stick-size) + var(--control-width) / 2 + var(--control-gap));
+    --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));
+  }
+}
+@media (max-width: 520px) {
+  [data-drag="hotbar"] {
+    --default-y: calc(100% - var(--stick-size) - var(--control-height) / 2 - 2 * var(--control-gap));
+  }
+}
+@media (orientation: portrait) {
+  [data-drag="actions"] {
+    --control-width: var(--action-size);
+    --control-height: calc(2 * var(--action-size) + var(--action-gap));
+    flex-direction: column;
+  }
+  .hud-actions button { height: var(--action-size); }
+  [data-drag="interact"] {
+    --default-y: calc(100% - 2 * var(--action-size) - var(--action-gap)
+                      - var(--control-height) / 2 - 2 * var(--control-gap));
+  }
+  .hud-icons, .hud-tools { gap: 3px; }
+}
+
+.hud-overlay {
+  position: fixed; inset: 0; z-index: 65;
+  display: grid; place-items: center;
+  background: rgba(5, 6, 4, .64);
+}
+.hud-overlay .hud-panel { min-height: 0; }
+.hud-panel__body { min-height: 0; overscroll-behavior: contain; touch-action: pan-y; }
+.hud-panel header { flex: none; }
+.bag-row { width: 100%; text-align: left; background: transparent; }
+.archive-entry { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.archive-entry h3 { margin: 0; font-size: 13px; color: var(--gold); }
+.archive-entry p { margin: 6px 0 0; color: var(--text-sub); font-size: 12px; line-height: 1.6; }
+.save-tip {
+  position: fixed; z-index: 55; pointer-events: none; opacity: 0;
+  right: max(10px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom));
+  padding: 4px 8px; font-size: 10px; color: var(--gold); background: rgba(12, 13, 10, .8);
+}
+.save-tip.show { opacity: 1; }
+
+.bag-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  color: var(--text-sub); font-size: 11px;
+}

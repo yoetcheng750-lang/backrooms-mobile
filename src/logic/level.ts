@@ -145,51 +145,27 @@ export function placeLevel(
     return chosen;
   };
 
-  const props: PropDef[] = [];
-
-  /**
-   * 兜底：找一块没被占用的格子。
-   * 关键点：选中后必须登记到 used，否则下一个物件会拿到同一个格子
-   * （之前总闸和出口门就重叠在同一格）。
-   */
-  const firstFree = (gap: number, radius = 0.4): Cell | null => {
-    for (let i = cells.length - 1; i >= 0; i -= 1) {
-      const c = cells[i]!;
-      if (isFree(c, gap, radius)) {
-        used.push({ cell: c, radius });
-        return c;
-      }
-    }
-    // 实在挤不下，退一步只要求不同格，同样要登记
-    for (let i = cells.length - 1; i >= 0; i -= 1) {
-      const c = cells[i]!;
-      if (used.every((u) => !(u.cell.x === c.x && u.cell.y === c.y))) {
-        used.push({ cell: c, radius });
-        return c;
-      }
+  function pickRequired(minRatio: number, maxRatio: number, gap: number, radius: number): Cell | null {
+    const preferred = pick(minRatio, maxRatio, gap, radius);
+    if (preferred) return preferred;
+    // Small maps can exhaust the preferred distance bands. Reserve a fresh reachable cell.
+    for (const fallbackGap of [4, 2, 1]) {
+      const fallback = pick(0, 1, fallbackGap, radius);
+      if (fallback) return fallback;
     }
     return null;
-  };
+  }
 
-  // 关键物件：总闸与出口必须存在，但绝不与已有物件同格
+  const props: PropDef[] = [];
 
   const breakers: Cell[] = [];
   for (let i = 0; i < 2; i += 1) {
-    // 第一次找不到就逐步放宽：先在目标距离带里找，再全图找，最后放宽间距
-    const cell =
-      pick(0.35 + i * 0.2, 0.65 + i * 0.2, 12, FOOTPRINT.breaker) ??
-      pick(0.05, 1.0, 6, FOOTPRINT.breaker) ??
-      pick(0.05, 1.0, 2, FOOTPRINT.breaker) ??
-      firstFree(2, FOOTPRINT.breaker);
+    const cell = pickRequired(0.35 + i * 0.2, 0.65 + i * 0.2, 12, FOOTPRINT.breaker);
     if (cell) breakers.push(cell);
   }
 
-  const mains = pick(0.7, 1.0, 12, FOOTPRINT.mains) ?? firstFree(6, FOOTPRINT.mains);
-  const exit = pick(0.8, 1.0, 10, FOOTPRINT.exit) ?? firstFree(6, FOOTPRINT.exit);
-
-  // 小地图可达格子有限：先保证关键物件，挤不下就少放装饰性物件
-  const capacity = Math.max(3, Math.floor(cells.length * 0.3));
-  const mayPlace = (): boolean => used.length < capacity;
+  const mains = pickRequired(0.7, 1, 12, FOOTPRINT.mains);
+  const exit = pickRequired(0.8, 1, 10, FOOTPRINT.exit);
 
   breakers.forEach((cell, i) => {
     props.push({
@@ -202,31 +178,26 @@ export function placeLevel(
     });
   });
 
-  if (mains) {
-    props.push({
-      id: 'mains',
-      kind: 'mains',
-      x: mains.wx,
-      z: mains.wz,
-      radius: 2.4,
-      name: '总闸',
-    });
-  }
+  if (mains) props.push({
+    id: 'mains',
+    kind: 'mains',
+    x: mains.wx,
+    z: mains.wz,
+    radius: 2.4,
+    name: '总闸',
+  });
 
-  if (exit) {
-    props.push({
-      id: 'exit',
-      kind: 'exit',
-      x: exit.wx,
-      z: exit.wz,
-      radius: 2.8,
-      name: '出口门',
-    });
-  }
+  if (exit) props.push({
+    id: 'exit',
+    kind: 'exit',
+    x: exit.wx,
+    z: exit.wz,
+    radius: 2.8,
+    name: '出口门',
+  });
 
   // 三个储物柜
   for (let i = 0; i < 3; i += 1) {
-    if (!mayPlace()) break;
     const cell = pick(0.05, 0.5, 8, FOOTPRINT.locker);
     if (!cell) continue;
     props.push({
@@ -246,7 +217,6 @@ export function placeLevel(
 
   // 两份档案
   for (let i = 0; i < 2; i += 1) {
-    if (!mayPlace()) break;
     const cell = pick(0.15, 0.75, 8, FOOTPRINT.archive);
     if (!cell) continue;
     props.push({
@@ -258,21 +228,6 @@ export function placeLevel(
       name: `调查档案 #${i + 1}`,
       loot: [{ id: 'archive', count: 1 }],
     });
-  }
-
-  // 出口是通关必需：前面都没找到时，强行占一个没被用过的格子
-  if (!props.some((p) => p.kind === 'exit')) {
-    const spare = firstFree(2, FOOTPRINT.exit);
-    if (spare) {
-      props.push({
-        id: 'exit',
-        kind: 'exit',
-        x: spare.wx,
-        z: spare.wz,
-        radius: 2.8,
-        name: '出口门',
-      });
-    }
   }
 
   return { props, exitId: 'exit' };
@@ -293,10 +248,14 @@ export function validateLevel(
   const reach = reachableCells(grid, spawnX, spawnY);
   const problems: string[] = [];
 
+  const occupied = new Set<string>();
   for (const prop of level.props) {
     const cellX = Math.floor(prop.x / CELL_SIZE_METERS);
     const cellY = Math.floor(prop.z / CELL_SIZE_METERS);
-    if (!reach.has(`${cellX},${cellY}`)) {
+    const cell = `${cellX},${cellY}`;
+    if (occupied.has(cell)) problems.push(`${prop.name}（${prop.id}）与其他物件重叠`);
+    occupied.add(cell);
+    if (!reach.has(cell)) {
       problems.push(`${prop.name}（${prop.id}）位于不可达区域`);
     }
   }
@@ -312,6 +271,7 @@ export function validateLevel(
 
   const breakers = level.props.filter((p) => p.kind === 'breaker');
   if (breakers.length < 2) problems.push('配电箱数量不足');
+  if (!level.props.some((prop) => prop.kind === 'mains')) problems.push('缺少总闸');
 
   return { ok: problems.length === 0, problems };
 }
