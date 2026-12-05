@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest';
+import type { MazeGrid } from './maze';
+import { CELL_SIZE_METERS, isWalkable } from './maze';
+import {
+  DEFAULT_ENTITY,
+  createEntity,
+  entityCell,
+  hasLineOfSight,
+  stepEntity,
+  type EntityState,
+} from './entity';
+
+/** 全开地图，可选地把某些格设为墙 */
+function makeGrid(w: number, h: number, solid: (gx: number, gy: number) => boolean = () => false): MazeGrid {
+  const cells = new Uint8Array(w * h);
+  for (let gy = 0; gy < h; gy += 1) {
+    for (let gx = 0; gx < w; gx += 1) {
+      cells[gy * w + gx] = solid(gx, gy) ? 0 : 1;
+    }
+  }
+  return { w, h, cells, spawn: { x: 1, y: 1 }, exits: [] };
+}
+
+function cellCenter(gx: number, gy: number): { x: number; z: number } {
+  return { x: (gx + 0.5) * CELL_SIZE_METERS, z: (gy + 0.5) * CELL_SIZE_METERS };
+}
+
+function run(
+  grid: MazeGrid,
+  state: EntityState,
+  player: { x: number; z: number },
+  loudness: number,
+  seconds: number,
+  dt = 1 / 30,
+): void {
+  const frames = Math.round(seconds / dt);
+  for (let i = 0; i < frames; i += 1) stepEntity(grid, state, player, loudness, dt);
+}
+
+describe('视线', () => {
+  it('同一行没有遮挡时可见，被墙挡住时不可见', () => {
+    const open = makeGrid(12, 6);
+    expect(hasLineOfSight(open, { x: 1, y: 3 }, { x: 10, y: 3 })).toBe(true);
+
+    const walled = makeGrid(12, 6, (gx) => gx === 6);
+    expect(hasLineOfSight(walled, { x: 1, y: 3 }, { x: 10, y: 3 })).toBe(false);
+    expect(hasLineOfSight(walled, { x: 7, y: 3 }, { x: 10, y: 3 })).toBe(true);
+  });
+});
+
+describe('感知与状态机', () => {
+  it('玩家在视野内且无遮挡时，警觉度拉满并进入 chase', () => {
+    const grid = makeGrid(20, 10);
+    const entity = createEntity(grid, { x: 2, y: 5 }, 7);
+    const player = cellCenter(7, 5);
+
+    run(grid, entity, player, 0, 1.5);
+
+    expect(entity.alert).toBeGreaterThanOrEqual(DEFAULT_ENTITY.chaseThreshold);
+    expect(entity.mode).toBe('chase');
+  });
+
+  it('墙后有跑动声只能引来调查，不会直接 chase', () => {
+    const grid = makeGrid(20, 10, (gx) => gx === 5);
+    const entity = createEntity(grid, { x: 1, y: 5 }, 3);
+    // 6 格 = 18 米：在听觉范围（22 米）内，但超过视线（16 米）且被墙挡
+    const player = cellCenter(7, 5);
+
+    run(grid, entity, player, 1, 2.5);
+
+    // 警觉度会被声音拉满，但没有视线就不允许进入 chase
+    expect(entity.mode).toBe('investigate');
+    expect(entity.alert).toBeGreaterThan(0.9);
+    expect(entity.mode).not.toBe('chase');
+  });
+
+  it('玩家静止且距离超过听觉范围时警觉度保持 0', () => {
+    const grid = makeGrid(40, 10);
+    const entity = createEntity(grid, { x: 1, y: 5 }, 11);
+    const player = cellCenter(36, 5);
+
+    run(grid, entity, player, 0, 2);
+
+    expect(entity.alert).toBe(0);
+    expect(entity.mode).toBe('patrol');
+  });
+
+  it('跟丢之后警觉度衰减，最终回到 patrol', () => {
+    const grid = makeGrid(24, 10);
+    const entity = createEntity(grid, { x: 2, y: 5 }, 5);
+    const player = cellCenter(6, 5);
+
+    run(grid, entity, player, 1, 1.5);
+    expect(entity.mode).toBe('chase');
+
+    // 玩家瞬移走远并保持安静
+    run(grid, entity, cellCenter(22, 9), 0, 6);
+    expect(entity.mode).toBe('patrol');
+    expect(entity.alert).toBe(0);
+  });
+});
+
+describe('移动', () => {
+  it('追人时每一步所在格都可通行，不会穿墙', () => {
+    const grid = makeGrid(26, 14, (gx, gy) => gx % 6 === 0 && gy < 12);
+    const entity = createEntity(grid, { x: 2, y: 2 }, 13);
+    const player = cellCenter(23, 11);
+
+    for (let i = 0; i < 600; i += 1) {
+      stepEntity(grid, entity, player, 1, 1 / 30);
+      const cell = entityCell(entity);
+      expect(isWalkable(grid, cell.x, cell.y)).toBe(true);
+    }
+  });
+
+  it('贴近玩家会触发抓取', () => {
+    const grid = makeGrid(12, 8);
+    const entity = createEntity(grid, { x: 5, y: 4 }, 2);
+    const player = cellCenter(5, 4);
+
+    const info = stepEntity(grid, entity, player, 1, 1 / 60);
+    expect(info.grabbed).toBe(true);
+    expect(info.mode).toBe('grab');
+  });
+
+  it('相同 seed 与相同输入产生完全相同的轨迹', () => {
+    const grid = makeGrid(24, 16, (gx, gy) => gx % 5 === 0 || gy % 7 === 0);
+    const a = createEntity(grid, { x: 3, y: 3 }, 42);
+    const b = createEntity(grid, { x: 3, y: 3 }, 42);
+    const player = cellCenter(15, 9);
+
+    const traceA: number[] = [];
+    const traceB: number[] = [];
+    for (let i = 0; i < 300; i += 1) {
+      stepEntity(grid, a, player, i % 3 === 0 ? 1 : 0, 1 / 30);
+      stepEntity(grid, b, player, i % 3 === 0 ? 1 : 0, 1 / 30);
+      traceA.push(a.x, a.z);
+      traceB.push(b.x, b.z);
+    }
+
+    expect(traceA).toEqual(traceB);
+  });
+
+  it('追逐速度明显快过巡逻速度', () => {
+    const grid = makeGrid(30, 10);
+    const chaser = createEntity(grid, { x: 2, y: 5 }, 1);
+    const patroller = createEntity(grid, { x: 2, y: 5 }, 1);
+    // 4 格 = 12 米：在视线范围（16 米）内
+    const player = cellCenter(6, 5);
+
+    run(grid, chaser, player, 1, 4);
+    // 让另一个只巡逻：玩家放得很远且安静
+    run(grid, patroller, cellCenter(200, 200), 0, 4);
+
+    expect(chaser.mode).toBe('chase');
+    expect(patroller.mode).toBe('patrol');
+    expect(DEFAULT_ENTITY.chaseSpeed).toBeGreaterThan(DEFAULT_ENTITY.patrolSpeed * 2);
+  });
+});

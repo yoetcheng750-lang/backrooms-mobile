@@ -32,3 +32,10 @@ button {
 }
 button:disabled { opacity: .35; }
 button:not(:disabled):active { background: rgba(70, 60, 30, .9); border-color: #a3924f; }
+
+#err {
+  position: fixed; inset: auto 0 0 0; max-height: 45vh; overflow: auto; margin: 0;
+  padding: 10px 12px; font: 11px/1.5 ui-monospace, monospace; color: #ff9b9b;
+  background: rgba(40, 0, 0, .88); white-space: pre-wrap; display: none; z-index: 99;
+}
+#err.show { display: block; }

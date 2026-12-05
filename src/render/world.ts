@@ -1,27 +1,41 @@
 import {
   AmbientLight,
+  CapsuleGeometry,
   Fog,
+  Group,
   InstancedMesh,
+  Mesh,
+  MeshBasicMaterial,
   MeshLambertMaterial,
   Object3D,
   PerspectiveCamera,
   PlaneGeometry,
   PointLight,
   Scene,
+  SphereGeometry,
   WebGLRenderer,
 } from 'three';
 import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
+import { createPostFX, type PostFX } from './post';
 
 const WALL_HEIGHT = 3.0;
 const EYE_HEIGHT = 1.62;
 const LAMP_SPACING = 5;
 const ACTIVE_LIGHTS = 4;
+const STRESS_DISTANCE = 22;
+
+export interface EntityView {
+  x: number;
+  z: number;
+  yaw: number;
+  mode: string;
+}
 
 export interface WorldRender {
   readonly camera: PerspectiveCamera;
-  render(state: PlayerState, yaw: number, time: number, dt: number): void;
+  render(state: PlayerState, yaw: number, entity: EntityView, dt: number): void;
   resize(width: number, height: number): void;
   dispose(): void;
 }
@@ -46,25 +60,28 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setClearColor(0x0a0805, 1);
 
-  const scene = new Scene();
-  scene.fog = new Fog(0x120e07, 5, 38);
+  const width = canvas.clientWidth || 360;
+  const height = canvas.clientHeight || 640;
+  renderer.setSize(width, height, false);
 
-  const camera = new PerspectiveCamera(74, 1, 0.08, 64);
+  const scene = new Scene();
+  scene.fog = new Fog(0x120e07, 5, 34);
+
+  const camera = new PerspectiveCamera(74, width / Math.max(1, height), 0.08, 64);
   camera.rotation.order = 'YXZ';
 
-  const world = new Object3D();
+  const post: PostFX = createPostFX(width, height);
 
   // ---- 贴图与材质 ----
   const wallTex = makeWallTexture();
   const carpetTex = makeCarpetTexture();
   const ceilingTex = makeCeilingTexture();
-  carpetTex.repeat.set(1, 1);
 
   const wallMat = new MeshLambertMaterial({ map: wallTex });
   const floorMat = new MeshLambertMaterial({ map: carpetTex });
   const ceilMat = new MeshLambertMaterial({ map: ceilingTex });
 
-  // ---- 统计实例数量 ----
+  // ---- 统计实例 ----
   let floorCount = 0;
   let wallCount = 0;
   const lamps: Lamp[] = [];
@@ -91,7 +108,11 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
   const tile = new PlaneGeometry(CELL_SIZE_METERS, CELL_SIZE_METERS);
   const floors = new InstancedMesh(tile, floorMat, floorCount);
   const ceilings = new InstancedMesh(tile, ceilMat, floorCount);
-  const walls = new InstancedMesh(new PlaneGeometry(CELL_SIZE_METERS, WALL_HEIGHT), wallMat, wallCount);
+  const walls = new InstancedMesh(
+    new PlaneGeometry(CELL_SIZE_METERS, WALL_HEIGHT),
+    wallMat,
+    Math.max(1, wallCount),
+  );
 
   const dummy = new Object3D();
   let fi = 0;
@@ -142,8 +163,7 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
   ceilings.instanceMatrix.needsUpdate = true;
   walls.instanceMatrix.needsUpdate = true;
 
-  world.add(floors, ceilings, walls);
-  scene.add(world);
+  scene.add(floors, ceilings, walls);
 
   // ---- 灯光 ----
   const ambient = new AmbientLight(0x3a2f18, 1.15);
@@ -157,46 +177,101 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
     lights.push(light);
   }
 
-  let elapsed = 0;
+  // 灯光按距离排序时复用的临时数组，避免每帧新建
+  const lampDistances = new Float64Array(Math.max(1, lamps.length));
+  const lampOrder: number[] = lamps.map((_, index) => index);
 
   function placeLights(state: PlayerState): void {
-    // 按距离挑最近的几盏灯，避免一次点亮全场
-    const sorted = lamps
-      .map((lamp) => ({ lamp, d: (lamp.x - state.x) ** 2 + (lamp.z - state.z) ** 2 }))
-      .sort((a, b) => a.d - b.d)
-      .slice(0, ACTIVE_LIGHTS);
+    const n = lamps.length;
+    for (let i = 0; i < n; i += 1) {
+      const lamp = lamps[i]!;
+      lampDistances[i] = (lamp.x - state.x) ** 2 + (lamp.z - state.z) ** 2;
+      lampOrder[i] = i;
+    }
+
+    lampOrder.sort((a, b) => lampDistances[a]! - lampDistances[b]!);
+    const order = lampOrder;
 
     for (let i = 0; i < lights.length; i += 1) {
       const light = lights[i]!;
-      const entry = sorted[i];
-      if (!entry) {
+      const index = order[i];
+      if (index === undefined) {
         light.intensity = 0;
         continue;
       }
-      light.position.set(entry.lamp.x, WALL_HEIGHT - 0.2, entry.lamp.z);
+      const lamp = lamps[index]!;
+      light.position.set(lamp.x, WALL_HEIGHT - 0.2, lamp.z);
       let intensity = 9;
-      if (entry.lamp.flicker) {
-        const pulse = Math.sin(elapsed * 11 + entry.lamp.x) * 0.5 + 0.5;
-        intensity *= pulse > 0.55 ? 1 : 0.06;
+      if (lamp.flicker) {
+        const pulse = Math.sin(elapsed * 9 + lamp.x * 0.7) * 0.5 + 0.5;
+        intensity *= pulse > 0.62 ? 1 : 0.04;
       }
       light.intensity = intensity;
     }
   }
 
+  // ---- 实体（暗影人形） ----
+  const entityGroup = new Group();
+  const bodyMat = new MeshBasicMaterial({ color: 0x05050a });
+  const body = new Mesh(new CapsuleGeometry(0.34, 1.35, 4, 8), bodyMat);
+  body.position.y = 1.05;
+  const head = new Mesh(new SphereGeometry(0.26, 10, 8), bodyMat);
+  head.position.y = 2.02;
+  const eyeMat = new MeshBasicMaterial({ color: 0xffe6b0 });
+  const eyeL = new Mesh(new SphereGeometry(0.045, 6, 6), eyeMat);
+  const eyeR = new Mesh(new SphereGeometry(0.045, 6, 6), eyeMat);
+  eyeL.position.set(-0.09, 2.05, 0.24);
+  eyeR.position.set(0.09, 2.05, 0.24);
+  entityGroup.add(body, head, eyeL, eyeR);
+  entityGroup.visible = false;
+  scene.add(entityGroup);
+
+  let elapsed = 0;
+  let flickerValue = 1;
+  let nextDropout = 4 + Math.random() * 6;
+
   return {
     camera,
-    render(state: PlayerState, yaw: number, time: number, dt: number) {
+    render(state: PlayerState, yaw: number, entity: EntityView, dt: number) {
       elapsed += dt;
+
       camera.position.set(state.x, EYE_HEIGHT + bobOffset(state), state.z);
       camera.rotation.set(0, -yaw - Math.PI / 2, 0);
+
       placeLights(state);
-      void time;
-      renderer.render(scene, camera);
+
+      const visible = entity.mode !== 'dormant';
+      entityGroup.visible = visible;
+      if (visible) {
+        entityGroup.position.set(entity.x, 0, entity.z);
+        entityGroup.rotation.y = Math.PI / 2 - entity.yaw;
+      }
+
+      const dx = entity.x - state.x;
+      const dz = entity.z - state.z;
+      const dist = Math.hypot(dx, dz);
+      const stress = Math.max(0, Math.min(1, 1 - dist / STRESS_DISTANCE));
+
+      // 灯闪：平缓呼吸 + 偶发整段熄灭
+      nextDropout -= dt;
+      if (nextDropout <= 0) {
+        nextDropout = 5 + Math.random() * 9;
+        flickerValue = 0.25 + Math.random() * 0.25;
+      } else {
+        flickerValue += (1 - flickerValue) * Math.min(1, dt * 6);
+      }
+      const breathing = 0.94 + 0.06 * Math.sin(elapsed * 2.3);
+      const stressDarken = 1 - stress * 0.18;
+
+      post.setFlicker(flickerValue * breathing * stressDarken);
+      post.setStress(stress);
+      post.render(renderer, scene, camera);
     },
-    resize(width: number, height: number) {
-      renderer.setSize(width, height, false);
-      camera.aspect = width / Math.max(1, height);
+    resize(w: number, h: number) {
+      renderer.setSize(w, h, false);
+      camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
+      post.setSize(w, h);
     },
     dispose() {
       tile.dispose();
@@ -209,6 +284,13 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
       wallMat.dispose();
       floorMat.dispose();
       ceilMat.dispose();
+      bodyMat.dispose();
+      eyeMat.dispose();
+      body.geometry.dispose();
+      head.geometry.dispose();
+      eyeL.geometry.dispose();
+      eyeR.geometry.dispose();
+      post.dispose();
       renderer.dispose();
     },
   };
