@@ -1144,3 +1144,216 @@ input[type="range"]::-webkit-slider-thumb {
   background: rgba(16, 18, 14, .6);
   color: var(--text-sub); font-size: 15px; line-height: 1;
 }
+
+/* ============================================================
+   HUD 重排（按设计稿）
+   ============================================================ */
+#hud .ico { width: 15px; height: 15px; fill: currentColor; opacity: .85; flex: 0 0 auto; }
+
+/* 左上状态卡 */
+.hud-status {
+  position: absolute;
+  left: max(14px, env(safe-area-inset-left));
+  top: calc(env(safe-area-inset-top) + 12px);
+  width: min(300px, 34vw);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.hud-level {
+  font-size: 12px; letter-spacing: 2px; color: var(--text);
+  text-shadow: 0 1px 5px rgba(0,0,0,.9);
+}
+.hud-statrow {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 11px; color: var(--text-sub);
+}
+.hud-statrow .nm { flex: 0 0 2.2em; letter-spacing: 1px; }
+.hud-bar {
+  flex: 1; height: 7px; border-radius: 4px; overflow: hidden;
+  background: rgba(0,0,0,.42);
+  box-shadow: inset 0 0 0 1px rgba(212,183,106,.28);
+}
+.hud-bar > i {
+  display: block; height: 100%; width: 100%;
+  background: linear-gradient(90deg, #e0b24a, #f6d98a);
+  transition: width 90ms linear;
+}
+.hud-bar--sanity > i { background: linear-gradient(90deg, #6fa8c8, #a9d3e8); }
+.hud-debug {
+  display: flex; align-items: center; gap: 8px;
+  font: 10px/1 ui-monospace, monospace; color: rgba(163,164,154,.7);
+  min-height: 12px;
+}
+.hud-debug > *:empty { display: none; }
+
+/* 任务面板 */
+.hud-quest {
+  position: absolute;
+  left: max(14px, env(safe-area-inset-left));
+  top: calc(env(safe-area-inset-top) + 96px);
+  width: min(280px, 33vw);
+  border: 1px solid var(--line); border-radius: 2px;
+  background: rgba(10, 11, 9, .62);
+  padding: 9px 11px;
+  pointer-events: auto;
+}
+.hud-quest header {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; letter-spacing: 1px; color: var(--text);
+  padding-bottom: 7px; border-bottom: 1px solid var(--line);
+}
+.hud-quest header b { font-weight: 400; color: var(--gold); margin-left: auto; }
+.hud-quest ul { list-style: none; margin: 7px 0 0; padding: 0; }
+.hud-quest li {
+  display: flex; align-items: flex-start; gap: 7px;
+  font-size: 10px; line-height: 1.7; color: var(--text-sub);
+  padding: 2px 0;
+}
+.hud-quest li em {
+  flex: 0 0 11px; height: 11px; margin-top: 2px;
+  border: 1px solid rgba(212,183,106,.45); border-radius: 1px;
+}
+.hud-quest li.done em { background: var(--gold); }
+.hud-quest li.done span { text-decoration: line-through; opacity: .45; }
+.hud-quest li.locked { opacity: .4; }
+
+/* 右上图标栏 */
+.hud-icons {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  top: calc(env(safe-area-inset-top) + 12px);
+  display: flex; gap: 8px; align-items: flex-start;
+  pointer-events: auto;
+}
+.hud-icons button {
+  width: 54px; min-height: 52px; padding: 6px 4px 5px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border: 1px solid rgba(212,183,106,.3); border-radius: 3px;
+  background: rgba(12, 13, 10, .55);
+  color: var(--text-sub);
+}
+.hud-icons button svg { width: 19px; height: 19px; fill: currentColor; opacity: .9; }
+.hud-icons button span { font-size: 8px; letter-spacing: 1px; }
+.hud-icons button:active {
+  border-color: var(--gold); color: var(--text);
+  background: rgba(212,183,106,.16);
+}
+#btnHudMode { width: 46px; }
+
+/* HUD 模式弹窗 */
+.hud-modes {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  top: calc(env(safe-area-inset-top) + 74px);
+  width: 176px; padding: 8px;
+  border: 1px solid var(--line); border-radius: 2px;
+  background: rgba(12, 13, 10, .94);
+  pointer-events: auto; z-index: 47;
+}
+.hud-modes.hidden { display: none; }
+.hud-modes h4 {
+  margin: 0 0 6px; padding-bottom: 6px;
+  font-size: 11px; letter-spacing: 2px; font-weight: 400; color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+.hud-modes button {
+  width: 100%; display: flex; align-items: center; gap: 8px;
+  padding: 8px 6px; border: 0; border-radius: 2px; background: none;
+  font: inherit; font-size: 11px; letter-spacing: 1px; color: var(--text-sub);
+  text-align: left;
+}
+.hud-modes button em {
+  width: 12px; height: 12px; border-radius: 2px;
+  border: 1px solid rgba(212,183,106,.45);
+}
+.hud-modes button b { margin-left: auto; color: var(--gold); font-weight: 400; display: none; }
+.hud-modes button.active { color: var(--text); background: rgba(212,183,106,.1); }
+.hud-modes button.active em { background: var(--gold); border-color: var(--gold); }
+.hud-modes button.active b { display: block; }
+
+/* 交互 */
+.hud-interact {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  width: 78px; height: 78px; border-radius: 50%;
+  border: 1px solid rgba(212,183,106,.42);
+  background: radial-gradient(circle at 50% 44%, rgba(38,34,22,.8), rgba(10,11,9,.6));
+  color: var(--text-sub);
+}
+.hud-interact svg { width: 24px; height: 24px; fill: currentColor; }
+.hud-interact span { font-size: 10px; letter-spacing: 1px; }
+.hud-interact.on {
+  border-color: var(--gold); color: #fff2cc;
+  box-shadow: 0 0 20px rgba(212,183,106,.3);
+}
+
+/* 右下动作 */
+.hud-actions {
+  display: flex; flex-direction: column; gap: 10px;
+}
+.hud-actions button {
+  width: 62px; height: 62px; border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border: 1px solid rgba(212,183,106,.32);
+  background: radial-gradient(circle at 50% 44%, rgba(30,28,18,.72), rgba(10,11,9,.5));
+  color: var(--text-sub);
+}
+.hud-actions button svg { width: 20px; height: 20px; fill: currentColor; }
+.hud-actions button span { font-size: 9px; letter-spacing: 1px; }
+.hud-actions button.on { border-color: var(--gold); color: #fff2cc; }
+
+/* 底部物品栏 */
+.hud-hotbar {
+  display: flex; align-items: center; gap: 6px;
+}
+.hud-hotbar__arrow {
+  width: 22px; height: 22px; border: 0; background: none;
+  color: rgba(232,229,220,.4); font-size: 15px;
+}
+.hud-slot {
+  width: 62px; height: 62px; border-radius: 3px;
+  border: 1px solid rgba(212,183,106,.28);
+  background: rgba(12,13,10,.6);
+  display: flex; align-items: center; justify-content: center;
+  position: relative;
+}
+.hud-slot b {
+  position: absolute; left: 5px; top: 3px;
+  font-weight: 400; font-size: 10px; color: rgba(212,183,106,.75);
+}
+.hud-slot i {
+  font-style: normal; font-size: 10px; letter-spacing: 1px;
+  color: rgba(163,164,154,.75);
+}
+.hud-slot.active { border-color: var(--gold); background: rgba(70,58,24,.6); }
+.hud-slot.empty { opacity: .5; }
+
+/* 摇杆 */
+#stick { position: absolute; }
+.stick-arrow {
+  position: absolute; font-size: 9px; color: rgba(232,229,220,.28);
+  left: 50%; top: 50%;
+}
+.stick-arrow.up { transform: translate(-50%, -58px); }
+.stick-arrow.down { transform: translate(-50%, 50px); }
+.stick-arrow.left { transform: translate(-58px, -50%); }
+.stick-arrow.right { transform: translate(52px, -50%); }
+
+/* 奔跑 */
+.hud-run {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 62px; height: 62px; border-radius: 50%;
+  border: 1px solid rgba(212,183,106,.32);
+  background: radial-gradient(circle at 50% 44%, rgba(30,28,18,.72), rgba(10,11,9,.5));
+  color: var(--text-sub);
+}
+.hud-run svg { width: 20px; height: 20px; fill: currentColor; }
+.hud-run span { font-size: 9px; }
+.hud-run.on { border-color: var(--gold); color: #fff2cc; }
+
+/* 三模式：JS 也会直接控制 display，这里兜底 */
+#hud.mode-compact .hud-quest,
+#hud.mode-compact .hud-hotbar,
+#hud.mode-compact .hud-actions { display: none; }
+#hud.mode-immersive .hud-quest,
+#hud.mode-immersive .hud-hotbar,
+#hud.mode-immersive .hud-actions,
+#hud.mode-immersive .hud-icons { display: none; }

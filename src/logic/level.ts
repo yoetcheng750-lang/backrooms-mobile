@@ -94,6 +94,11 @@ interface Cell {
  * - 物件之间至少隔 minGap 格，避免全挤在一起
  * - 按距离分层：近的放柜子，远的放配电箱，最远的放出口
  */
+/** 各类物件占地半径（米），用于间距与贴墙检查 */
+const FOOTPRINT: Record<PropKind, number> = {
+  breaker: 0.5, mains: 0.6, exit: 0.9, locker: 0.5, archive: 0.4,
+};
+
 export function placeLevel(
   grid: MazeGrid,
   spawnX: number,
@@ -117,20 +122,26 @@ export function placeLevel(
   cells.sort((a, b) => a.dist - b.dist);
 
   const maxDist = cells[cells.length - 1]!.dist;
-  const used: Cell[] = [];
-  const isFree = (c: Cell, gap: number): boolean =>
-    used.every((u) => Math.max(Math.abs(u.x - c.x), Math.abs(u.y - c.y)) >= gap);
+  const used: Array<{ cell: Cell; radius: number }> = [];
+  /** 格子间隔 + 米制间距双重检查，避免大物件挤在一起 */
+  const isFree = (c: Cell, gap: number, radius = 0.5): boolean =>
+    used.every((u) => {
+      const cells = Math.max(Math.abs(u.cell.x - c.x), Math.abs(u.cell.y - c.y));
+      if (cells < gap) return false;
+      const meters = Math.hypot(u.cell.wx - c.wx, u.cell.wz - c.wz);
+      return meters >= u.radius + radius + 0.6;
+    });
 
-  const pick = (minRatio: number, maxRatio: number, gap: number): Cell | null => {
+  const pick = (minRatio: number, maxRatio: number, gap: number, radius = 0.5): Cell | null => {
     const lo = Math.floor(maxDist * minRatio);
     const hi = Math.ceil(maxDist * maxRatio);
-    const pool = cells.filter((c) => c.dist >= lo && c.dist <= hi && isFree(c, gap));
+    const pool = cells.filter((c) => c.dist >= lo && c.dist <= hi && isFree(c, gap, radius));
     if (pool.length === 0) return null;
     // 用 seed 做稳定的伪随机
     let h = seed >>> 0;
     for (const c of pool) h = (h * 1664525 + c.x * 31 + c.y * 17) >>> 0;
     const chosen = pool[h % pool.length]!;
-    used.push(chosen);
+    used.push({ cell: chosen, radius });
     return chosen;
   };
 
@@ -138,12 +149,12 @@ export function placeLevel(
 
   const breakers: Cell[] = [];
   for (let i = 0; i < 2; i += 1) {
-    const cell = pick(0.35 + i * 0.2, 0.65 + i * 0.2, 12);
+    const cell = pick(0.35 + i * 0.2, 0.65 + i * 0.2, 12, FOOTPRINT.breaker);
     if (cell) breakers.push(cell);
   }
 
-  const mains = pick(0.7, 1.0, 12) ?? breakers[0] ?? cells[cells.length - 1]!;
-  const exit = pick(0.8, 1.0, 10) ?? cells[cells.length - 1]!;
+  const mains = pick(0.7, 1.0, 12, FOOTPRINT.mains) ?? breakers[0] ?? cells[cells.length - 1]!;
+  const exit = pick(0.8, 1.0, 10, FOOTPRINT.exit) ?? cells[cells.length - 1]!;
 
   breakers.forEach((cell, i) => {
     props.push({
@@ -176,7 +187,7 @@ export function placeLevel(
 
   // 三个储物柜
   for (let i = 0; i < 3; i += 1) {
-    const cell = pick(0.05, 0.5, 8);
+    const cell = pick(0.05, 0.5, 8, FOOTPRINT.locker);
     if (!cell) continue;
     props.push({
       id: `locker-${i + 1}`,
@@ -195,7 +206,7 @@ export function placeLevel(
 
   // 两份档案
   for (let i = 0; i < 2; i += 1) {
-    const cell = pick(0.15, 0.75, 8);
+    const cell = pick(0.15, 0.75, 8, FOOTPRINT.archive);
     if (!cell) continue;
     props.push({
       id: `archive-${i + 1}`,

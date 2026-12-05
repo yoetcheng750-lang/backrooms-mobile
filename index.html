@@ -277,75 +277,111 @@
     </div>
   </div>
 
-  <!-- 游戏内 HUD（参照《逃离后室》） -->
+  <!-- 游戏内 HUD（按设计稿重排） -->
   <div id="hud" class="hidden">
-    <!-- 顶部：状态 + 耐力 + 实体 + 设置 -->
-    <div class="hud-top">
-      <div class="hud-stat">
-        <span id="hudFps">– fps</span>
-        <span class="sig" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span class="bat" aria-hidden="true"></span>
-        <span class="torch-gauge" title="手电电量"><i id="torchMeter"></i></span>
+    <!-- 左上：层级与状态 -->
+    <div class="hud-status">
+      <div class="hud-level" id="hudLevel">LEVEL 0 · 大厅</div>
+      <div class="hud-statrow">
+        <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M13 3l-1 8h5l-6 10 1-8H7z"/></svg>
+        <span class="nm">体力</span>
+        <div class="hud-bar"><i id="staminaBar"></i></div>
       </div>
-      <div id="staminaWrap"><div id="staminaBar"></div></div>
-      <div class="hud-entity"><span id="hudState"></span></div>
-      <span id="saveTip" aria-live="polite">已保存</span>
-      <button type="button" id="btnHudMode" aria-label="切换 HUD 模式">≡</button>
-      <button type="button" id="btnSettings">设置</button>
+      <div class="hud-statrow">
+        <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 3a6 6 0 00-3 11v4h6v-4a6 6 0 00-3-11z"/></svg>
+        <span class="nm">理智</span>
+        <div class="hud-bar hud-bar--sanity"><i id="sanityBar"></i></div>
+      </div>
+      <div class="hud-debug" id="hudTop">
+        <span id="hudFps">– fps</span>
+        <span id="hudState"></span>
+        <span class="torch-gauge"><i id="torchMeter"></i></span>
+        <span id="saveTip" aria-live="polite">已保存</span>
+      </div>
     </div>
 
-    <!-- 左侧功能栏 -->
-    <nav class="hud-side" id="sideBar" data-drag="sideBar">
-      <button type="button" data-panel="bag"><b>包</b><span>背包</span></button>
-      <button type="button" data-panel="quest" class="active"><b>务</b><span>任务</span></button>
-      <button type="button" data-panel="map"><b>图</b><span>地图</span></button>
-      <button type="button" data-panel="archive"><b>档</b><span>档案</span></button>
-    </nav>
-
-    <!-- 任务目标面板 -->
+    <!-- 左中：任务 -->
     <section class="hud-quest" id="questPanel" data-drag="questPanel">
       <header>
-        <span>任务目标</span>
-        <b id="questCount">1/3</b>
+        <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/></svg>
+        <span>当前任务</span>
+        <b id="questCount">(0/3)</b>
       </header>
-      <ul id="questList">
-        <li><em></em><span>寻找并开启配电箱（0/2）</span></li>
-        <li><em></em><span>恢复区域供电</span></li>
-        <li><em></em><span>找到出口并离开</span></li>
-      </ul>
+      <ul id="questList"></ul>
     </section>
 
-    <!-- 物品栏 -->
-    <div class="hud-hotbar" data-drag="hotbar">
-      <button type="button" class="arrow" data-hot="prev">‹</button>
-      <div class="slot active"><i>手电</i><b>1</b></div>
-      <div class="slot"><i>对讲</i><b>2</b></div>
-      <div class="slot"><i>证件</i><b>3</b></div>
-      <div class="slot"><i>钥匙</i><b>4</b></div>
-      <div class="slot empty"></div>
-      <button type="button" class="arrow" data-hot="next">›</button>
+    <!-- 右上：功能图标栏 -->
+    <nav class="hud-icons" id="sideBar" data-drag="sideBar">
+      <button type="button" data-panel="bag" aria-label="背包">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V6a3 3 0 016 0v2h3v12H4V8zm2 0h4V6a2 2 0 00-4 0z"/></svg>
+        <span>背包</span>
+      </button>
+      <button type="button" data-panel="map" aria-label="地图">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9a2.5 2.5 0 110-5 2.5 2.5 0 010 5z"/></svg>
+        <span>地图</span>
+      </button>
+      <button type="button" data-panel="archive" aria-label="档案">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM13 4v5h5"/></svg>
+        <span>档案</span>
+      </button>
+      <button type="button" id="btnSettings" aria-label="设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 100 8 4 4 0 000-8zm9 4l-2-1 1-2-2-2-2 1-1-2h-3l-1 2-2-1-2 2 1 2-2 1v3l2 1-1 2 2 2 2-1 1 2h3l1-2 2 1 2-2-1-2z"/></svg>
+        <span>设置</span>
+      </button>
+      <button type="button" id="btnHudMode" aria-label="HUD 模式">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>
+      </button>
+    </nav>
+
+    <!-- HUD 模式弹窗 -->
+    <div class="hud-modes hidden" id="hudModePanel">
+      <h4>HUD 模式</h4>
+      <button type="button" data-mode="full"><em></em>完整模式<b>✓</b></button>
+      <button type="button" data-mode="compact"><em></em>折叠模式<b>✓</b></button>
+      <button type="button" data-mode="immersive"><em></em>沉浸模式<b>✓</b></button>
     </div>
 
-    <!-- 右侧中部：交互键 -->
-    <button type="button" id="btnInteract" class="hud-interact" data-drag="interact">交互</button>
+    <!-- 右侧中部：交互 -->
+    <button type="button" id="btnInteract" class="hud-interact" data-drag="interact">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 013 0v6h1V4a1.5 1.5 0 013 0v7h1V6a1.5 1.5 0 013 0v9a6 6 0 01-6 6h-1a6 6 0 01-6-6v-3a1.5 1.5 0 013 0z"/></svg>
+      <span>交互</span>
+    </button>
 
-    <!-- 右下动作键 -->
+    <!-- 右下：道具与动作 -->
     <div class="hud-actions" data-drag="actions">
-      <button type="button" id="btnRun">奔跑</button>
-      <button type="button" id="btnTorch">手电</button>
-      <button type="button" id="btnCrouch">蹲下</button>
+      <button type="button" id="btnTorch" aria-label="手电筒">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6l1 4-1 2v14H9V8L8 6z"/></svg>
+        <span>手电筒</span>
+      </button>
+      <button type="button" id="btnCrouch" aria-label="蹲下">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3a2 2 0 110 4 2 2 0 010-4zm-1 6h3l3 4-2 1 3 6h-2l-3-5-3 5H7l3-6-2-1z"/></svg>
+        <span>蹲下</span>
+      </button>
     </div>
 
-    <!-- 折叠模式的功能菜单 -->
-    <div class="hud-more" id="hudMore">
-      <button type="button" data-panel="bag">背包</button>
-      <button type="button" data-panel="quest">任务</button>
-      <button type="button" data-panel="map">地图</button>
-      <button type="button" data-panel="archive">档案</button>
+    <!-- 底部：快捷物品栏 -->
+    <div class="hud-hotbar" data-drag="hotbar">
+      <button type="button" class="hud-hotbar__arrow" data-hot="prev" aria-label="上一格">‹</button>
+      <div class="hud-slot" data-slot="0"><b>1</b><i>空</i></div>
+      <div class="hud-slot" data-slot="1"><b>2</b><i>空</i></div>
+      <div class="hud-slot" data-slot="2"><b>3</b><i>空</i></div>
+      <div class="hud-slot" data-slot="3"><b>4</b><i>空</i></div>
+      <div class="hud-slot" data-slot="4"><b>5</b><i>空</i></div>
+      <button type="button" class="hud-hotbar__arrow" data-hot="next" aria-label="下一格">›</button>
     </div>
 
-    <!-- 摇杆 -->
-    <div id="stick" data-drag="stick"><div id="stickKnob"></div></div>
+    <!-- 左下：摇杆与奔跑 -->
+    <div id="stick" data-drag="stick">
+      <div id="stickKnob"></div>
+      <span class="stick-arrow up">▲</span>
+      <span class="stick-arrow down">▼</span>
+      <span class="stick-arrow left">◀</span>
+      <span class="stick-arrow right">▶</span>
+    </div>
+    <button type="button" id="btnRun" class="hud-run" data-drag="run">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3a2 2 0 110 4 2 2 0 010-4zM8 21l2-6-2-3 4-3 3 4 3 1v2l-4-1-1 3 3 3v3h-2l-3-4-1 4z"/></svg>
+      <span>奔跑</span>
+    </button>
   </div>
 
   <div id="notice" class="hidden" data-tone="info"></div>

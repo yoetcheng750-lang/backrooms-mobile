@@ -363,18 +363,29 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
         // 储物柜与档案：开箱取物
         setProp(def.id, 'open');
-        let got = false;
-        for (const loot of def.loot ?? []) {
-          const added = addItem(inventory, loot.id, loot.count);
-          if (added > 0) got = true;
+
+        const loot = def.loot ?? [];
+        if (loot.length === 0) {
+          notify('柜子是空的', 'warn');
+          return true;
         }
-        if (got) {
-          ensureSfx().play('click');
-          refreshHotbar();
-          const names = (def.loot ?? []).map((l) => ITEMS[l.id].name).join('、');
-          notify(`获得 ${names}`, 'good');
+
+        const gained: string[] = [];
+        const full: string[] = [];
+        for (const entry of loot) {
+          const added = addItem(inventory, entry.id, entry.count);
+          if (added > 0) gained.push(`${ITEMS[entry.id].name}${added > 1 ? ` ×${added}` : ''}`);
+          if (added < entry.count) full.push(ITEMS[entry.id].name);
         }
-        return got;
+
+        ensureSfx().play('click');
+        refreshHotbar();
+
+        if (gained.length > 0) notify(`获得 ${gained.join('、')}`, 'good');
+        if (full.length > 0) notify(`背包已满，${full.join('、')} 没能装下`, 'warn');
+
+        // 进入存档快照，读档后还有
+        return true;
       },
     };
     registry.add(item);
@@ -392,7 +403,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     if (!state || !questList) return;
 
     const summary = quests.summary('level0-main');
-    if (questCount) questCount.textContent = `${summary.done}/${summary.total}`;
+    if (questCount) questCount.textContent = `(${summary.done}/${summary.total})`;
 
     questList.innerHTML = state.steps
       .map((step) => {
@@ -405,22 +416,26 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }
 
   function refreshHotbar(): void {
-    if (!hotbar) return;
-    const slots = hotbar.querySelectorAll('.slot');
-    slots.forEach((slotEl, index) => {
+    document.querySelectorAll<HTMLElement>('#hud .hud-slot').forEach((el) => {
+      const index = Number(el.dataset.slot ?? '-1');
+      if (index < 0) return;
       const stack = inventory.slots[index];
-      const el = slotEl as HTMLElement;
       el.classList.toggle('active', index === inventory.selected);
       el.classList.toggle('empty', !stack);
       const label = el.querySelector('i');
-      if (label) label.textContent = stack ? ITEMS[stack.id].short : '';
+      if (label) label.textContent = stack ? ITEMS[stack.id].short : '空';
       const count = el.querySelector('b');
-      if (count) count.textContent = stack && stack.count > 1 ? String(stack.count) : '';
+      if (count) count.textContent = stack && stack.count > 1 ? `${index + 1} ×${stack.count}` : String(index + 1);
     });
   }
 
   let lastTorchStep = -1;
   let lastInteractLabel = '';
+
+  function refreshStamina(): void {
+    const bar = document.getElementById('staminaBar');
+    if (bar) bar.style.width = `${Math.round(player.stamina * 100)}%`;
+  }
 
   function refreshTorch(): void {
     if (!torchMeter) return;
@@ -774,6 +789,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
             }
           }
         }
+
+        refreshStamina();
 
         world.render(player, yaw, pitch, entity, dt);
         audio.update(dt, {
@@ -1168,8 +1185,27 @@ function applyHudMode(mode: HudMode): void {
     hudEl.classList.remove('mode-full', 'mode-compact', 'mode-immersive');
     hudEl.classList.add(`mode-${mode}`);
   }
-  const more = document.getElementById('hudMore');
-  if (more) more.classList.toggle('open', mode === 'compact');
+
+  // 直接控制 display：不依赖 CSS 优先级，点了就一定有变化
+  const show = (selector: string, visible: boolean): void => {
+    document.querySelectorAll<HTMLElement>(`#hud ${selector}`).forEach((el) => {
+      el.style.display = visible ? '' : 'none';
+    });
+  };
+
+  show('.hud-quest', mode === 'full');
+  show('.hud-hotbar', mode === 'full');
+  show('.hud-actions', mode !== 'compact');
+  show('.hud-icons', mode !== 'immersive');
+  show('.hud-status', mode !== 'immersive');
+  show('#btnRun', mode === 'full');
+  show('.hud-interact', true);
+
+  // 同步模式面板的选中态
+  document.querySelectorAll('#hudModePanel [data-mode]').forEach((el) => {
+    el.classList.toggle('active', (el as HTMLElement).dataset.mode === mode);
+  });
+
   try {
     localStorage.setItem(HUD_MODE_KEY, mode);
   } catch {
@@ -1177,12 +1213,10 @@ function applyHudMode(mode: HudMode): void {
   }
 }
 
-function cycleHudMode(): void {
-  const next: HudMode =
-    hudMode === 'full' ? 'compact' : hudMode === 'compact' ? 'immersive' : 'full';
-  applyHudMode(next);
-  notify(next === 'full' ? 'HUD：完整' : next === 'compact' ? 'HUD：折叠' : 'HUD：沉浸', 'info');
+function toggleHudModePanel(): void {
+  document.getElementById('hudModePanel')?.classList.toggle('hidden');
 }
+
 
 // ---- 轻量通知 ----
 let noticeTimer = 0;
@@ -1677,6 +1711,8 @@ function closeArchive(): void {
 
 // ---- 设置页 ----
 function applyDebugUi(): void {
+  const top = document.getElementById('hudTop');
+  if (top) top.style.display = debugMode ? '' : 'none';
   const perf = document.getElementById('hudPerf');
   perf?.classList.toggle('hidden', !debugMode);
   const state = document.getElementById('hudState');
@@ -2073,7 +2109,20 @@ try {
   document.getElementById('btnHudMode')?.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    cycleHudMode();
+    toggleHudModePanel();
+    ensureSfx().play('click');
+  });
+
+  document.getElementById('hudModePanel')?.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-mode]');
+    if (!button) return;
+    const mode = button.dataset.mode as HudMode | undefined;
+    if (!mode) return;
+    event.preventDefault();
+    event.stopPropagation();
+    applyHudMode(mode);
+    toggleHudModePanel();
+    notify(mode === 'full' ? 'HUD：完整模式' : mode === 'compact' ? 'HUD：折叠模式' : 'HUD：沉浸模式');
     ensureSfx().play('toggle');
   });
   document.getElementById('btnCloseArchive')?.addEventListener('pointerup', (event) => {
