@@ -50,6 +50,8 @@ export interface EntityView {
 export interface WorldRender {
   readonly camera: PerspectiveCamera;
   render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number, dying?: number): void;
+  /** 手电筒开关 */
+  toggleTorch?(): boolean;
   resize(width: number, height: number): void;
   dispose(): void;
 }
@@ -297,6 +299,7 @@ export function createWorld(init: WorldInit): WorldRender {
   entityGroup.scale.setScalar(1.05);
   scene.add(entityGroup);
 
+  let torchOn = true;
   let elapsed = 0;
   let flickerValue = 1;
   let nextDropout = 4 + Math.random() * 6;
@@ -370,6 +373,11 @@ export function createWorld(init: WorldInit): WorldRender {
       post.setFlicker(flickerValue * breathing * stressDarken);
       post.setStress(stress);
       post.render(renderer, scene, camera, dt);
+    },
+    toggleTorch() {
+      torchOn = !torchOn;
+      torch.intensity = torchOn ? 34 : 0;
+      return torchOn;
     },
     resize(w: number, h: number) {
       if (!(w > 0) || !(h > 0)) return;

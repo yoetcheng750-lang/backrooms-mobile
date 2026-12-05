@@ -102,21 +102,6 @@ html, body {
 }
 .credits-body button:hover { color: #f0e9d0; }
 
-/* ---------- 游戏内 HUD ---------- */
-#hud {
-  position: fixed;
-  top: calc(env(safe-area-inset-top) + 10px);
-  left: max(16px, env(safe-area-inset-left));
-  right: calc(max(16px, env(safe-area-inset-right)) + 84px);
-  display: flex; justify-content: space-between; gap: 12px;
-  font: 11px/1.4 ui-monospace, SFMono-Regular, monospace;
-  letter-spacing: .5px; color: rgba(230, 217, 163, .5);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, .9);
-  pointer-events: none; z-index: 50;
-}
-#hud.hidden { display: none; }
-#hudState { color: rgba(255, 155, 155, .62); }
-
 /* ---------- 错误浮层 ---------- */
 #err {
   position: fixed; inset: auto 0 0 0; max-height: 45vh; overflow: auto; margin: 0;
@@ -145,86 +130,6 @@ html, body {
   #menuItems { margin-top: 8px; }
   #menuItems button { padding: 5px 4px 5px 22px; font-size: 13px; }
   .tip { display: none; }
-}
-
-/* ---------- 游戏内触屏控件（这次是真的画出来了） ---------- */
-#controls { position: fixed; inset: 0; z-index: 45; pointer-events: none; }
-#controls.hidden { display: none; }
-
-#stick {
-  position: absolute; left: max(20px, env(safe-area-inset-left)); bottom: max(20px, env(safe-area-inset-bottom));
-  width: 148px; height: 148px; border-radius: 50%;
-  border: 1px solid rgba(216, 178, 74, .38);
-  background: radial-gradient(circle at 50% 50%, rgba(28, 26, 18, .55), rgba(10, 9, 6, .32));
-  box-shadow: inset 0 0 26px rgba(0, 0, 0, .6), 0 0 18px rgba(0, 0, 0, .45);
-  pointer-events: auto; touch-action: none;
-}
-#stick::after {
-  content: ""; position: absolute; inset: 26px; border-radius: 50%;
-  border: 1px dashed rgba(216, 178, 74, .16);
-}
-#stickKnob {
-  position: absolute; left: 50%; top: 50%; width: 62px; height: 62px;
-  margin: -31px 0 0 -31px; border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, rgba(240, 233, 208, .34), rgba(150, 140, 100, .18));
-  border: 1px solid rgba(240, 233, 208, .55);
-  box-shadow: 0 0 14px rgba(216, 178, 74, .18);
-  transition: transform .06s linear;
-}
-
-#lookHint {
-  position: absolute; right: max(26px, env(safe-area-inset-right));
-  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 52px);
-  font-size: 10px; letter-spacing: 1px; color: rgba(232, 226, 204, .3);
-  pointer-events: none;
-}
-
-#btnQuit {
-  position: absolute; right: max(18px, env(safe-area-inset-right));
-  bottom: max(18px, env(safe-area-inset-bottom));
-  pointer-events: auto; appearance: none;
-  padding: 9px 18px; border-radius: 2px;
-  border: 1px solid rgba(216, 178, 74, .3);
-  background: rgba(14, 12, 8, .55);
-  font: inherit; font-size: 12px; letter-spacing: 3px;
-  color: rgba(232, 226, 204, .72);
-}
-#btnQuit:active { background: rgba(40, 34, 18, .8); color: #f0e9d0; }
-
-@media (orientation: landscape) and (max-height: 420px) {
-  #stick { width: 126px; height: 126px; }
-  #stickKnob { width: 54px; height: 54px; margin: -27px 0 0 -27px; }
-  #btnQuit { padding: 7px 14px; font-size: 11px; }
-}
-
-/* ---------- 给界面加一层"老监控"质感，别是死黑 ---------- */
-.screen::before {
-  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
-  background-image:
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px),
-    radial-gradient(circle at 68% 22%, rgba(216, 178, 74, .07), transparent 55%);
-  mix-blend-mode: screen;
-}
-.screen > * { position: relative; z-index: 2; }
-
-@keyframes lampFlicker {
-  0%, 100% { opacity: 1; }
-  92% { opacity: 1; }
-  93% { opacity: .55; }
-  94% { opacity: 1; }
-  96% { opacity: .7; }
-  97% { opacity: 1; }
-}
-.screen h1 { animation: lampFlicker 9s infinite; }
-
-#menuItems button {
-  background: linear-gradient(90deg, rgba(216, 178, 74, .06), transparent 70%);
-  border-left: 1px solid transparent;
-}
-#menuItems button:hover,
-#menuItems button:focus-visible {
-  border-left-color: rgba(216, 178, 74, .5);
-  background: linear-gradient(90deg, rgba(216, 178, 74, .14), transparent 78%);
 }
 
 /* ---------- 设置页 ---------- */
@@ -264,75 +169,6 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .settings-body .back:hover { color: #f0e9d0; }
 .settings-body .actions { display: flex; gap: 26px; align-items: center; }
-
-/* ---------- 右上设置按钮 ---------- */
-#btnSettings {
-  position: absolute;
-  top: calc(env(safe-area-inset-top) + 12px);
-  right: max(16px, env(safe-area-inset-right));
-  pointer-events: auto; appearance: none;
-  padding: 8px 15px; border-radius: 2px;
-  border: 1px solid rgba(216, 178, 74, .28);
-  background: rgba(14, 12, 8, .5);
-  font: inherit; font-size: 12px; letter-spacing: 2px;
-  color: rgba(232, 226, 204, .68);
-}
-#btnSettings:active { background: rgba(40, 34, 18, .8); color: #f0e9d0; }
-
-/* ---------- 蹲下按钮（右下角） ---------- */
-#btnCrouch {
-  position: absolute; right: max(18px, env(safe-area-inset-right));
-  bottom: max(20px, env(safe-area-inset-bottom));
-  width: 76px; height: 76px; border-radius: 50%;
-  pointer-events: auto; appearance: none;
-  border: 1px solid rgba(216, 178, 74, .35);
-  background: radial-gradient(circle at 50% 45%, rgba(28, 26, 18, .6), rgba(10, 9, 6, .35));
-  font: inherit; font-size: 13px; letter-spacing: 2px; color: rgba(232, 226, 204, .75);
-}
-#btnCrouch.active {
-  border-color: rgba(216, 178, 74, .85); color: #f0e9d0;
-  background: radial-gradient(circle at 50% 45%, rgba(80, 66, 28, .8), rgba(20, 16, 8, .5));
-}
-
-/* ---------- 体力条 ---------- */
-#staminaWrap {
-  flex: 0 0 260px; height: 6px; align-self: center;
-  box-shadow: 0 0 12px rgba(216, 178, 74, .18);
-  background: rgba(232, 226, 204, .12); border-radius: 2px; overflow: hidden;
-}
-#staminaBar {
-  height: 100%; width: 100%; background: rgba(216, 178, 74, .95);
-  transition: width .1s linear;
-}
-#hud { align-items: center; }
-
-/* ---------- 设置页：关闭按钮与按钮区（不再被摇杆挡住） ---------- */
-.close-x {
-  position: absolute;
-  top: calc(env(safe-area-inset-top) + 14px);
-  right: max(18px, env(safe-area-inset-right));
-  width: 44px; height: 44px; border-radius: 50%;
-  appearance: none; pointer-events: auto;
-  border: 1px solid rgba(216, 178, 74, .35);
-  background: rgba(14, 12, 8, .6);
-  color: rgba(232, 226, 204, .8);
-  font-size: 16px; line-height: 1;
-  z-index: 3;
-}
-.close-x:active { background: rgba(60, 50, 24, .8); }
-
-.settings-body .actions {
-  display: flex; gap: 14px; align-items: center;
-  margin-top: 6px; padding-bottom: 8px;
-  position: relative; z-index: 3;
-}
-.settings-body .actions .back {
-  padding: 10px 22px;
-  border: 1px solid rgba(216, 178, 74, .28);
-  background: rgba(16, 14, 9, .55);
-  font-size: 12px; letter-spacing: 2px;
-}
-.settings-body .actions .back:active { background: rgba(60, 50, 24, .8); color: #f0e9d0; }
 
 /* ---------- 死亡演出 ---------- */
 #deathFlash {
@@ -417,4 +253,283 @@ input[type="range"]::-webkit-slider-thumb {
 @media (orientation: landscape) and (max-height: 420px) {
   #levelCard .level-num { font-size: 64px; }
   #levelCard .level-tag { font-size: 9px; letter-spacing: 8px; }
+}
+
+
+/* ============================================================
+   游戏内 HUD（按《逃离后室》重排）
+   ============================================================ */
+
+/* --- 顶部 --- */
+#hud {
+  position: fixed; inset: 0; z-index: 45;
+  pointer-events: none;
+  display: block;
+}
+#hud.hidden { display: none; }
+
+.hud-top {
+  position: absolute; top: calc(env(safe-area-inset-top) + 10px);
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
+  display: flex; align-items: center; gap: 14px;
+}
+.hud-stat {
+  display: flex; align-items: center; gap: 8px;
+  font: 12px/1 ui-monospace, monospace; color: rgba(232, 226, 204, .55);
+  flex: 0 0 auto;
+}
+.sig { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+.sig i {
+  display: block; width: 3px; background: rgba(232, 226, 204, .5); border-radius: 1px;
+}
+.sig i:nth-child(1) { height: 4px; }
+.sig i:nth-child(2) { height: 7px; }
+.sig i:nth-child(3) { height: 10px; }
+.bat {
+  width: 20px; height: 10px; border: 1px solid rgba(232, 226, 204, .5);
+  border-radius: 2px; position: relative;
+}
+.bat::after {
+  content: ""; position: absolute; right: -3px; top: 3px; width: 2px; height: 4px;
+  background: rgba(232, 226, 204, .5); border-radius: 0 1px 1px 0;
+}
+.bat::before {
+  content: ""; position: absolute; left: 1px; top: 1px; bottom: 1px; width: 70%;
+  background: rgba(232, 226, 204, .45);
+}
+
+#staminaWrap {
+  flex: 1; height: 7px; border-radius: 4px; overflow: hidden;
+  background: rgba(120, 100, 50, .28);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, .6);
+  max-width: 640px; margin: 0 auto;
+}
+#staminaBar {
+  height: 100%; width: 100%;
+  background: linear-gradient(90deg, #f2c14e, #ffe9a8);
+  box-shadow: 0 0 12px rgba(242, 193, 78, .55);
+  transition: width .08s linear;
+}
+
+.hud-entity {
+  flex: 0 0 auto; font-size: 12px; letter-spacing: 1px;
+  color: rgba(240, 200, 190, .75);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .8);
+}
+#btnSettings {
+  flex: 0 0 auto; pointer-events: auto;
+  padding: 7px 16px; border-radius: 3px;
+  border: 1px solid rgba(216, 178, 74, .4);
+  background: rgba(16, 14, 9, .55);
+  font: inherit; font-size: 12px; letter-spacing: 2px;
+  color: rgba(232, 226, 204, .8);
+}
+#btnSettings:active { background: rgba(60, 50, 24, .85); color: #fff; }
+
+/* --- 左侧功能栏 --- */
+.hud-side {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left));
+  top: 50%; transform: translateY(-52%);
+  display: flex; flex-direction: column; gap: 10px;
+  pointer-events: auto;
+}
+.hud-side button {
+  width: 52px; height: 52px; border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px; padding: 0;
+  border: 1px solid rgba(216, 178, 74, .22);
+  background: rgba(14, 12, 8, .5);
+  color: rgba(232, 226, 204, .6);
+}
+.hud-side button b {
+  font-weight: 400; font-size: 15px; line-height: 1;
+}
+.hud-side button span {
+  font-size: 9px; letter-spacing: 1px; color: rgba(232, 226, 204, .45);
+}
+.hud-side button.active,
+.hud-side button:active {
+  border-color: rgba(216, 178, 74, .8);
+  background: rgba(70, 58, 24, .6);
+  color: #f0e9d0;
+}
+
+/* --- 任务面板 --- */
+.hud-quest {
+  position: absolute; right: max(14px, env(safe-area-inset-right));
+  top: calc(env(safe-area-inset-top) + 56px);
+  width: min(300px, 42vw);
+  border: 1px solid rgba(216, 178, 74, .28);
+  background: rgba(10, 9, 6, .62);
+  padding: 10px 12px; border-radius: 3px;
+  pointer-events: auto;
+}
+.hud-quest header {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 11px; letter-spacing: 2px; color: rgba(232, 226, 204, .72);
+  padding-bottom: 8px; border-bottom: 1px solid rgba(216, 178, 74, .16);
+}
+.hud-quest header b {
+  font-weight: 400; color: rgba(216, 178, 74, .9);
+}
+.hud-quest ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.hud-quest li {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: 11px; line-height: 1.6; color: rgba(232, 226, 204, .6);
+  padding: 3px 0;
+}
+.hud-quest li em {
+  flex: 0 0 10px; height: 10px; margin-top: 3px;
+  border: 1px solid rgba(216, 178, 74, .5); border-radius: 1px;
+}
+.hud-quest li.done em { background: rgba(216, 178, 74, .8); }
+.hud-quest li.done span { text-decoration: line-through; opacity: .5; }
+
+/* --- 物品栏 --- */
+.hud-hotbar {
+  position: absolute; bottom: max(12px, env(safe-area-inset-bottom));
+  left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px;
+  pointer-events: auto;
+}
+.hud-hotbar .arrow {
+  width: 26px; height: 26px; border: 0; background: none;
+  color: rgba(232, 226, 204, .45); font-size: 16px;
+}
+.hud-hotbar .slot {
+  width: 56px; height: 56px; border-radius: 3px;
+  border: 1px solid rgba(216, 178, 74, .28);
+  background: rgba(12, 11, 7, .62);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; position: relative;
+}
+.hud-hotbar .slot i {
+  font-style: normal; font-size: 10px; letter-spacing: 1px;
+  color: rgba(232, 226, 204, .55);
+}
+.hud-hotbar .slot b {
+  position: absolute; right: 4px; bottom: 2px;
+  font-weight: 400; font-size: 9px; color: rgba(216, 178, 74, .7);
+}
+.hud-hotbar .slot.active {
+  border-color: rgba(216, 178, 74, .8);
+  background: rgba(60, 50, 22, .7);
+}
+.hud-hotbar .slot.empty { opacity: .35; }
+
+/* --- 右下动作键 --- */
+.hud-actions {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: repeat(2, 62px);
+  gap: 10px;
+  pointer-events: auto;
+}
+.hud-actions button {
+  width: 62px; height: 62px; border-radius: 50%;
+  border: 1px solid rgba(216, 178, 74, .3);
+  background: radial-gradient(circle at 50% 45%, rgba(30, 27, 18, .7), rgba(10, 9, 6, .45));
+  font: inherit; font-size: 11px; letter-spacing: 1px;
+  color: rgba(232, 226, 204, .72);
+}
+.hud-actions button:active,
+.hud-actions button.on {
+  border-color: rgba(216, 178, 74, .9);
+  background: radial-gradient(circle at 50% 45%, rgba(90, 74, 30, .85), rgba(24, 20, 10, .6));
+  color: #fff2cc;
+}
+
+/* --- 摇杆（左下，避开功能栏） --- */
+#stick {
+  position: absolute; left: max(78px, calc(env(safe-area-inset-left) + 70px));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  width: 136px; height: 136px; border-radius: 50%;
+  border: 1px solid rgba(216, 178, 74, .3);
+  background: radial-gradient(circle at 50% 50%, rgba(28, 26, 18, .5), rgba(10, 9, 6, .28));
+  pointer-events: auto; touch-action: none;
+}
+#stickKnob {
+  position: absolute; left: 50%; top: 50%; width: 58px; height: 58px;
+  margin: -29px 0 0 -29px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, rgba(240, 233, 208, .32), rgba(150, 140, 100, .16));
+  border: 1px solid rgba(240, 233, 208, .5);
+}
+
+/* 竖屏兜底：功能栏与任务面板缩小 */
+@media (orientation: portrait) {
+  .hud-side button { width: 46px; height: 46px; }
+  .hud-quest { width: min(240px, 56vw); top: calc(env(safe-area-inset-top) + 52px); }
+  #stick { width: 118px; height: 118px; left: max(66px, calc(env(safe-area-inset-left) + 58px)); }
+}
+@media (orientation: landscape) and (max-height: 420px) {
+  .hud-side button { width: 42px; height: 42px; }
+  .hud-actions button { width: 54px; height: 54px; }
+  .hud-hotbar .slot { width: 46px; height: 46px; }
+}
+
+/* ============================================================
+   实体档案
+   ============================================================ */
+#archive { z-index: 70; justify-content: center; align-items: center; }
+.archive-wrap {
+  width: min(880px, 94vw); max-height: 92vh; overflow: auto;
+}
+.archive-head { margin-bottom: 14px; }
+.archive-head h2 {
+  margin: 0; font-weight: 200; font-size: 20px; letter-spacing: 6px; color: #f0e9d0;
+}
+.archive-head p {
+  margin: 4px 0 0; font-size: 10px; letter-spacing: 3px; color: rgba(232, 226, 204, .4);
+}
+.archive-body { display: flex; gap: 22px; align-items: flex-start; }
+.archive-views {
+  flex: 0 0 auto; display: flex; gap: 12px;
+  padding: 12px; border: 1px solid rgba(216, 178, 74, .18);
+  background: rgba(8, 8, 6, .5);
+}
+.archive-views figure { margin: 0; display: flex; flex-direction: column; align-items: center; }
+.archive-views svg { width: 56px; height: 140px; }
+.archive-views .f { fill: rgba(200, 170, 110, .22); stroke: rgba(216, 178, 74, .55); stroke-width: 1; }
+.archive-views .l { fill: none; stroke: rgba(216, 178, 74, .5); stroke-width: 2.4; stroke-linecap: round; }
+.archive-views figcaption {
+  margin-top: 6px; font-size: 9px; letter-spacing: 1px; color: rgba(232, 226, 204, .4);
+}
+.archive-info { flex: 1; display: flex; flex-direction: column; gap: 12px; }
+.archive-info .card {
+  border: 1px solid rgba(216, 178, 74, .22);
+  background: rgba(10, 9, 6, .55);
+  padding: 12px 14px;
+}
+.archive-info h3 {
+  margin: 0 0 10px; font-weight: 300; font-size: 13px; letter-spacing: 2px;
+  color: rgba(240, 233, 208, .92);
+  padding-bottom: 8px; border-bottom: 1px solid rgba(216, 178, 74, .18);
+}
+.archive-info h3 span {
+  font-size: 10px; letter-spacing: 1px; color: rgba(232, 226, 204, .38); margin-left: 6px;
+}
+.archive-info dl {
+  margin: 0; display: grid; grid-template-columns: 5.5em 1fr; gap: 6px 12px;
+  font-size: 11px; line-height: 1.7;
+}
+.archive-info dt { color: rgba(232, 226, 204, .4); letter-spacing: 1px; }
+.archive-info dd { margin: 0; color: rgba(232, 226, 204, .78); }
+.archive-info dd.danger { color: #e2705a; }
+#archive .back {
+  margin-top: 16px; appearance: none;
+  padding: 9px 24px; border: 1px solid rgba(216, 178, 74, .3);
+  background: rgba(16, 14, 9, .55);
+  font: inherit; font-size: 12px; letter-spacing: 3px; color: rgba(232, 226, 204, .75);
+}
+@media (orientation: portrait) {
+  .archive-body { flex-direction: column; }
+  .archive-views { align-self: center; }
+}
+@media (orientation: landscape) and (max-height: 420px) {
+  .archive-views svg { width: 42px; height: 104px; }
+  .archive-info dl { font-size: 10px; }
 }

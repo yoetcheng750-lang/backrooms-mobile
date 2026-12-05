@@ -56,12 +56,12 @@ export function createBacteria(): BacteriaModel {
   root.add(hips);
 
   // ---- 躯干：极细的胶囊，略微驼背 ----
-  const torsoGeo = track(new CapsuleGeometry(0.17, 0.72, 4, 8));
+  const torsoGeo = track(new CapsuleGeometry(0.155, 0.66, 4, 8));
   const torso = new Mesh(torsoGeo, skin);
   torso.position.y = 0.44;
   hips.add(torso);
 
-  const shellGeo = track(new CapsuleGeometry(0.2, 0.76, 4, 8));
+  const shellGeo = track(new CapsuleGeometry(0.19, 0.72, 4, 8));
   const shell = new Mesh(shellGeo, rim);
   shell.position.copy(torso.position);
   hips.add(shell);
@@ -77,27 +77,28 @@ export function createBacteria(): BacteriaModel {
   headPivot.position.set(0, 0.88, 0);
   hips.add(headPivot);
 
-  const neckGeo = track(new CylinderGeometry(0.055, 0.07, 0.16, 6));
+  const neckGeo = track(new CylinderGeometry(0.06, 0.075, 0.1, 6));
   const neck = new Mesh(neckGeo, skin);
   neck.position.y = 0.02;
   headPivot.add(neck);
 
-  const headGeo = track(new SphereGeometry(0.155, 12, 10));
+  // 头：明显偏大的光滑椭球（设定图里最关键的特征）
+  const headGeo = track(new SphereGeometry(0.255, 14, 12));
   const head = new Mesh(headGeo, skin);
-  head.scale.set(0.85, 1.25, 0.9);
-  head.position.y = 0.22;
+  head.scale.set(0.82, 1.18, 0.86);
+  head.position.set(0, 0.28, -0.02);
   headPivot.add(head);
 
-  const headShellGeo = track(new SphereGeometry(0.175, 12, 10));
+  const headShellGeo = track(new SphereGeometry(0.278, 14, 12));
   const headShell = new Mesh(headShellGeo, rim);
-  headShell.scale.set(0.85, 1.25, 0.9);
+  headShell.scale.set(0.82, 1.18, 0.86);
   headShell.position.copy(head.position);
   headPivot.add(headShell);
 
   // ---- 手臂：两节，长到膝盖以下 ----
-  const upperArmGeo = track(new CylinderGeometry(0.055, 0.045, 0.62, 6));
-  const foreArmGeo = track(new CylinderGeometry(0.043, 0.03, 0.66, 6));
-  const handGeo = track(new BoxGeometry(0.07, 0.14, 0.05));
+  const upperArmGeo = track(new CylinderGeometry(0.05, 0.04, 0.7, 6));
+  const foreArmGeo = track(new CylinderGeometry(0.038, 0.026, 0.78, 6));
+  const fingerGeo = track(new CylinderGeometry(0.011, 0.007, 0.26, 5));
 
   const arms: Limb[] = [];
   for (const side of [-1, 1] as const) {
@@ -106,20 +107,24 @@ export function createBacteria(): BacteriaModel {
     hips.add(shoulder);
 
     const upper = new Mesh(upperArmGeo, skin);
-    upper.position.y = -0.3;
+    upper.position.y = -0.34;
     shoulder.add(upper);
 
     const elbow = new Group();
-    elbow.position.y = -0.62;
+    elbow.position.y = -0.7;
     shoulder.add(elbow);
 
     const lower = new Mesh(foreArmGeo, skin);
-    lower.position.y = -0.32;
+    lower.position.y = -0.38;
     elbow.add(lower);
 
-    const hand = new Mesh(handGeo, skin);
-    hand.position.y = -0.7;
-    elbow.add(hand);
+    // 三根垂下来的细长手指
+    for (let f = -1; f <= 1; f += 1) {
+      const finger = new Mesh(fingerGeo, skin);
+      finger.position.set(f * 0.026, -0.9, 0.02);
+      finger.rotation.z = f * 0.12;
+      elbow.add(finger);
+    }
 
     arms.push({ root: shoulder, upper, joint: elbow, lower, phase: side > 0 ? Math.PI : 0 });
   }
@@ -183,10 +188,10 @@ export function createBacteria(): BacteriaModel {
       const sway = Math.sin(phase) * (chasing ? 0.03 : 0.08);
       hips.rotation.z = sway;
       hips.position.y = 1.02 + Math.abs(Math.cos(phase)) * 0.035;
-      torso.rotation.x = chasing ? 0.32 : 0.06;
+      torso.rotation.x = chasing ? 0.42 : 0.12;
 
       // 头随步态轻点
-      headPivot.rotation.x = Math.sin(phase * 2) * 0.05 - (chasing ? 0.18 : 0);
+      headPivot.rotation.x = Math.sin(phase * 2) * 0.05 - (chasing ? 0.22 : 0.08);
       headPivot.rotation.z = -sway * 0.6;
     },
     dispose() {

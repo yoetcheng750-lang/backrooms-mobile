@@ -100,7 +100,7 @@ function showMenuScreen(heading: string, buttonText: string, tipText: string): v
   menu.classList.remove('hidden');
   credits.classList.add('hidden');
   hud.classList.add('hidden');
-  document.getElementById('controls')?.classList.add('hidden');
+  hud.classList.add('hidden');
   const title = menu.querySelector('h1')!;
   const first = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
   title.textContent = heading;
@@ -251,20 +251,46 @@ async function begin(): Promise<void> {
   if (perf) {
     perf.textContent = `烘焙 ${lastBakeMs}ms · ${bakeSizeUsed}px · 贴图 ${textureMemoryMB.toFixed(0)}MB`;
   }
-  document.getElementById('controls')?.classList.remove('hidden');
+  hud.classList.remove('hidden');
 
   const crouchButton = document.getElementById('btnCrouch');
+  const runButton = document.getElementById('btnRun');
+  const torchButton = document.getElementById('btnTorch');
   let crouching = false;
+  let forceRun = false;
+
   const toggleCrouch = (event: Event): void => {
     event.preventDefault();
     event.stopPropagation();
     crouching = !crouching;
-    crouchButton?.classList.toggle('active', crouching);
+    crouchButton?.classList.toggle('on', crouching);
   };
   crouchButton?.addEventListener('pointerup', toggleCrouch, true);
+
+  runButton?.addEventListener('pointerup', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    forceRun = !forceRun;
+    runButton.classList.toggle('on', forceRun);
+  }, true);
+
+  torchButton?.addEventListener('pointerup', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    torchButton.classList.toggle('on');
+    world.toggleTorch?.();
+  }, true);
+
+  // 交互键：暂时只做提示（钥匙/配电箱还没做）
+  document.getElementById('btnInteract')?.addEventListener('pointerup', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const tip = document.getElementById('hudState');
+    if (tip) tip.textContent = '这里没有可以交互的东西';
+  }, true);
   stopCurrent = () => {
     stop();
-    document.getElementById('controls')?.classList.add('hidden');
+    hud.classList.add('hidden');
   };
 
   const startedAt = performance.now();
@@ -329,7 +355,7 @@ async function begin(): Promise<void> {
           forward: input.state.forward,
           strafe: input.state.strafe,
           yaw,
-          sprint: input.state.sprint,
+          sprint: input.state.sprint || forceRun,
           crouch: crouching,
         }, dt);
 
@@ -368,7 +394,7 @@ async function begin(): Promise<void> {
         if (info.grabbed && dying === 0) {
           dying = 0.0001;
           document.getElementById('deathFlash')?.classList.add('on');
-          document.getElementById('controls')?.classList.add('hidden');
+          hud.classList.add('hidden');
           audio.impact();
         }
 
@@ -461,6 +487,50 @@ function bindUiSounds(): void {
   }, true);
 }
 
+// ---- 左侧功能栏 ----
+function bindSidebar(): void {
+  const sidebar = document.getElementById('sideBar');
+  if (!sidebar) return;
+
+  sidebar.addEventListener('pointerup', (event) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-panel]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const panel = button.dataset.panel;
+    sidebar.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+    button.classList.add('active');
+
+    const hint = document.getElementById('hudState');
+    if (panel === 'archive') {
+      openArchive();
+      return;
+    }
+    if (panel === 'quest') {
+      document.getElementById('questPanel')?.classList.toggle('hidden');
+      return;
+    }
+    if (hint) {
+      hint.textContent = panel === 'bag' ? '背包是空的' : '这一层的平面图还没画出来';
+    }
+  }, true);
+}
+
+function openArchive(): void {
+  const panel = document.getElementById('archive');
+  if (!panel) return;
+  paused = true;
+  hud.classList.add('hidden');
+  panel.classList.remove('hidden');
+}
+
+function closeArchive(): void {
+  document.getElementById('archive')?.classList.add('hidden');
+  hud.classList.remove('hidden');
+  paused = false;
+}
+
 // ---- 设置页 ----
 function bindSettings(): void {
   const panel = document.getElementById('settings');
@@ -513,7 +583,7 @@ function openSettingsInGame(): void {
   inGameSettings = true;
   paused = true;
   // 摇杆和蹲键必须让开，否则会盖住设置页的按钮
-  document.getElementById('controls')?.classList.add('hidden');
+  hud.classList.add('hidden');
   document.getElementById('settings')?.classList.remove('hidden');
 }
 
@@ -522,7 +592,7 @@ function closeSettingsInGame(): void {
   inGameSettings = false;
   paused = false;
   document.getElementById('settings')?.classList.add('hidden');
-  document.getElementById('controls')?.classList.remove('hidden');
+  hud.classList.remove('hidden');
 }
 
 document.addEventListener('pointerup', (event) => {
@@ -554,7 +624,7 @@ function quitToMenu(): void {
   const stop = stopCurrent;
   stopCurrent = null;
   if (stop) stop();
-  document.getElementById('controls')?.classList.add('hidden');
+  hud.classList.add('hidden');
   hud.classList.add('hidden');
   showMenuScreen('THE BACKROOMS', '继续游戏', '刚才那一层还在。');
   startMenuScene();
@@ -651,6 +721,12 @@ try {
   bindSettings();
   startMenuScene();
   bindUiSounds();
+  bindSidebar();
+  document.getElementById('btnCloseArchive')?.addEventListener('pointerup', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeArchive();
+  }, true);
   // 主菜单一出现就尝试播放；被浏览器拦会在第一次点击时自动补上
   ensureMusic().play();
 } catch (error) {
