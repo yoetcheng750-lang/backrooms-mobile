@@ -215,6 +215,10 @@
               <span class="ui-row__label">当前状态</span>
               <pre class="ui-debug-readout" id="debugReadout">未进入游戏</pre>
             </div>
+            <div class="ui-row">
+              <span class="ui-row__label">错误日志</span>
+              <button type="button" class="ui-btn" id="btnClearLog">清空日志</button>
+            </div>
           </div>
         </div>
 
@@ -285,6 +289,8 @@
       </div>
       <div id="staminaWrap"><div id="staminaBar"></div></div>
       <div class="hud-entity"><span id="hudState"></span></div>
+      <span id="saveTip" aria-live="polite">已保存</span>
+      <button type="button" id="btnHudMode" aria-label="切换 HUD 模式">≡</button>
       <button type="button" id="btnSettings">设置</button>
     </div>
 
@@ -330,9 +336,19 @@
       <button type="button" id="btnCrouch">蹲下</button>
     </div>
 
+    <!-- 折叠模式的功能菜单 -->
+    <div class="hud-more" id="hudMore">
+      <button type="button" data-panel="bag">背包</button>
+      <button type="button" data-panel="quest">任务</button>
+      <button type="button" data-panel="map">地图</button>
+      <button type="button" data-panel="archive">档案</button>
+    </div>
+
     <!-- 摇杆 -->
     <div id="stick" data-drag="stick"><div id="stickKnob"></div></div>
   </div>
+
+  <div id="notice" class="hidden" data-tone="info"></div>
 
   <div id="levelCard" class="hidden">
     <p class="level-tag">LEVEL</p>

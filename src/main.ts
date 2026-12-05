@@ -19,6 +19,7 @@ import {
   ITEMS, type InventoryState, type TorchState,
 } from './logic/inventory';
 import { createLevel0, validateLevel, type LevelDef } from './logic/level';
+import { clearErrors, formatErrors, installGlobalErrorHook, logError } from './logic/log';
 import { QuestLog } from './logic/quest';
 import { LEVELS, getLevel } from './logic/levels';
 import {
@@ -370,6 +371,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         if (got) {
           ensureSfx().play('click');
           refreshHotbar();
+          const names = (def.loot ?? []).map((l) => ITEMS[l.id].name).join('、');
+          notify(`获得 ${names}`, 'good');
         }
         return got;
       },
@@ -435,9 +438,14 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     }
   }, { capture: true, signal: sig });
 
-  quests.onChange(() => {
+  quests.onChange((event) => {
     refreshQuestUi();
     ensureSfx().play('toggle');
+    if (event.type === 'step-done') {
+      const step = quests.get(event.quest)?.steps.find((st) => st.def.id === event.step);
+      if (step) notify(`任务完成：${step.def.text}`, 'good');
+    }
+    if (event.type === 'quest-done') notify('本层任务全部完成', 'good');
   });
   refreshQuestUi();
   refreshHotbar();
@@ -522,6 +530,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const autoSaveTimer = window.setInterval(() => {
     if (!running) return;
     writeCurrentSave(25);
+    // 右上角短暂提示保存成功
+    const tip = document.getElementById('saveTip');
+    if (tip) {
+      tip.classList.add('show');
+      window.setTimeout(() => tip.classList.remove('show'), 1200);
+    }
   }, 25000);
   sig.addEventListener('abort', () => {
     window.clearInterval(autoSaveTimer);
@@ -908,13 +922,13 @@ function openLayoutEditor(): void {
 }
 
 function closeLayoutEditor(save: boolean): void {
-  const editor = document.getElementById('layoutEditor');
-  editor?.classList.add('hidden');
+  document.getElementById('layoutEditor')?.classList.add('hidden');
   const hudEl = document.getElementById('hud');
   if (hudEl) hudEl.style.visibility = '';
   if (save) saveLayout(layout);
   applyLayout(layout);
   paused = false;
+  showScreen(running ? 'none' : 'menu');
 }
 
 function renderPresets(): void {
@@ -1018,8 +1032,17 @@ function bindLayoutEditorControls(): void {
     if (el) el.style.transform = `translate(-50%, -50%) scale(${layout[key]!.scale})`;
   });
 
-  document.getElementById('btnLayoutClose')?.addEventListener('click', () => closeLayoutEditor(false));
-  document.getElementById('btnLayoutSave')?.addEventListener('click', () => closeLayoutEditor(true));
+  document.getElementById('btnLayoutClose')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeLayoutEditor(false);
+  });
+  document.getElementById('btnLayoutSave')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeLayoutEditor(true);
+    notify('按键布局已保存', 'good');
+  });
   document.getElementById('btnLayoutReset')?.addEventListener('click', () => {
     layout = resetLayout();
     activePresetName = '默认';
@@ -1124,14 +1147,116 @@ function bindLayoutDrag(): void {
   hudEl.addEventListener('pointercancel', endDrag, true);
 }
 
+// ---- HUD 三模式 ----
+type HudMode = 'full' | 'compact' | 'immersive';
+const HUD_MODE_KEY = 'backrooms.hudMode.v1';
+
+let hudMode: HudMode = ((): HudMode => {
+  try {
+    const raw = localStorage.getItem(HUD_MODE_KEY);
+    if (raw === 'compact' || raw === 'immersive' || raw === 'full') return raw;
+  } catch {
+    /* 忽略 */
+  }
+  return 'full';
+})();
+
+function applyHudMode(mode: HudMode): void {
+  hudMode = mode;
+  const hudEl = document.getElementById('hud');
+  if (hudEl) {
+    hudEl.classList.remove('mode-full', 'mode-compact', 'mode-immersive');
+    hudEl.classList.add(`mode-${mode}`);
+  }
+  const more = document.getElementById('hudMore');
+  if (more) more.classList.toggle('open', mode === 'compact');
+  try {
+    localStorage.setItem(HUD_MODE_KEY, mode);
+  } catch {
+    /* 忽略 */
+  }
+}
+
+function cycleHudMode(): void {
+  const next: HudMode =
+    hudMode === 'full' ? 'compact' : hudMode === 'compact' ? 'immersive' : 'full';
+  applyHudMode(next);
+  notify(next === 'full' ? 'HUD：完整' : next === 'compact' ? 'HUD：折叠' : 'HUD：沉浸', 'info');
+}
+
+// ---- 轻量通知 ----
+let noticeTimer = 0;
+
+/** 统一的短提示：拾取、任务、保存结果都走它 */
+function notify(text: string, tone: 'info' | 'warn' | 'good' = 'info'): void {
+  const box = document.getElementById('notice');
+  if (!box) return;
+  box.textContent = text;
+  box.dataset.tone = tone;
+  box.classList.remove('hidden');
+  requestAnimationFrame(() => box.classList.add('show'));
+  if (noticeTimer) window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => {
+    box.classList.remove('show');
+    window.setTimeout(() => box.classList.add('hidden'), 200);
+  }, 1800);
+}
+
 // ---- 探索档案中心 ----
 let selectedSaveId: string | null = null;
 let pendingLevelId = 'level-0';
 let editingSaveId: string | null = null;
 
-function showScreen(id: string): void {
-  for (const screen of ['menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits']) {
+/**
+ * 界面状态机。
+ *
+ * 这是本版所有「按钮点了没反应」的根因所在：
+ * 之前每个入口各自 add/remove hidden，没有统一出口，
+ * 关一个界面时另一层还盖在上面，看起来就是按钮全失效。
+ *
+ * 现在只有一个入口 showScreen / 一个出口 closeOverlay。
+ */
+const ALL_SCREENS = [
+  'menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits', 'layoutEditor',
+] as const;
+type ScreenName = (typeof ALL_SCREENS)[number] | 'none';
+
+let currentScreen: ScreenName = 'menu';
+
+function showScreen(id: ScreenName): void {
+  for (const screen of ALL_SCREENS) {
     document.getElementById(screen)?.classList.toggle('hidden', screen !== id);
+  }
+  currentScreen = id;
+
+  // 游戏进行中（id === 'none'）才显示 HUD，其余覆盖层一律让位
+  const hudEl = document.getElementById('hud');
+  if (hudEl) hudEl.classList.toggle('hidden', id !== 'none');
+}
+
+/** 关闭当前覆盖层，回到上一层。所有「返回 / 取消 / ✕」都走这里 */
+function closeOverlay(): void {
+  switch (currentScreen) {
+    case 'settings':
+      closeSettings();
+      return;
+    case 'layoutEditor':
+      closeLayoutEditor(false);
+      return;
+    case 'confirm':
+    case 'saveForm':
+      showScreen('saves');
+      return;
+    case 'credits':
+      showScreen('menu');
+      return;
+    case 'saves':
+      if (running) showScreen('none');
+      else showScreen('menu');
+      return;
+    default:
+      if (running) showScreen('none');
+      else showScreen('menu');
   }
 }
 
@@ -1348,6 +1473,16 @@ function ensureAmbient(): Ambient {
 
 /** 给菜单和设置里的可点元素挂上点击/悬停音效 */
 function bindSaveScreens(): void {
+  // 统一的「返回 / 取消 / ✕」
+  document.querySelectorAll('[data-overlay-close]').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOverlay();
+      ensureSfx().play('click');
+    });
+  });
+
   // 新建
   document.getElementById('btnNewSave')?.addEventListener('click', () => {
     openSaveForm(null);
@@ -1385,8 +1520,11 @@ function bindSaveScreens(): void {
   });
 
   // 表单
-  document.getElementById('btnSaveFormCancel')?.addEventListener('click', () => {
-    showScreen('saves');
+  document.getElementById('btnSaveFormCancel')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeOverlay();
+    ensureSfx().play('click');
   });
 
   document.getElementById('btnSaveFormOk')?.addEventListener('click', () => {
@@ -1459,14 +1597,25 @@ function bindSaveScreens(): void {
   });
 
   // 确认框
-  document.getElementById('btnConfirmCancel')?.addEventListener('click', () => {
+  document.getElementById('btnConfirmCancel')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
     confirmAction = null;
-    showScreen('saves');
+    closeOverlay();
+    ensureSfx().play('click');
   });
-  document.getElementById('btnConfirmOk')?.addEventListener('click', () => {
+  document.getElementById('btnConfirmOk')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
     const action = confirmAction;
     confirmAction = null;
-    action?.();
+    try {
+      action?.();
+    } catch (error) {
+      logError('confirm-action', error);
+      notify('操作失败，已记录日志', 'warn');
+    }
+    closeOverlay();
   });
 }
 
@@ -1560,7 +1709,9 @@ function refreshDebugReadout(): void {
     `帧耗时    ${frameTimeMs.toFixed(1)} ms\n` +
     `渲染      ${settings.quality} · ${bakeSizeUsed}px · 贴图 ${textureMemoryMB.toFixed(0)}MB\n` +
     `烘焙      ${lastBakeMs}ms\n` +
-    `实体      ${entityDebugText}`;
+    `HUD 模式  ${hudMode}\n` +
+    `实体      ${entityDebugText}\n` +
+    `—— 最近错误 ——\n${formatErrors(5)}`;
 }
 
 let fpsSample = 0;
@@ -1582,7 +1733,8 @@ function markSettingsChanged(): void {
 function persistSettings(): void {
   saveSettings();
   markSettingsChanged();
-  closeSettingsInGame();
+  notify('设置已保存');
+  closeSettings();
 }
 
 function syncSettingsUi(): void {
@@ -1696,9 +1848,24 @@ function bindSettings(): void {
     openLayoutEditor();
   });
 
-  // 完成 / 恢复默认
-  document.getElementById('btnCloseSettings2')?.addEventListener('click', () => {
+  // 右上角 ✕ 与底部完成，都走统一出口
+  document.getElementById('btnCloseSettings')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
     persistSettings();
+  });
+  document.getElementById('btnCloseSettings2')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    persistSettings();
+  });
+
+  document.getElementById('btnClearLog')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    clearErrors();
+    refreshDebugReadout();
+    notify('错误日志已清空', 'good');
   });
 
   document.getElementById('btnSettingsReset')?.addEventListener('click', () => {
@@ -1725,12 +1892,26 @@ function openSettingsInGame(): void {
   document.getElementById('settings')?.classList.remove('hidden');
 }
 
-function closeSettingsInGame(): void {
-  if (!inGameSettings) return;
-  inGameSettings = false;
-  paused = false;
+/**
+ * 关闭设置。**不再依赖 inGameSettings** ——
+ * 之前主菜单打开设置时 inGameSettings 是 false，函数第一行就 return，
+ * 于是 ✕、「完成」、「恢复默认」三个按钮全部表现为「点了没反应」。
+ */
+function closeSettings(): void {
   document.getElementById('settings')?.classList.add('hidden');
-  hud.classList.remove('hidden');
+
+  if (inGameSettings) {
+    inGameSettings = false;
+    paused = false;
+    showScreen('none');
+  } else {
+    showScreen('menu');
+  }
+}
+
+/** 兼容旧调用名 */
+function closeSettingsInGame(): void {
+  closeSettings();
 }
 
 document.addEventListener('pointerup', (event) => {
@@ -1741,12 +1922,6 @@ document.addEventListener('pointerup', (event) => {
     event.preventDefault();
     event.stopPropagation();
     openSettingsInGame();
-    return;
-  }
-  if (target.closest('#btnCloseSettings')) {
-    event.preventDefault();
-    event.stopPropagation();
-    closeSettingsInGame();
     return;
   }
   if (target.closest('#btnToMenu') && running) {
@@ -1869,6 +2044,8 @@ function bootstrap(): void {
   meta.textContent = `${grid.w}×${grid.h} 格 · 每格 ${CELL_SIZE_METERS} 米 · ${floor} 格可走 · ${genMs.toFixed(1)}ms`;
 }
 
+installGlobalErrorHook();
+
 try {
   bootstrap();
   bindMenu();
@@ -1891,6 +2068,14 @@ try {
   bindSaveScreens();
   bindLayoutDrag();
   bindLayoutEditorControls();
+
+  applyHudMode(hudMode);
+  document.getElementById('btnHudMode')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cycleHudMode();
+    ensureSfx().play('toggle');
+  });
   document.getElementById('btnCloseArchive')?.addEventListener('pointerup', (event) => {
     event.preventDefault();
     event.stopPropagation();

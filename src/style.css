@@ -1082,3 +1082,65 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* 旧设置样式彻底停用（新界面用 ui- 前缀） */
 .settings-body, .close-x { display: none !important; }
+
+/* 轻量通知 */
+#notice {
+  position: fixed; left: 50%; bottom: 12%;
+  transform: translate(-50%, 8px);
+  z-index: 90; pointer-events: none;
+  padding: 8px 18px; border-radius: 2px;
+  border: 1px solid var(--gold-dim);
+  background: rgba(16, 18, 14, .92);
+  font-size: 12px; letter-spacing: 1px; color: var(--text);
+  opacity: 0; transition: opacity 180ms ease, transform 180ms ease;
+}
+#notice.show { opacity: 1; transform: translate(-50%, 0); }
+#notice.hidden { display: none; }
+#notice[data-tone="good"] { border-color: rgba(212, 183, 106, .6); }
+#notice[data-tone="warn"] { border-color: rgba(173, 72, 66, .7); color: #e0897f; }
+
+/* ============================================================
+   HUD 三模式：完整 / 折叠 / 沉浸
+   ============================================================ */
+#hud.mode-compact .hud-quest,
+#hud.mode-compact .hud-hotbar { display: none; }
+#hud.mode-immersive .hud-quest,
+#hud.mode-immersive .hud-hotbar,
+#hud.mode-immersive .hud-side,
+#hud.mode-immersive .hud-top .hud-stat,
+#hud.mode-immersive .hud-actions #btnRun,
+#hud.mode-immersive .hud-actions #btnTorch { display: none; }
+
+/* 折叠状态下弹出的功能面板 */
+.hud-more {
+  position: absolute; left: var(--sideBar-x); top: calc(var(--sideBar-y) + 90px);
+  transform: translateX(-50%);
+  display: none; flex-direction: column; gap: 4px;
+  padding: 6px; z-index: 46;
+  border: 1px solid var(--gold-dim); border-radius: 2px;
+  background: rgba(16, 18, 14, .95);
+  pointer-events: auto;
+}
+#hud.mode-compact .hud-more.open { display: flex; }
+.hud-more button {
+  appearance: none; border: 0; background: none;
+  padding: 9px 16px; border-radius: 2px;
+  font: inherit; font-size: 11px; letter-spacing: 2px;
+  color: var(--text-sub); text-align: left; min-width: 84px;
+}
+.hud-more button:active { background: rgba(212, 183, 106, .16); color: var(--text); }
+
+/* 自动存档提示 */
+#saveTip {
+  font-size: 10px; letter-spacing: 1px; color: var(--gold);
+  opacity: 0; transition: opacity 200ms ease; pointer-events: none;
+}
+#saveTip.show { opacity: 1; }
+
+#btnHudMode {
+  appearance: none; pointer-events: auto;
+  width: 34px; height: 30px; padding: 0;
+  border: 1px solid var(--gold-dim); border-radius: 2px;
+  background: rgba(16, 18, 14, .6);
+  color: var(--text-sub); font-size: 15px; line-height: 1;
+}

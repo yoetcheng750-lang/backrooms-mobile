@@ -134,6 +134,53 @@
 
 ---
 
+## 四点六、Batch 9.2 · UI 公共交互系统修复
+
+### 根本原因（一个，影响全部按钮）
+
+`closeSettingsInGame()` 的第一行是：
+
+```ts
+if (!inGameSettings) return;
+```
+
+而 `inGameSettings` 只在**游戏内**打开设置时才为 true。
+在主菜单点「设置」时它是 false —— 于是：
+
+- 右上角 ✕ → 调用 `closeSettingsInGame()` → 立刻 return
+- 底部「完成」→ `persistSettings()` → 同一个函数 → 立刻 return
+- 底部「恢复默认」→ 同上
+- 「保存设置」→ 同上
+
+**三个按钮全部表现为「点了完全没反应」，但事件其实都触发了。**
+这不是单个按钮的 bug，是一个函数的早退条件写错。
+
+### 第二个根因：没有统一的界面出口
+
+每个界面各自 `classList.add('hidden')`，没有统一的「关闭当前层」：
+
+- `#saves` 的「返回」走 `data-action="back"`，只恢复 `#menu`，没隐藏 `#saves`
+- `showScreen()` 的清理列表里**没有 `layoutEditor`**，编辑器一旦打开就盖住一切
+
+### 修复
+
+1. 新增界面状态机：`showScreen(name)` 唯一入口，`closeOverlay()` 唯一出口
+2. `closeSettings()` 去掉早退，分「游戏内 / 主菜单」两条路径，都必然关闭面板
+3. `ALL_SCREENS` 覆盖全部 7 个覆盖层，包含 `layoutEditor`
+4. 所有 ✕ / 完成 / 返回 / 取消 / 确认 都改走 `closeOverlay()`
+5. 每个关闭按钮显式 `preventDefault + stopPropagation`，避免被 canvas 的手势吃掉
+
+### 本批新增
+
+| 功能 | 状态 |
+|---|---|
+| HUD 三模式（完整 / 折叠 / 沉浸） | 已实现，记忆上次选择 |
+| 折叠模式功能菜单 | 已实现 |
+| 自动存档右上角提示 | 已实现 |
+| 拾取 / 任务完成通知 | 已实现 |
+| 错误日志（localStorage，最近 50 条） | 已实现，开发者面板可查、可清空 |
+| 全局未捕获异常钩子 | 已实现 |
+
 ## 四点半、Batch 9 修复验收表
 
 | 验收项 | 状态 | 依据 |
