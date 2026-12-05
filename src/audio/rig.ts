@@ -1,3 +1,6 @@
+import type { MoveMode } from '../logic/player';
+import { createFootsteps } from './footsteps';
+
 /** Procedural environment and interaction layers mixed with the recorded samples. */
 export type AudioCue = 'switch' | 'door' | 'locker' | 'paper' | 'battery' | 'power';
 
@@ -9,10 +12,8 @@ export interface AudioState {
   /** 实体状态，用于判断是否加"追击"的低频压迫音 */
   mode: string;
   powered?: boolean;
-  /** 是否蹲着（影响脚步间隔与音量） */
-  crouching?: boolean;
-  /** 触发一次真实录音的脚步（由采样层播放） */
-  onFootstep?: (loudness: number) => void;
+  /** 碰撞处理后的移动档位，用于播放脚步。 */
+  movement?: MoveMode;
 }
 
 export interface AudioRig {
@@ -20,6 +21,7 @@ export interface AudioRig {
   start(): Promise<void>;
   setVolume(value: number): void;
   setPaused(value: boolean): void;
+  stopFootsteps(): void;
   cue(name: AudioCue): void;
   entityCue(pan: number, strength: number, occluded: boolean): void;
   update(dt: number, state: AudioState): void;
@@ -43,7 +45,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
   let paused = false;
   let noise: AudioBuffer | null = null;
 
-  let stepAccumulator = 0;
+  let footsteps: ReturnType<typeof createFootsteps> | null = null;
   let beatTimer = 0;
   let metalTimer = 12;
   let running = false;
@@ -171,7 +173,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       if (!Ctor) return;
 
       // 复用已有 context，被挂起就再 resume 一次
-      const context = ctx ?? new Ctor();
+      const context = ctx ?? new Ctor({ latencyHint: 'interactive' });
       ctx = context;
 
       try {
@@ -188,6 +190,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         master = context.createGain();
         master.gain.value = volume;
         master.connect(context.destination);
+        footsteps = createFootsteps(context, master, noise);
         humGain = startHum(context, master);
         startLayers(context, master);
         // 进场提示音：一声低沉闷响，确认真的出声了
@@ -204,10 +207,13 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
 
     setPaused(value) {
       paused = value;
+      if (value) footsteps?.reset();
       const context = ctx;
       if (!context || !master || disposed) return;
       master.gain.setTargetAtTime(value ? 0 : volume, context.currentTime, 0.025);
     },
+
+    stopFootsteps() { footsteps?.reset(); },
 
     cue(name) {
       if (!ctx || !master || !running || paused) return;
@@ -258,21 +264,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       }
       if (airGain) airGain.gain.value = 0.018 + 0.005 * Math.sin(ctx.currentTime * 0.25);
 
-      // Combine the carpet recording with a softer heel contact layer.
-      if (state.speed > 0.35) {
-        const stride = state.crouching ? 2.7 : 2.1;
-        stepAccumulator += state.speed * dt;
-        if (stepAccumulator > stride) {
-          stepAccumulator = 0;
-          const loudness = Math.min(1, 0.28 + state.speed * 0.16);
-          state.onFootstep?.(loudness * (state.crouching ? 0.43 : 1));
-          noiseBurst(ctx, master, 0.115, 125 + Math.random() * 86, 1.2,
-            state.crouching ? 0.045 : 0.135 * loudness);
-          if (!state.onFootstep) noiseBurst(ctx, master, 0.095, 820 + Math.random() * 240, 1.4, 0.06);
-        }
-      } else {
-        stepAccumulator = Math.min(stepAccumulator, 1.4);
-      }
+      footsteps?.update(dt, state.speed, state.movement ?? 'idle');
 
       // 心跳：追逐时最明显
       if (state.stress > 0.18) {
@@ -313,6 +305,8 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     dispose() {
       disposed = true;
       running = false;
+      footsteps?.dispose();
+      footsteps = null;
       humGain = airGain = pressureGain = null;
       master = null;
       if (ctx && ctx.state !== 'closed') {

@@ -1016,10 +1016,11 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* 右下动作 */
 .hud-actions {
-  display: flex; gap: var(--action-gap);
+  display: flex; flex-direction: column; align-items: flex-end; gap: var(--action-gap);
 }
 .hud-actions button {
-  flex: 0 0 var(--action-size); height: 100%; border-radius: 50%;
+  box-sizing: border-box;
+  flex: 0 0 var(--action-size); width: var(--action-size); padding: 0; border-radius: 50%;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   border: 1px solid rgba(212,183,106,.32);
   background: radial-gradient(circle at 50% 44%, rgba(30,28,18,.72), rgba(10,11,9,.5));
@@ -1028,6 +1029,12 @@ input[type="range"]::-webkit-slider-thumb {
 .hud-actions button svg { width: 20px; height: 20px; fill: currentColor; }
 .hud-actions button span { font-size: 9px; letter-spacing: 1px; }
 .hud-actions button.on { border-color: var(--gold); color: #fff2cc; }
+.hud-actions .hud-to-menu {
+  flex-basis: var(--menu-button-height);
+  width: var(--menu-button-width);
+  border-radius: 999px;
+}
+.hud-actions .hud-to-menu span { font-size: 10px; letter-spacing: 0; white-space: nowrap; }
 
 /* 底部物品栏 */
 .hud-hotbar {
@@ -1130,7 +1137,11 @@ input[type="range"]::-webkit-slider-thumb {
 /* The same control sizes and center-based bounds apply in the HUD and the editor. */
 #hud, #layoutStage, .hud-probe {
   --stick-size: clamp(86px, 27vh, 124px);
-  --action-size: clamp(44px, 13vh, 60px);
+  --action-size: clamp(50px, 13vh, 60px);
+  --menu-button-width: 56px;
+  --menu-button-height: 44px;
+  --action-width: max(var(--action-size), var(--menu-button-width));
+  --action-height: calc(2 * var(--action-size) + 2 * var(--action-gap) + var(--menu-button-height));
   --interact-size: calc(var(--action-size) + 8px);
   --action-gap: 8px;
   --slot-size: clamp(30px, 5.5vw, 50px);
@@ -1188,16 +1199,16 @@ input[type="range"]::-webkit-slider-thumb {
   --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));
 }
 [data-drag="actions"] {
-  --control-width: calc(2 * var(--action-size) + var(--action-gap));
-  --control-height: var(--action-size);
+  --control-width: var(--action-width);
+  --control-height: var(--action-height);
   --default-x: calc(100% - var(--control-width) / 2 - var(--control-gap));
   --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));
 }
 [data-drag="interact"] {
   --control-width: var(--interact-size);
   --control-height: var(--interact-size);
-  --default-x: calc(100% - var(--control-width) / 2 - var(--control-gap));
-  --default-y: calc(100% - var(--action-size) - var(--control-height) / 2 - 2 * var(--control-gap));
+  --default-x: calc(100% - var(--action-width) - var(--control-width) / 2 - 2 * var(--control-gap));
+  --default-y: calc(100% - var(--action-height) / 2 - var(--control-gap));
 }
 [data-drag="hotbar"] {
   --control-width: calc(5 * var(--slot-size) + 2 * var(--arrow-size) + 6 * var(--slot-gap));
@@ -1233,16 +1244,6 @@ input[type="range"]::-webkit-slider-thumb {
   }
 }
 @media (orientation: portrait) {
-  [data-drag="actions"] {
-    --control-width: var(--action-size);
-    --control-height: calc(2 * var(--action-size) + var(--action-gap));
-    flex-direction: column;
-  }
-  .hud-actions button { height: var(--action-size); }
-  [data-drag="interact"] {
-    --default-y: calc(100% - 2 * var(--action-size) - var(--action-gap)
-                      - var(--control-height) / 2 - 2 * var(--control-gap));
-  }
   .hud-icons, .hud-tools { gap: 3px; }
 }
 
@@ -1287,12 +1288,3 @@ input[type="range"]::-webkit-slider-thumb {
 @media (prefers-reduced-motion: reduce) {
   #hud button, .hud-panel button, .ui-settings button, .quest-chevron, .quest-list-frame { transition: none; }
 }
-
-/* 右下角返回主菜单：比动作键小一号，避免撑出屏幕 */
-.hud-actions .hud-quit {
-  width: 56px; height: 44px; border-radius: 22px;
-  margin-top: 2px;
-}
-.hud-actions .hud-quit svg { width: 16px; height: 16px; }
-.hud-actions .hud-quit span { font-size: 9px; }
-.hud-actions .hud-quit:active { border-color: rgba(173, 72, 66, .8); color: #e0897f; }

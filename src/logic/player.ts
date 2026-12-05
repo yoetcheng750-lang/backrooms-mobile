@@ -15,13 +15,13 @@ export interface PlayerConfig {
   readonly accel: number;
   readonly friction: number;
   readonly bobRate: number;
-  /** 跑动消耗 / 快走消耗 / 走路恢复 / 静止恢复 */
+  /** 每秒消耗或恢复的体力比例 */
   readonly staminaRun: number;
-  readonly staminaJog: number;
+  readonly staminaJogRegen: number;
   readonly staminaWalkRegen: number;
   readonly staminaIdleRegen: number;
-  /** 体力耗尽后强制降档的秒数 */
-  readonly fatigueLock: number;
+  /** 耗尽后解锁奔跑所需的体力比例。 */
+  readonly staminaRunResume: number;
 }
 
 export const DEFAULT_PLAYER_CONFIG: PlayerConfig = {
@@ -34,10 +34,10 @@ export const DEFAULT_PLAYER_CONFIG: PlayerConfig = {
   friction: 14,
   bobRate: 2.4,
   staminaRun: 0.155,
-  staminaJog: 0.035,
+  staminaJogRegen: 0.06,
   staminaWalkRegen: 0.1,
   staminaIdleRegen: 0.28,
-  fatigueLock: 2,
+  staminaRunResume: 0.3,
 };
 
 export interface PlayerInput {
@@ -49,8 +49,6 @@ export interface PlayerInput {
   readonly yaw: number;
   readonly sprint: boolean;
   readonly crouch?: boolean;
-  /** 被实体追逐时不消耗体力（逃命不惩罚） */
-  readonly freeRun?: boolean;
 }
 
 export interface PlayerState {
@@ -67,10 +65,10 @@ export interface PlayerState {
   crouching: boolean;
   /** 当前移动档位，渲染层与音效用它 */
   mode: MoveMode;
-  /** 上一帧的真实位移速度（米/秒）：顶着墙时为 0 */
+  /** 是否处于体力耗尽锁，达到恢复阈值才解除。 */
+  exhausted: boolean;
+  /** 碰撞处理后的实际移动速度（米/秒）。 */
   actualSpeed: number;
-  /** 体力耗尽后的强制降档剩余秒数 */
-  fatigue: number;
 }
 
 export interface StepResult {
@@ -82,6 +80,9 @@ export interface StepResult {
 /** 单步最大时长，超过就拆子步，防止低帧率穿墙。 */
 const MAX_SUBSTEP = 1 / 90;
 const SOLVER_ITERATIONS = 4;
+const MOVE_DEADZONE = 0.12;
+const JOG_INPUT = 0.55;
+const MOVING_SPEED = 0.05;
 
 export interface CellRect {
   readonly minX: number;
@@ -113,7 +114,7 @@ export function cellCenter(gx: number, gy: number): { x: number; z: number } {
 export function createPlayer(grid: MazeGrid, at?: GridPoint): PlayerState {
   const cell = at ?? grid.spawn;
   const { x, z } = cellCenter(cell.x, cell.y);
-  return { x, z, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false, mode: 'idle', fatigue: 0, actualSpeed: 0 };
+  return { x, z, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false, mode: 'idle', exhausted: false, actualSpeed: 0 };
 }
 
 function isSolid(grid: MazeGrid, gx: number, gy: number): boolean {
@@ -146,8 +147,8 @@ function resolveCircle(
         const rect = cellRect(gx, gy);
         const nearestX = Math.max(rect.minX, Math.min(state.x, rect.maxX));
         const nearestZ = Math.max(rect.minZ, Math.min(state.z, rect.maxZ));
-        let dx = state.x - nearestX;
-        let dz = state.z - nearestZ;
+        const dx = state.x - nearestX;
+        const dz = state.z - nearestZ;
         const dist2 = dx * dx + dz * dz;
 
         if (dist2 > radius * radius) continue;
@@ -206,7 +207,7 @@ export function stepPlayer(
   let hitX = false;
   let hitZ = false;
 
-  if (!(dt > 0)) return { hitX, hitZ, speed: Math.hypot(state.vx, state.vz) };
+  if (!Number.isFinite(dt) || dt <= 0) return { hitX, hitZ, speed: state.actualSpeed };
 
   const steps = Math.min(12, Math.max(1, Math.ceil(dt / MAX_SUBSTEP)));
   const sub = dt / steps;
@@ -224,65 +225,26 @@ export function stepPlayer(
     wishZ = f * sin + s * cos;
   }
 
-  // 摇杆只决定走路快慢，**不会自动跑步**；只有按住奔跑键才跑
-  const magnitude = Math.min(1, Math.hypot(input.forward, input.strafe));
-  const wantsRun = input.sprint && !input.crouch;
-  const canRun = state.stamina > 0 && state.fatigue <= 0;
+  const magnitude = Math.min(1, len);
+  const hasMovement = magnitude >= MOVE_DEADZONE;
+  const walking = magnitude < JOG_INPUT;
+  const throttle = Math.max(0, (magnitude - MOVE_DEADZONE) / (1 - MOVE_DEADZONE));
+  const ordinarySpeed = walking
+    ? config.walkSpeed * (magnitude - MOVE_DEADZONE) / (JOG_INPUT - MOVE_DEADZONE)
+    : config.walkSpeed + (config.jogSpeed - config.walkSpeed) * (magnitude - JOG_INPUT) / (1 - JOG_INPUT);
+  const regularMode: MoveMode = input.crouch ? 'crouch' : !hasMovement ? 'idle' : walking ? 'walk' : 'jog';
+  const regularSpeed = !hasMovement ? 0 : input.crouch ? config.crouchSpeed * throttle : ordinarySpeed;
 
-  let mode: MoveMode;
-  let target: number;
-  if (input.crouch) {
-    mode = 'crouch';
-    target = config.crouchSpeed;
-  } else if (magnitude < 0.12) {
-    mode = 'idle';
-    target = 0;
-  } else if (wantsRun && canRun) {
-    mode = 'run';
-    target = config.runSpeed;
-  } else if (magnitude >= 0.55) {
-    mode = 'jog';
-    target = config.jogSpeed;
-  } else {
-    mode = 'walk';
-    target = config.walkSpeed;
-  }
-
-  state.mode = mode;
-  state.crouching = mode === 'crouch';
-
-  const frameStartX = state.x;
-  const frameStartZ = state.z;
-
-  // 体力：只有按奔跑键才消耗；走路、快走、蹲下、站定全部恢复
-  // 被追逐时（freeRun）不掉体力：逃命不该被惩罚
-  if (state.fatigue > 0) {
-    // 最短锁 2 秒；2 秒过后如果体力还没回到 30%，继续锁着
-    state.fatigue -= dt;
-    state.fatigue = state.stamina >= 0.3
-      ? Math.max(0, state.fatigue)
-      : Math.max(state.fatigue, 0.0001);
-  }
-  if (state.fatigue > 0 && input.freeRun) state.fatigue = 0;
-  // 顶着墙不动时不算跑步：用上一帧的真实位移判断，避免原地消耗体力
-  if (mode === 'run' && !input.freeRun && state.actualSpeed > 0.6) {
-    state.stamina -= config.staminaRun * dt;
-    if (state.stamina <= 0) {
-      state.stamina = 0;
-      state.fatigue = config.fatigueLock;
-    }
-  } else if (mode === 'walk') {
-    // 走路就是恢复：不用停下来才能回体力
-    state.stamina += config.staminaWalkRegen * dt;
-  } else if (mode === 'jog') {
-    state.stamina += config.staminaWalkRegen * 0.6 * dt;
-  } else {
-    state.stamina += config.staminaIdleRegen * dt;
-  }
-  state.stamina = Math.max(0, Math.min(1, state.stamina));
-
-
+  let distance = 0;
+  if (state.stamina <= 0) state.exhausted = true;
+  state.crouching = !!input.crouch;
   for (let i = 0; i < steps; i += 1) {
+    if (state.exhausted && state.stamina >= config.staminaRunResume) state.exhausted = false;
+    const running = input.sprint && hasMovement && !input.crouch && !state.exhausted && state.stamina > 0;
+    state.mode = running ? 'run' : regularMode;
+    const target = running ? config.runSpeed : regularSpeed;
+    const beforeX = state.x;
+    const beforeZ = state.z;
     if (len > 1e-6) {
       const desiredX = wishX * target;
       const desiredZ = wishZ * target;
@@ -310,6 +272,8 @@ export function stepPlayer(
       }
     }
 
+    // 先记录可由玩家推动的距离，排除读档纠正初始穿模造成的位移。
+    const intendedDistance = Math.hypot(state.vx, state.vz) * sub;
     // X 轴
     state.x += state.vx * sub;
     const resolvedX = resolveCircle(grid, state, config.radius);
@@ -326,15 +290,25 @@ export function stepPlayer(
       hitZ = true;
     }
 
-    const speed = Math.hypot(state.vx, state.vz);
-    state.bob += speed * sub * config.bobRate;
+    const moved = Math.min(intendedDistance, Math.hypot(state.x - beforeX, state.z - beforeZ));
+    distance += moved;
+    state.bob += moved * config.bobRate;
+    if (running && moved > MOVING_SPEED * sub) {
+      state.stamina = Math.max(0, state.stamina - config.staminaRun * sub);
+      if (state.stamina === 0) {
+        state.exhausted = true;
+        state.mode = regularMode;
+      }
+    } else {
+      const regen = moved <= MOVING_SPEED * sub || regularMode === 'idle' || regularMode === 'crouch'
+        ? config.staminaIdleRegen
+        : walking ? config.staminaWalkRegen : config.staminaJogRegen;
+      state.stamina = Math.min(1, state.stamina + regen * sub);
+    }
   }
 
-  // 真实位移速度：撞墙时 vx 可能还被推着，但位置没动
-  const movedDist = Math.hypot(state.x - frameStartX, state.z - frameStartZ);
-  state.actualSpeed = dt > 0 ? movedDist / dt : 0;
-
-  return { hitX, hitZ, speed: Math.hypot(state.vx, state.vz) };
+  state.actualSpeed = distance / dt;
+  return { hitX, hitZ, speed: state.actualSpeed };
 }
 
 /** 头部上下晃动的偏移（米），渲染层直接加到相机高度上。 */

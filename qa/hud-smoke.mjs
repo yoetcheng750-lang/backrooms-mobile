@@ -154,6 +154,8 @@ try {
   await page.locator('#btnSettings').tap();
   await page.locator('#settingsNav [data-tab="game"]').tap();
   await page.locator('#btnToMenu').tap();
+  await visible(page, '#confirm');
+  await page.locator('#btnConfirmOk').tap();
   await visible(page, '#menu');
   await hidden(page, '#hud');
   await hidden(page, '#layoutEditor');
@@ -220,6 +222,9 @@ try {
   await page.locator('#btnSettings').tap();
   await page.locator('#settingsNav [data-tab="game"]').tap();
   await page.locator('#btnToMenu').tap();
+  await visible(page, '#confirm');
+  await page.locator('#btnConfirmOk').tap();
+  await visible(page, '#menu');
   const snapshot = await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.saves.v1'))[0].snapshot);
   assert.equal(snapshot.propStates['breaker-1'], 'active');
   assert.equal(snapshot.propStates['breaker-2'], 'active');

@@ -113,7 +113,8 @@ const errorBox = document.querySelector<HTMLElement>('#err')!;
 let grid: MazeGrid | null = null;
 let level: LevelDef | null = null;
 let running = false;
-let stopCurrent: (() => void) | null = null;
+let exitCurrent: (() => boolean) | null = null;
+let stopFootsteps: (() => void) | null = null;
 let menuScene: MenuScene | null = null;
 let menuRaf = 0;
 let music: MusicPlayer | null = null;
@@ -701,10 +702,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       later(() => tip.classList.remove('show'), 1200);
     }
   }, 25000);
-  sig.addEventListener('abort', () => {
-    window.clearInterval(autoSaveTimer);
-    if (running) writeCurrentSave();
-  });
+  sig.addEventListener('abort', () => window.clearInterval(autoSaveTimer));
 
   function finishLevel(): void {
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
@@ -727,6 +725,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   const audio = createAudio({ volume: settings.volume });
   updateGameVolume = audio.setVolume;
+  stopFootsteps = audio.stopFootsteps;
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
   });
@@ -747,13 +746,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   updatePerformanceLabel();
 
   const crouchButton = document.getElementById('btnCrouch');
-  const runButton = document.getElementById('btnRun');
   const torchButton = document.getElementById('btnTorch');
   let crouching = false;
-  let forceRun = false;
 
   crouchButton?.classList.remove('on');
-  runButton?.classList.remove('on');
   function setTorchOn(on: boolean): void {
     if (torch.on !== on) world.toggleTorch?.();
     torch.on = on;
@@ -768,10 +764,6 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     crouching = !crouching;
     crouchButton.classList.toggle('on', crouching);
   }, { signal: sig });
-  runButton?.addEventListener('click', () => {
-    forceRun = !forceRun;
-    runButton.classList.toggle('on', forceRun);
-  }, { signal: sig });
   torchButton?.addEventListener('click', () => {
     if (torch.charge > 0) {
       setTorchOn(!torch.on);
@@ -779,7 +771,14 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     }
   }, { signal: sig });
 
-  stopCurrent = stop;
+  exitCurrent = () => {
+    if (currentSaveId && !writeCurrentSave()) {
+      notify('存档失败，已保留当前对局', 'warn');
+      return false;
+    }
+    stop(false);
+    return true;
+  };
 
   const startedAt = performance.now();
   let last = startedAt;
@@ -816,8 +815,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     }
   }
 
-  function stop(): void {
+  function stop(save = true): void {
     if (sig.aborted) return;
+    if (save) writeCurrentSave();
     // 1) 先断开这一局的所有 DOM 监听，避免下次进入时重复注册
     session.abort();
     // 2) 停掉动画帧与输入
@@ -837,7 +837,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     updateGameVolume = null;
     applyGameQuality = null;
     activeQuality = null;
-    stopCurrent = null;
+    exitCurrent = null;
+    stopFootsteps = null;
     running = false;
     hudSession.grid = null;
     hudSession.selectSlot = () => {};
@@ -885,9 +886,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           forward: input.state.forward,
           strafe: input.state.strafe,
           yaw,
-          sprint: input.state.sprint || forceRun,
+          sprint: input.state.sprint,
           crouch: crouching,
-          freeRun: entity.mode === 'chase' || entity.mode === 'grab',
         }, dt);
 
         // 蹲着几乎没声，跑动最响
@@ -976,8 +976,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           stress,
           mode: entity.mode,
           powered,
-          crouching: player.crouching,
-          onFootstep: (loudness) => amb.step(loudness),
+          movement: player.mode,
         });
 
         // 被抓：先播 1.4 秒死亡镜头，再结算
@@ -1421,6 +1420,7 @@ let currentScreen: ScreenName = 'menu';
 function showScreen(id: ScreenName): void {
   if (id !== 'none') {
     resetGameInput?.();
+    stopFootsteps?.();
     setHudPopovers(null);
   }
   for (const screen of ALL_SCREENS) {
@@ -1433,13 +1433,6 @@ function showScreen(id: ScreenName): void {
 
 /** Return to the owner of the current overlay. */
 function closeOverlay(): void {
-  // 从游戏内弹出的确认框，取消后要回到游戏
-  if (currentScreen === 'confirm' && confirmAction !== null) {
-    confirmAction = null;
-    showScreen(running ? 'none' : 'menu');
-    return;
-  }
-
   switch (currentScreen) {
     case 'settings':
       if (running && applyGameQuality && settings.quality !== activeQuality) {
@@ -1458,10 +1451,16 @@ function closeOverlay(): void {
     case 'layoutEditor':
       closeLayoutEditor();
       break;
-    case 'confirm':
+    case 'confirm': {
+      const destination = confirmOrigin;
+      const trigger = confirmTrigger;
       confirmAction = null;
-      showScreen('saves');
+      confirmOrigin = 'saves';
+      confirmTrigger = null;
+      showScreen(destination);
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
       break;
+    }
     case 'saveForm':
       showScreen('saves');
       break;
@@ -1625,12 +1624,25 @@ function openSaveForm(editId: string | null): void {
 }
 
 let confirmAction: (() => void) | null = null;
+let confirmOrigin: 'saves' | 'none' | 'settings' = 'saves';
+let confirmTrigger: Element | null = null;
 
-function askConfirm(text: string, action: () => void): void {
+function askConfirm(
+  text: string,
+  action: () => void,
+  origin: typeof confirmOrigin = 'saves',
+): void {
   confirmAction = action;
+  confirmOrigin = origin;
+  confirmTrigger = document.activeElement;
   const label = document.getElementById('confirmText');
+  const detail = document.getElementById('confirmDetail');
+  const button = document.getElementById('btnConfirmOk');
   if (label) label.textContent = text;
+  if (detail) detail.textContent = origin === 'saves' ? '删除后无法恢复。' : '会先自动保存进度。';
+  if (button) button.textContent = origin === 'saves' ? '删除' : '保存并返回';
   showScreen('confirm');
+  document.getElementById('btnConfirmCancel')?.focus({ preventScroll: true });
 }
 
 // ---- 主菜单背景与音乐 ----
@@ -1815,6 +1827,7 @@ function bindSaveScreens(): void {
       notify('操作失败，已记录日志', 'warn');
     }
     if (currentScreen === 'confirm') closeOverlay();
+    else confirmTrigger = null;
   });
 }
 
@@ -2054,7 +2067,7 @@ function bindSettings(): void {
 }
 
 function quitToMenu(): void {
-  stopCurrent?.();
+  if (!exitCurrent?.()) return;
   showMenuScreen('THE BACKROOMS', '继续游戏', '选择探索档案继续。');
   startMenuScene();
   const player = ensureMusic();
@@ -2125,7 +2138,7 @@ function bootstrap(): void {
   let floor = 0;
   for (const cell of grid.cells) if (cell === 1) floor += 1;
 
-  tip.textContent = '左半屏摇杆移动，右半屏拖动转头，推到底自动跑。别让它看见你。';
+  tip.textContent = '左侧摇杆移动，右侧拖动视角。按住奔跑键才会跑。';
   meta.textContent = `${grid.w}×${grid.h} 格 · 每格 ${CELL_SIZE_METERS} 米 · ${floor} 格可走 · ${genMs.toFixed(1)}ms`;
 }
 
@@ -2157,8 +2170,11 @@ try {
     if (currentScreen === 'none') applyGameLayout();
   }).observe(hud);
   applyHudMode(hudMode);
+  document.getElementById('btnHudToMenu')?.addEventListener('click', () => {
+    if (running && currentScreen === 'none') askConfirm('返回主菜单？', quitToMenu, 'none');
+  });
   document.getElementById('btnToMenu')?.addEventListener('click', () => {
-    if (running) quitToMenu();
+    if (running && currentScreen === 'settings') askConfirm('返回主菜单？', quitToMenu, 'settings');
     else closeOverlay();
   });
   // 主菜单一出现就尝试播放；被浏览器拦会在第一次点击时自动补上

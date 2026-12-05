@@ -21,6 +21,12 @@ describe('按键布局', () => {
     localStorage.clear();
   });
 
+  it('旧动作按钮默认坐标随新版布局更新，用户自定义坐标保留', () => {
+    const actions = normalizeLayout({ actions: { x: 0.93, y: 0.82, scale: 1 } }).actions;
+    expect(actions).toEqual(DEFAULT_LAYOUT.actions);
+    expect(normalizeLayout({ actions: { x: 0.9, y: 0.82, scale: 1 } }).actions?.y).toBe(0.82);
+  });
+
   it('没有存档时返回默认布局', () => {
     expect(loadLayout()).toEqual(DEFAULT_LAYOUT);
   });

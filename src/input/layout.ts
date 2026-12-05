@@ -14,7 +14,7 @@ export type DraggableKey = (typeof DRAGGABLE)[number];
 export const DEFAULT_LAYOUT: Readonly<Record<DraggableKey, Readonly<ButtonLayout>>> = {
   stick: { x: 0.15, y: 0.76, scale: 1 },
   interact: { x: 0.88, y: 0.58, scale: 1 },
-  actions: { x: 0.93, y: 0.82, scale: 1 },
+  actions: { x: 0.93, y: 0.75, scale: 1 },
   hotbar: { x: 0.5, y: 0.92, scale: 1 },
   run: { x: 0.28, y: 0.72, scale: 1 },
 };
@@ -35,6 +35,12 @@ export function normalizeLayout(raw?: unknown): LayoutMap {
     const fallback = DEFAULT_LAYOUT[key];
     const value = source[key];
     const item = value && typeof value === 'object' ? value as Partial<ButtonLayout> : {};
+    // An unchanged v2 default from the short action bar follows the new CSS anchor.
+    const legacyActions = key === 'actions' && item.x === 0.93 && item.y === 0.82 && item.scale === 1;
+    if (legacyActions) {
+      layout[key] = { ...fallback };
+      continue;
+    }
     layout[key] = {
       x: finite(item.x, fallback.x, 0.04, 0.96),
       y: finite(item.y, fallback.y, 0.06, 0.94),

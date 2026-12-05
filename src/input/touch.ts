@@ -34,7 +34,7 @@ interface MutableInput {
 
 /**
  * 操作方案（横屏）：
- * - 左下角可视摇杆：上下推前后、左右推横移；推到底自动跑
+ * - 左下角可视摇杆：上下推前后、左右推横移；摇杆幅度只控制走路速度，按住奔跑键才跑
  * - 右半屏拖动：转头（向右拖 = 向右看）
  * - 键盘：WASD / 方向键，Shift 冲刺
  */
@@ -42,6 +42,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   let lookSensitivity = BASE_SENSITIVITY * (options.sensitivity ?? 1);
   const stick = document.getElementById('stick');
   const knob = document.getElementById('stickKnob');
+  const runButton = document.getElementById('btnRun');
 
   const state: MutableInput = { forward: 0, strafe: 0, yaw: 0, sprint: false, crouch: false };
 
@@ -54,6 +55,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   let stickStrafe = 0;
 
   let lookId: number | null = null;
+  let sprintId: number | null = null;
   let lookLastX = 0;
   let lookLastY = 0;
   let yawDelta = 0;
@@ -61,34 +63,31 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
 
   const keys = new Set<string>();
 
-  function syncFromStick(): void {
-    const magnitude = Math.hypot(stickStrafe, stickForward);
-    state.strafe = stickStrafe;
-    state.forward = stickForward;
-    state.sprint = magnitude > 0.88;
+  function syncInput(): void {
+    const forward = Number(keys.has('KeyW') || keys.has('ArrowUp'))
+      - Number(keys.has('KeyS') || keys.has('ArrowDown'));
+    const strafe = Number(keys.has('KeyD') || keys.has('ArrowRight'))
+      - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+    const keyboardMoving = forward !== 0 || strafe !== 0;
+    state.forward = keyboardMoving ? forward : stickForward;
+    state.strafe = keyboardMoving ? strafe : stickStrafe;
+    state.sprint = sprintId !== null || keys.has('ShiftLeft') || keys.has('ShiftRight');
+    runButton?.classList.toggle('on', state.sprint);
   }
 
-  function syncFromKeys(): void {
-    let forward = 0;
-    let strafe = 0;
-    let sprint = false;
+  const onSprintDown = (event: PointerEvent): void => {
+    if (event.button !== 0 || sprintId !== null || !runButton || options.enabled?.() === false) return;
+    event.preventDefault();
+    runButton.setPointerCapture(event.pointerId);
+    sprintId = event.pointerId;
+    syncInput();
+  };
 
-    if (keys.has('KeyW') || keys.has('ArrowUp')) forward = 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) forward = -1;
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) strafe = -1;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) strafe = 1;
-    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) sprint = true;
-
-    if (forward !== 0 || strafe !== 0) {
-      state.forward = forward;
-      state.strafe = strafe;
-      state.sprint = sprint;
-    } else if (stickId === null) {
-      state.forward = 0;
-      state.strafe = 0;
-      state.sprint = false;
-    }
-  }
+  const onSprintEnd = (event: PointerEvent): void => {
+    if (event.pointerId !== sprintId) return;
+    sprintId = null;
+    syncInput();
+  };
 
   function setKnob(dx: number, dy: number): void {
     if (knob) knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
@@ -124,7 +123,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     setKnob(dx / stickScale, dy / stickScale);
     stickStrafe = dx / stickTravel;
     stickForward = -dy / stickTravel; // 向上推 = 前进
-    syncFromStick();
+    syncInput();
   };
 
   const onStickUp = (event: PointerEvent): void => {
@@ -136,7 +135,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     stick.onpointermove = null;
     stick.onpointerup = null;
     stick.onpointercancel = null;
-    syncFromStick();
+    syncInput();
   };
 
   // ---- 右侧拖动转头 ----
@@ -168,27 +167,35 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   const onKeyDown = (event: KeyboardEvent): void => {
     if (options.enabled?.() === false) return;
     keys.add(event.code);
-    syncFromKeys();
+    syncInput();
   };
   const onKeyUp = (event: KeyboardEvent): void => {
     keys.delete(event.code);
-    syncFromKeys();
+    syncInput();
   };
 
   function reset(): void {
     const oldStick = stickId;
     const oldLook = lookId;
+    const oldSprint = sprintId;
     stickId = null;
     lookId = null;
+    sprintId = null;
+    if (oldSprint !== null && runButton?.hasPointerCapture(oldSprint)) runButton.releasePointerCapture(oldSprint);
     if (oldStick !== null && stick?.hasPointerCapture(oldStick)) stick.releasePointerCapture(oldStick);
     if (oldLook !== null && canvas.hasPointerCapture(oldLook)) canvas.releasePointerCapture(oldLook);
+    if (stick) {
+      stick.onpointermove = null;
+      stick.onpointerup = null;
+      stick.onpointercancel = null;
+    }
     stickStrafe = 0;
     stickForward = 0;
     yawDelta = 0;
     pitchDelta = 0;
     keys.clear();
     setKnob(0, 0);
-    syncFromStick();
+    syncInput();
   }
 
   const preventDefault = (event: Event): void => event.preventDefault();
@@ -198,6 +205,11 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     stick.addEventListener('contextmenu', preventDefault);
     stick.addEventListener('lostpointercapture', onStickUp);
   }
+  runButton?.addEventListener('pointerdown', onSprintDown);
+  runButton?.addEventListener('pointerup', onSprintEnd);
+  runButton?.addEventListener('pointercancel', onSprintEnd);
+  runButton?.addEventListener('lostpointercapture', onSprintEnd);
+  runButton?.addEventListener('contextmenu', preventDefault);
   canvas.addEventListener('pointerdown', onCanvasDown);
   canvas.addEventListener('pointermove', onCanvasMove);
   canvas.addEventListener('pointerup', onCanvasUp);
@@ -229,6 +241,11 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
         stick.onpointerup = null;
         stick.onpointercancel = null;
       }
+      runButton?.removeEventListener('pointerdown', onSprintDown);
+      runButton?.removeEventListener('pointerup', onSprintEnd);
+      runButton?.removeEventListener('pointercancel', onSprintEnd);
+      runButton?.removeEventListener('lostpointercapture', onSprintEnd);
+      runButton?.removeEventListener('contextmenu', preventDefault);
       canvas.removeEventListener('pointerdown', onCanvasDown);
       canvas.removeEventListener('pointermove', onCanvasMove);
       canvas.removeEventListener('pointerup', onCanvasUp);
