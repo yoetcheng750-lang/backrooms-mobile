@@ -1,3 +1,12 @@
+# The Backrooms（Android）
+
+第一人称沉浸式恐怖 · 生存探索 · 层级解谜。
+
+- 设计方案：[GAME-DESIGN.md](GAME-DESIGN.md)
+- 现状与路线图：[ROADMAP.md](ROADMAP.md)
+- 功能清单：[FEATURES.md](FEATURES.md)
+- 素材来源与许可：[CREDITS.md](CREDITS.md)
+
 # 后室 · Backrooms（安卓手机版）
 
 第一人称恐怖探索游戏。TypeScript + three.js + Vite，最终用 Capacitor 打 APK。
