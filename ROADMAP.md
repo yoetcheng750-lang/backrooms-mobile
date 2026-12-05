@@ -134,6 +134,29 @@
 
 ---
 
+## 四点半、Batch 9 修复验收表
+
+| 验收项 | 状态 | 依据 |
+|---|---|---|
+| 返回主菜单后玩家立即停止 | 已实现，待真机 | `stop()` 里 `session.abort()` + `cancelAnimationFrame` + `input.dispose()` |
+| 返回主菜单后实体与音效停止 | 已实现，待真机 | `audio.dispose()`、`ambient.stopWind()`、`world.dispose()` |
+| 重进游戏不重复注册监听器 | 已实现，单测覆盖 | 所有会话监听器挂在同一个 `AbortController.signal` |
+| 点击开始游戏进入档案中心 | 已实现，单测覆盖 | `action === 'start'` → `openSavesScreen()` |
+| 创建 / 编辑 / 删除存档 | 已实现，单测 7 项 | `src/logic/save.ts` + `save.test.ts` |
+| 存档跨重启保留 | 已实现，单测覆盖 | localStorage 持久化 |
+| 读档恢复任务与背包 | 已实现，待真机 | `begin(slot)` 里恢复 player/inventory/torch/quest |
+| 地图选择（LOCKED 不可点） | 已实现，单测覆盖 | `src/logic/levels.ts`，只有 level-0 是 open |
+| 冷启动全屏 | 已实现，待真机 | `FLAG_FULLSCREEN` 在 `super.onCreate` 前设置 + `shortEdges` |
+| 设置界面能关闭且不留遮罩 | 已实现 | `quitToMenu()` 统一清理四个遮罩 |
+| 层级提示 1~2 秒 | 已实现 | 1500ms |
+| 调试信息默认隐藏 | 已实现 | 版本号、meta、FPS、烘焙数据默认 `hidden` |
+| 连续进出 10 次无异常 | **未验证** | 需要真机脚本，当前环境无法执行 |
+
+### 尚未实现
+- 背景自动暂停（切后台暂停实体）——代码里有 `visibilitychange`，但只做了音频唤醒，没做暂停
+- 检查点、难度选择、自定义 HUD
+- Level 1 及之后的层级
+
 ## 五、约束（一直有效）
 
 1. **不上图片素材**：贴图一律 GPU 烘焙 + 缓存。

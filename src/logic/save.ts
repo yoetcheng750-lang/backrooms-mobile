@@ -1,0 +1,189 @@
+import type { InventoryState, TorchState } from './inventory';
+
+/**
+ * 存档系统：localStorage 持久化。
+ *
+ * 数据量很小（每个存档 1~3 KB），用同步 API 最简单也最可靠；
+ * WebView 的 localStorage 在应用重启后依然存在。
+ */
+
+const STORE_KEY = 'backrooms.saves.v1';
+const ACTIVE_KEY = 'backrooms.lastSave.v1';
+
+export interface SaveSnapshot {
+  /** 地图种子 */
+  seed: number;
+  /** 关卡 id（level-0 等） */
+  levelId: string;
+  /** 玩家位置与朝向 */
+  player: { x: number; z: number; yaw: number; pitch: number };
+  /** 背包 */
+  inventory: InventoryState;
+  /** 手电 */
+  torch: TorchState;
+  /** 任务进度：stepId → progress */
+  quest: { id: string; steps: Array<{ id: string; progress: number; done: boolean }> };
+  /** 已解锁的档案条目 */
+  archives: string[];
+}
+
+export interface SaveSlot {
+  id: string;
+  name: string;
+  note: string;
+  /** 累计游玩秒数 */
+  playTime: number;
+  createdAt: number;
+  updatedAt: number;
+  snapshot: SaveSnapshot;
+}
+
+export type SaveHealth = 'ok' | 'missing' | 'corrupt';
+
+function now(): number {
+  return Date.now();
+}
+
+function readAll(): SaveSlot[] {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isValidSlot);
+  } catch {
+    return [];
+  }
+}
+
+/** 结构校验：拦掉被截断或字段缺失的存档，避免整份数据崩掉 */
+function isValidSlot(value: unknown): value is SaveSlot {
+  if (!value || typeof value !== 'object') return false;
+  const slot = value as Partial<SaveSlot>;
+  if (typeof slot.id !== 'string' || slot.id.length === 0) return false;
+  if (typeof slot.name !== 'string') return false;
+  if (!slot.snapshot || typeof slot.snapshot !== 'object') return false;
+
+  const snap = slot.snapshot as Partial<SaveSnapshot>;
+  if (typeof snap.seed !== 'number') return false;
+  if (!snap.player || typeof snap.player.x !== 'number' || typeof snap.player.z !== 'number') {
+    return false;
+  }
+  if (!snap.inventory || !Array.isArray(snap.inventory.slots)) return false;
+  return true;
+}
+
+function writeAll(slots: SaveSlot[]): boolean {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(slots));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function listSaves(): SaveSlot[] {
+  return readAll().sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function getSave(id: string): SaveSlot | null {
+  return readAll().find((slot) => slot.id === id) ?? null;
+}
+
+export function createSave(input: {
+  name: string;
+  note: string;
+  seed: number;
+  levelId: string;
+  snapshot: SaveSnapshot;
+}): SaveSlot | null {
+  const slots = readAll();
+  const slot: SaveSlot = {
+    id: `save-${now()}-${Math.floor(Math.random() * 1000)}`,
+    name: input.name.trim() || '未命名档案',
+    note: input.note.trim(),
+    playTime: 0,
+    createdAt: now(),
+    updatedAt: now(),
+    snapshot: input.snapshot,
+  };
+
+  if (!writeAll([...slots, slot])) return null;
+  return slot;
+}
+
+export function updateSave(
+  id: string,
+  patch: Partial<Pick<SaveSlot, 'name' | 'note' | 'playTime' | 'snapshot'>>,
+): boolean {
+  const slots = readAll();
+  const index = slots.findIndex((slot) => slot.id === id);
+  if (index < 0) return false;
+
+  const current = slots[index]!;
+  slots[index] = {
+    ...current,
+    ...patch,
+    updatedAt: now(),
+  };
+  return writeAll(slots);
+}
+
+export function deleteSave(id: string): boolean {
+  const slots = readAll().filter((slot) => slot.id !== id);
+  if (localStorage.getItem(ACTIVE_KEY) === id) localStorage.removeItem(ACTIVE_KEY);
+  return writeAll(slots);
+}
+
+export function setActiveSave(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(ACTIVE_KEY, id);
+    else localStorage.removeItem(ACTIVE_KEY);
+  } catch {
+    /* 忽略 */
+  }
+}
+
+export function getActiveSaveId(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** 存档健康检查：给 UI 显示「已损坏」用 */
+export function checkSaveHealth(id: string): SaveHealth {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(STORE_KEY);
+  } catch {
+    return 'corrupt';
+  }
+  if (!raw) return 'missing';
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return 'corrupt';
+    const found = parsed.find((s) => (s as SaveSlot)?.id === id);
+    if (!found) return 'missing';
+    return isValidSlot(found) ? 'ok' : 'corrupt';
+  } catch {
+    return 'corrupt';
+  }
+}
+
+/** 把毫秒格式化成 时:分:秒 */
+export function formatPlayTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+export function formatDate(timestamp: number): string {
+  const d = new Date(timestamp);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}

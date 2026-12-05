@@ -1,7 +1,7 @@
 import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
 import { createEntity, stepEntity } from './logic/entity';
-import { CELL_SIZE_METERS, generate, type GridPoint, type MazeGrid } from './logic/maze';
+import { CELL_SIZE_METERS, generate, isWalkable, type GridPoint, type MazeGrid } from './logic/maze';
 import { createPlayer, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
 import { createAmbient, type Ambient } from './audio/samples';
@@ -14,8 +14,13 @@ import {
   addItem, createInventory, createTorch, cycleSlot,
   ITEMS, type InventoryState, type TorchState,
 } from './logic/inventory';
-import { createLevel0, validateLevel } from './logic/level';
+import { createLevel0, validateLevel, type LevelDef } from './logic/level';
 import { QuestLog } from './logic/quest';
+import { LEVELS, getLevel } from './logic/levels';
+import {
+  checkSaveHealth, createSave, deleteSave, formatDate, formatPlayTime,
+  getSave, listSaves, setActiveSave, updateSave, type SaveSlot,
+} from './logic/save';
 import { createWorld, QUALITY_PRESETS, type QualityLevel, type WorldRender } from './render/world';
 
 const params = new URLSearchParams(location.search);
@@ -88,6 +93,7 @@ const meta = document.querySelector<HTMLElement>('#meta')!;
 const errorBox = document.querySelector<HTMLElement>('#err')!;
 
 let grid: MazeGrid | null = null;
+let level: LevelDef | null = null;
 let running = false;
 let stopCurrent: (() => void) | null = null;
 let menuScene: MenuScene | null = null;
@@ -167,9 +173,21 @@ function hideLoading(): void {
   document.getElementById('loading')?.classList.add('hidden');
 }
 
-async function begin(): Promise<void> {
-  if (!grid || running) return;
+let currentSaveId: string | null = null;
+let sessionStartedAt = 0;
+
+async function begin(slot: SaveSlot | null = null): Promise<void> {
+  if (running) return;
+
+  // 用存档里的种子重建地图，保证读档后是同一张图
+  const seed = slot?.snapshot.seed ?? SEED;
+  grid = generate(seed, { w: MAP_W, h: MAP_H });
+  level = createLevel0(grid, grid.spawn.x, grid.spawn.y, seed);
+
   running = true;
+  currentSaveId = slot?.id ?? null;
+  setActiveSave(currentSaveId);
+  sessionStartedAt = Date.now();
   const activeGrid = grid;
 
   stopMenuScene();
@@ -181,7 +199,6 @@ async function begin(): Promise<void> {
   errorBox.textContent = '';
 
   // ---- 关卡：数据驱动的物件与任务 ----
-  const level = createLevel0(grid, grid.spawn.x, grid.spawn.y, SEED);
   const validation = validateLevel(grid, grid.spawn.x, grid.spawn.y, level);
   if (!validation.ok) {
     console.warn('[level] 连通性校验未通过：', validation.problems);
@@ -196,6 +213,9 @@ async function begin(): Promise<void> {
   let powered = false;
   let cleared = false;
   let growlTimer = 6;
+  // 这次游戏会话的所有监听器都挂在它上面，退出时一次性清干净
+  const session = new AbortController();
+  const sig = session.signal;
 
   const player = createPlayer(grid);
   const entity = createEntity(grid, pickEntitySpawn(grid), SEED);
@@ -397,7 +417,7 @@ async function begin(): Promise<void> {
       ensureSfx().play('click');
       refreshHotbar();
     }
-  }, true);
+  }, { capture: true, signal: sig });
 
   quests.onChange(() => {
     refreshQuestUi();
@@ -415,7 +435,7 @@ async function begin(): Promise<void> {
       cycleSlot(inventory, button.dataset.hot === 'next' ? 1 : -1);
       refreshHotbar();
       ensureSfx().play('click');
-    }, true);
+    }, { capture: true, signal: sig });
   });
 
   // 点头切换槽位
@@ -426,11 +446,75 @@ async function begin(): Promise<void> {
       inventory.selected = index;
       refreshHotbar();
       ensureSfx().play('click');
-    }, true);
+    }, { capture: true, signal: sig });
+  });
+
+  // ---- 存档：读档恢复 + 定时自动保存 ----
+  if (slot) {
+    const snap = slot.snapshot;
+    // 恢复玩家位置（只在可达格上才用）
+    const gx = Math.floor(snap.player.x / 3);
+    const gy = Math.floor(snap.player.z / 3);
+    if (isWalkable(activeGrid, gx, gy) && (snap.player.x !== 0 || snap.player.z !== 0)) {
+      player.x = snap.player.x;
+      player.z = snap.player.z;
+    }
+    // 恢复背包与手电
+    for (let i = 0; i < inventory.slots.length; i += 1) {
+      const slotData = snap.inventory?.slots?.[i] ?? null;
+      inventory.slots[i] = slotData ? { ...slotData } : null;
+    }
+    inventory.selected = snap.inventory?.selected ?? 0;
+    if (snap.torch) {
+      torch.charge = Math.max(0, Math.min(1, snap.torch.charge));
+      torch.on = snap.torch.on && torch.charge > 0;
+    }
+    // 恢复任务进度
+    for (const step of snap.quest?.steps ?? []) {
+      if (step.done) quests.complete(snap.quest.id, step.id);
+      else if (step.progress > 0) quests.advance(snap.quest.id, step.id, step.progress);
+    }
+    refreshQuestUi();
+    refreshHotbar();
+    refreshTorch();
+  }
+
+  /** 把当前状态写回存档 */
+  function writeCurrentSave(extraPlayTime: number): void {
+    if (!currentSaveId) return;
+    const prev = getSave(currentSaveId);
+    updateSave(currentSaveId, {
+      playTime: (prev?.playTime ?? 0) + extraPlayTime,
+      snapshot: {
+        seed,
+        levelId: 'level-0',
+        player: { x: player.x, z: player.z, yaw, pitch },
+        inventory: { slots: inventory.slots.map((s) => (s ? { ...s } : null)), selected: inventory.selected },
+        torch: { ...torch },
+        quest: {
+          id: 'level0-main',
+          steps: (quests.get('level0-main')?.steps ?? []).map((st) => ({
+            id: st.def.id, progress: st.progress, done: st.done,
+          })),
+        },
+        archives: [],
+      },
+    });
+  }
+
+  // 每 25 秒自动存一次；退出时再存一次
+  const autoSaveTimer = window.setInterval(() => {
+    if (!running) return;
+    writeCurrentSave(25);
+  }, 25000);
+  sig.addEventListener('abort', () => {
+    window.clearInterval(autoSaveTimer);
+    if (running) writeCurrentSave(Math.round((Date.now() - sessionStartedAt) / 1000) % 100000);
   });
 
   function finishLevel(): void {
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
+    writeCurrentSave(seconds);
     stop();
     showMenuScreen('你离开了这一层', '再玩一次', `用时 ${seconds} 秒 · Level 0 已通关`);
     const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
@@ -479,21 +563,21 @@ async function begin(): Promise<void> {
     crouching = !crouching;
     crouchButton?.classList.toggle('on', crouching);
   };
-  crouchButton?.addEventListener('pointerup', toggleCrouch, true);
+  crouchButton?.addEventListener('pointerup', toggleCrouch, { capture: true, signal: sig });
 
   runButton?.addEventListener('pointerup', (event) => {
     event.preventDefault();
     event.stopPropagation();
     forceRun = !forceRun;
     runButton.classList.toggle('on', forceRun);
-  }, true);
+  }, { capture: true, signal: sig });
 
   torchButton?.addEventListener('pointerup', (event) => {
     event.preventDefault();
     event.stopPropagation();
     torchButton.classList.toggle('on');
     world.toggleTorch?.();
-  }, true);
+  }, { capture: true, signal: sig });
 
 
   stopCurrent = () => {
@@ -527,14 +611,21 @@ async function begin(): Promise<void> {
   }
 
   function stop(): void {
+    // 1) 先断开这一局的所有 DOM 监听，避免下次进入时重复注册
+    session.abort();
+    // 2) 停掉动画帧与输入
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
-    window.removeEventListener('resize', resize);
-    document.removeEventListener('visibilitychange', visibilityChanged);
-    canvas.removeEventListener('webglcontextlost', contextLost);
     input.dispose();
+    // 3) 停掉 AudioContext 与采样（风声、脚步、低吼）
     audio.dispose();
+    ambient?.stopWind();
+    // 4) 释放渲染资源，画布交回菜单场景
     world.dispose();
+    // 5) 清空交互与任务状态，下次进入重新建
+    registry.clear();
+    dying = 0;
+    paused = false;
     running = false;
   }
 
@@ -665,16 +756,188 @@ async function begin(): Promise<void> {
     }
   }
 
-  window.addEventListener('resize', resize);
-  document.addEventListener('visibilitychange', visibilityChanged);
-  canvas.addEventListener('webglcontextlost', contextLost);
+  window.addEventListener('resize', resize, { signal: sig });
+  document.addEventListener('visibilitychange', visibilityChanged, { signal: sig });
+  canvas.addEventListener('webglcontextlost', contextLost, { signal: sig });
   const wakeAudio = (): void => {
     void audio.start().catch(() => {});
   };
-  canvas.addEventListener('pointerdown', wakeAudio);
-  window.addEventListener('pointerdown', wakeAudio);
+  canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
+  window.addEventListener('pointerdown', wakeAudio, { signal: sig });
   resize();
   raf = requestAnimationFrame(loop);
+}
+
+// ---- 探索档案中心 ----
+let selectedSaveId: string | null = null;
+let pendingLevelId = 'level-0';
+let editingSaveId: string | null = null;
+
+function showScreen(id: string): void {
+  for (const screen of ['menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits']) {
+    document.getElementById(screen)?.classList.toggle('hidden', screen !== id);
+  }
+}
+
+function renderSaveList(): void {
+  const list = document.getElementById('saveList');
+  if (!list) return;
+
+  const saves = listSaves();
+  if (saves.length === 0) {
+    list.innerHTML = '<p class="detail-empty" style="margin:0;font-size:11px;color:rgba(232,226,204,.3)">还没有存档</p>';
+    selectSave(null);
+    return;
+  }
+
+  list.innerHTML = saves
+    .map((slot) => {
+      const level = getLevel(slot.snapshot.levelId);
+      const health = checkSaveHealth(slot.id);
+      const broken = health !== 'ok' ? ' broken' : '';
+      const active = slot.id === selectedSaveId ? ' active' : '';
+      const badNote = health === 'corrupt' ? ' · 数据异常' : '';
+      return `<button type="button" class="save-item${active}${broken}" data-save="${slot.id}">
+        <b>${escapeHtml(slot.name)}</b>
+        <small>${level?.code ?? 'LEVEL ?'} · ${formatPlayTime(slot.playTime)}${badNote}</small>
+      </button>`;
+    })
+    .join('');
+
+  list.querySelectorAll<HTMLButtonElement>('[data-save]').forEach((button) => {
+    button.addEventListener('click', () => {
+      selectSave(button.dataset.save ?? null);
+      ensureSfx().play('click');
+    });
+  });
+
+  if (!selectedSaveId || !saves.some((s) => s.id === selectedSaveId)) {
+    selectSave(saves[0]!.id);
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch
+  ));
+}
+
+function selectSave(id: string | null): void {
+  selectedSaveId = id;
+  const slot = id ? getSave(id) : null;
+
+  document.getElementById('saveEmpty')?.classList.toggle('hidden', slot !== null);
+  document.getElementById('saveBody')?.classList.toggle('hidden', slot === null);
+
+  const buttons = ['btnEditSave', 'btnDeleteSave', 'btnContinue'] as const;
+  for (const buttonId of buttons) {
+    const button = document.getElementById(buttonId) as HTMLButtonElement | null;
+    if (button) button.disabled = slot === null;
+  }
+
+  if (!slot) {
+    renderLevelCards('levelCards', null, false);
+    return;
+  }
+
+  pendingLevelId = slot.snapshot.levelId;
+  renderLevelCards('levelCards', slot.snapshot.levelId, true);
+
+  const note = document.getElementById('saveNoteText');
+  if (note) note.textContent = slot.note || '—';
+
+  const time = document.getElementById('saveTime');
+  if (time) time.textContent = formatPlayTime(slot.playTime);
+
+  const updated = document.getElementById('saveUpdated');
+  if (updated) updated.textContent = formatDate(slot.updatedAt);
+
+  const progress = document.getElementById('saveProgress');
+  if (progress) {
+    const steps = slot.snapshot.quest?.steps ?? [];
+    const done = steps.filter((step) => step.done).length;
+    progress.textContent = `${done}/${steps.length || 3}`;
+  }
+
+  renderSaveList2();
+}
+
+/** 只刷新列表高亮，避免递归 */
+function renderSaveList2(): void {
+  document.querySelectorAll<HTMLElement>('[data-save]').forEach((el) => {
+    el.classList.toggle('active', el.dataset.save === selectedSaveId);
+  });
+}
+
+function renderLevelCards(containerId: string, selected: string | null, selectable: boolean): void {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+
+  container.innerHTML = LEVELS.map((level) => {
+    const locked = level.status !== 'open';
+    const active = level.id === selected ? ' active' : '';
+    const lock = locked ? ' locked' : '';
+    return `<button type="button" class="level-card${active}${lock}" data-level="${level.id}" ${locked || !selectable ? 'disabled' : ''}>
+      <div class="thumb" style="background:linear-gradient(160deg, ${level.tint}66, #060504)"></div>
+      <b>${level.code}</b>
+      <small>${level.name}</small>
+    </button>`;
+  }).join('');
+
+  if (!selectable) return;
+  container.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.level;
+      if (!id) return;
+      const level = getLevel(id);
+      if (!level || level.status !== 'open') return;
+      pendingLevelId = id;
+      container.querySelectorAll('.level-card').forEach((el) => el.classList.remove('active'));
+      button.classList.add('active');
+      ensureSfx().play('click');
+    });
+  });
+}
+
+function openSavesScreen(): void {
+  showScreen('saves');
+  selectedSaveId = null;
+  renderSaveList();
+}
+
+function openSaveForm(editId: string | null): void {
+  editingSaveId = editId;
+  const slot = editId ? getSave(editId) : null;
+
+  const title = document.getElementById('saveFormTitle');
+  if (title) title.textContent = slot ? '编辑档案' : '创建新档案';
+
+  const name = document.getElementById('saveName') as HTMLInputElement | null;
+  if (name) name.value = slot?.name ?? `档案 ${String(listSaves().length + 1).padStart(2, '0')}`;
+
+  const note = document.getElementById('saveNote') as HTMLInputElement | null;
+  if (note) note.value = slot?.note ?? '';
+
+  const level = slot?.snapshot.levelId ?? 'level-0';
+  pendingLevelId = level;
+  renderLevelCards('formLevels', level, true);
+
+  const hint = document.getElementById('saveFormHint');
+  if (hint) hint.textContent = '';
+
+  const ok = document.getElementById('btnSaveFormOk');
+  if (ok) ok.textContent = slot ? '保存并进入' : '创建并进入';
+
+  showScreen('saveForm');
+}
+
+let confirmAction: (() => void) | null = null;
+
+function askConfirm(text: string, action: () => void): void {
+  confirmAction = action;
+  const label = document.getElementById('confirmText');
+  if (label) label.textContent = text;
+  showScreen('confirm');
 }
 
 // ---- 主菜单背景与音乐 ----
@@ -728,6 +991,112 @@ function ensureAmbient(): Ambient {
 }
 
 /** 给菜单和设置里的可点元素挂上点击/悬停音效 */
+function bindSaveScreens(): void {
+  // 新建
+  document.getElementById('btnNewSave')?.addEventListener('click', () => {
+    openSaveForm(null);
+    ensureSfx().play('click');
+  });
+
+  // 编辑
+  document.getElementById('btnEditSave')?.addEventListener('click', () => {
+    if (selectedSaveId) openSaveForm(selectedSaveId);
+  });
+
+  // 删除（二次确认）
+  document.getElementById('btnDeleteSave')?.addEventListener('click', () => {
+    if (!selectedSaveId) return;
+    const slot = getSave(selectedSaveId);
+    askConfirm(`确定删除「${slot?.name ?? '这份档案'}」吗？`, () => {
+      if (selectedSaveId) deleteSave(selectedSaveId);
+      selectedSaveId = null;
+      renderSaveList();
+      showScreen('saves');
+      ensureSfx().play('toggle');
+    });
+  });
+
+  // 继续探索
+  document.getElementById('btnContinue')?.addEventListener('click', () => {
+    if (!selectedSaveId) return;
+    const slot = getSave(selectedSaveId);
+    if (!slot) {
+      askConfirm('这份档案已损坏，无法读取。', () => showScreen('saves'));
+      return;
+    }
+    showScreen('menu');
+    void begin(slot);
+  });
+
+  // 表单
+  document.getElementById('btnSaveFormCancel')?.addEventListener('click', () => {
+    showScreen('saves');
+  });
+
+  document.getElementById('btnSaveFormOk')?.addEventListener('click', () => {
+    const name = (document.getElementById('saveName') as HTMLInputElement | null)?.value ?? '';
+    const note = (document.getElementById('saveNote') as HTMLInputElement | null)?.value ?? '';
+    const hint = document.getElementById('saveFormHint');
+
+    if (!name.trim()) {
+      if (hint) hint.textContent = '档案名称不能为空';
+      return;
+    }
+
+    const levelInfo = getLevel(pendingLevelId);
+    if (!levelInfo || levelInfo.status !== 'open') {
+      if (hint) hint.textContent = '这张地图还没开放';
+      return;
+    }
+
+    if (editingSaveId) {
+      updateSave(editingSaveId, { name: name.trim(), note: note.trim() });
+      selectedSaveId = editingSaveId;
+      renderSaveList();
+      showScreen('saves');
+      ensureSfx().play('toggle');
+      return;
+    }
+
+    const seed = (Date.now() ^ (Math.random() * 0x7fffffff)) >>> 0;
+    const slot = createSave({
+      name,
+      note,
+      seed,
+      levelId: pendingLevelId,
+      snapshot: {
+        seed,
+        levelId: pendingLevelId,
+        player: { x: 0, z: 0, yaw: 0, pitch: 0 },
+        inventory: { slots: [null, null, null, null, null], selected: 0 },
+        torch: { on: true, charge: 1 },
+        quest: { id: 'level0-main', steps: [] },
+        archives: [],
+      },
+    });
+
+    if (!slot) {
+      if (hint) hint.textContent = '存档写入失败，请检查存储空间';
+      return;
+    }
+
+    selectedSaveId = slot.id;
+    showScreen('menu');
+    void begin(slot);
+  });
+
+  // 确认框
+  document.getElementById('btnConfirmCancel')?.addEventListener('click', () => {
+    confirmAction = null;
+    showScreen('saves');
+  });
+  document.getElementById('btnConfirmOk')?.addEventListener('click', () => {
+    const action = confirmAction;
+    confirmAction = null;
+    action?.();
+  });
+}
+
 function bindUiSounds(): void {
   document.addEventListener('pointerdown', (event) => {
     const target = event.target as HTMLElement | null;
@@ -895,8 +1264,7 @@ function quitToMenu(): void {
   stopCurrent = null;
   if (stop) stop();
   hud.classList.add('hidden');
-  hud.classList.add('hidden');
-  showMenuScreen('THE BACKROOMS', '继续游戏', '刚才那一层还在。');
+  showMenuScreen('THE BACKROOMS', '继续游戏', '档案已保存。');
   startMenuScene();
   ensureMusic().setActive(true);
   ensureMusic().play();
@@ -924,9 +1292,19 @@ function bindMenu(): void {
     const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
+    if (action === 'resume') {
+      if (running) return;
+      const id = selectedSaveId;
+      const slot = id ? getSave(id) : listSaves()[0];
+      if (slot) void begin(slot);
+      else openSavesScreen();
+      return;
+    }
+
     if (action === 'start') {
       if (running) return;
-      begin();
+      // 先进入探索档案中心，不再直接进 Level 0
+      openSavesScreen();
     } else if (action === 'credits') {
       menu.classList.add('hidden');
       credits.classList.remove('hidden');
@@ -1004,6 +1382,7 @@ try {
     if (c) menuScene?.resize(c.clientWidth || window.innerWidth, c.clientHeight || window.innerHeight);
   });
   bindSidebar();
+  bindSaveScreens();
   document.getElementById('btnCloseArchive')?.addEventListener('pointerup', (event) => {
     event.preventDefault();
     event.stopPropagation();

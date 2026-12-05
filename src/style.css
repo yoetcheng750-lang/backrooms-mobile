@@ -568,3 +568,158 @@ input[type="range"]::-webkit-slider-thumb {
 }
 /* 动作键改 1 列 3 行，给交互键让位 */
 .hud-actions { grid-template-columns: 62px; }
+
+/* ============================================================
+   探索档案中心
+   ============================================================ */
+#saves, #saveForm, #confirm { z-index: 68; align-items: center; justify-content: center; }
+
+.saves-wrap {
+  width: min(940px, 94vw); max-height: 94vh;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.saves-head .eyebrow {
+  margin: 0; font-size: 9px; letter-spacing: 4px; color: rgba(216, 178, 74, .5);
+}
+.saves-head h2 {
+  margin: 2px 0 0; font-weight: 200; font-size: 22px; letter-spacing: 6px; color: #f0e9d0;
+}
+.saves-head .sub {
+  margin: 3px 0 0; font-size: 10px; letter-spacing: 1px; color: rgba(232, 226, 204, .38);
+}
+
+.saves-body { display: flex; gap: 14px; min-height: 0; flex: 1; }
+
+.saves-list { flex: 0 0 42%; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.saves-list h3 {
+  margin: 0; font-size: 10px; letter-spacing: 2px; font-weight: 400;
+  color: rgba(232, 226, 204, .45);
+}
+#saveList { display: flex; flex-direction: column; gap: 7px; overflow: auto; }
+
+.save-item {
+  width: 100%; text-align: left; appearance: none;
+  padding: 10px 12px; border-radius: 2px;
+  border: 1px solid rgba(216, 178, 74, .22);
+  background: rgba(12, 11, 7, .55);
+  color: rgba(232, 226, 204, .7);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.save-item.active {
+  border-color: rgba(216, 178, 74, .8);
+  background: rgba(52, 44, 20, .65);
+}
+.save-item b { font-weight: 400; font-size: 12px; color: #f0e9d0; }
+.save-item small {
+  font-size: 9px; letter-spacing: 1px; color: rgba(232, 226, 204, .4);
+}
+.save-item.broken { border-color: rgba(226, 112, 90, .6); }
+.save-item.broken small { color: #e2705a; }
+
+.new-save {
+  appearance: none; text-align: left;
+  padding: 10px 12px; border-radius: 2px;
+  border: 1px dashed rgba(216, 178, 74, .3);
+  background: rgba(12, 11, 7, .35);
+  color: rgba(232, 226, 204, .6);
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: 11px; letter-spacing: 1px;
+}
+.new-save em { font-style: normal; font-size: 9px; color: rgba(232, 226, 204, .3); }
+
+.saves-detail {
+  flex: 1; border: 1px solid rgba(216, 178, 74, .2);
+  background: rgba(10, 9, 6, .5); padding: 12px;
+  display: flex; flex-direction: column; overflow: auto;
+}
+.detail-empty { margin: auto; text-align: center; }
+.detail-empty p { margin: 0 0 4px; font-size: 12px; color: rgba(232, 226, 204, .5); }
+.detail-empty em { font-style: normal; font-size: 10px; color: rgba(232, 226, 204, .3); }
+.detail-body.hidden { display: none; }
+
+.level-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.level-card {
+  appearance: none; text-align: left; position: relative;
+  border: 1px solid rgba(216, 178, 74, .22);
+  background: rgba(14, 12, 9, .6);
+  padding: 8px; border-radius: 2px;
+  display: flex; flex-direction: column; gap: 3px;
+  color: rgba(232, 226, 204, .6); overflow: hidden;
+}
+.level-card .thumb {
+  height: 46px; border-radius: 1px;
+  background: linear-gradient(160deg, rgba(255,255,255,.06), rgba(0,0,0,.5));
+}
+.level-card b { font-weight: 400; font-size: 10px; letter-spacing: 1px; color: #e8e2cc; }
+.level-card small { font-size: 8px; line-height: 1.4; color: rgba(232, 226, 204, .35); }
+.level-card.active { border-color: rgba(216, 178, 74, .85); background: rgba(52, 44, 20, .6); }
+.level-card.locked { opacity: .45; }
+.level-card.locked::after {
+  content: "未开放"; position: absolute; right: 6px; top: 6px;
+  font-size: 8px; letter-spacing: 1px; color: rgba(226, 112, 90, .9);
+}
+
+.detail-note { margin-top: 12px; }
+.detail-note h4, .level-pick h4 {
+  margin: 0 0 4px; font-size: 10px; letter-spacing: 2px; font-weight: 400;
+  color: rgba(232, 226, 204, .45);
+}
+.detail-note p { margin: 0; font-size: 11px; line-height: 1.6; color: rgba(232, 226, 204, .7); }
+.detail-stats {
+  margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr;
+  gap: 4px 12px; font-size: 10px;
+}
+.detail-stats dt { color: rgba(232, 226, 204, .35); }
+.detail-stats dd { margin: 0; color: rgba(232, 226, 204, .7); }
+
+.saves-foot { display: flex; justify-content: space-between; align-items: center; }
+.saves-foot .right { display: flex; gap: 10px; }
+.saves-foot button, .form-actions button {
+  appearance: none; padding: 9px 20px; border-radius: 2px;
+  border: 1px solid rgba(216, 178, 74, .3);
+  background: rgba(16, 14, 9, .6);
+  font: inherit; font-size: 11px; letter-spacing: 2px;
+  color: rgba(232, 226, 204, .75);
+}
+.saves-foot button:disabled { opacity: .35; }
+.saves-foot .primary, .form-actions .primary {
+  border-color: rgba(216, 178, 74, .75);
+  background: rgba(78, 64, 26, .7);
+  color: #fff2cc;
+}
+.saves-foot .danger, .form-actions .danger { border-color: rgba(226, 112, 90, .5); color: #e2705a; }
+
+/* 表单 */
+.form-wrap {
+  width: min(560px, 92vw); max-height: 92vh; overflow: auto;
+  border: 1px solid rgba(216, 178, 74, .22);
+  background: rgba(10, 9, 6, .92); padding: 18px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.form-wrap h2 { margin: 0; font-weight: 200; font-size: 18px; letter-spacing: 4px; color: #f0e9d0; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field > span { font-size: 10px; letter-spacing: 2px; color: rgba(232, 226, 204, .45); }
+.field input {
+  appearance: none; padding: 9px 11px; border-radius: 2px;
+  border: 1px solid rgba(216, 178, 74, .25);
+  background: rgba(8, 8, 6, .8);
+  font: inherit; font-size: 12px; color: #e8e2cc;
+}
+.field input:focus { outline: none; border-color: rgba(216, 178, 74, .7); }
+.form-hint { margin: 0; font-size: 10px; color: #e2705a; min-height: 14px; }
+.form-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+/* 确认框 */
+.confirm-box {
+  width: min(380px, 84vw); text-align: center;
+  border: 1px solid rgba(226, 112, 90, .35);
+  background: rgba(14, 10, 8, .95); padding: 20px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.confirm-box h3 { margin: 0; font-weight: 400; font-size: 14px; color: #f0e9d0; }
+.confirm-box p { margin: 0 0 8px; font-size: 11px; color: rgba(232, 226, 204, .45); }
+
+@media (orientation: landscape) and (max-height: 420px) {
+  .level-cards { grid-template-columns: repeat(4, 1fr); }
+  .level-card .thumb { height: 36px; }
+}

@@ -1,0 +1,118 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  checkSaveHealth, createSave, deleteSave, formatPlayTime, getSave, listSaves,
+  updateSave, type SaveSnapshot,
+} from './save';
+import { LEVELS, openLevels } from './levels';
+
+/** Node 环境没有 localStorage，这里做一个最小实现 */
+function installStorage(): void {
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => [...store.keys()][index] ?? null,
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    setItem: (key, value) => {
+      store.set(key, String(value));
+    },
+  };
+  (globalThis as { localStorage?: Storage }).localStorage = storage;
+}
+
+const snapshot = (seed: number): SaveSnapshot => ({
+  seed,
+  levelId: 'level-0',
+  player: { x: 4.5, z: 4.5, yaw: 0, pitch: 0 },
+  inventory: { slots: [null, null, null, null, null], selected: 0 },
+  torch: { on: true, charge: 1 },
+  quest: { id: 'level0-main', steps: [] },
+  archives: [],
+});
+
+describe('存档系统', () => {
+  beforeEach(() => {
+    installStorage();
+    localStorage.clear();
+  });
+
+  it('创建后能读回来', () => {
+    const slot = createSave({ name: '初次探索', note: '测试', seed: 42, levelId: 'level-0', snapshot: snapshot(42) });
+    expect(slot).not.toBeNull();
+
+    const loaded = getSave(slot!.id);
+    expect(loaded?.name).toBe('初次探索');
+    expect(loaded?.snapshot.seed).toBe(42);
+    expect(listSaves()).toHaveLength(1);
+  });
+
+  it('可以创建多份互不影响', () => {
+    createSave({ name: 'A', note: '', seed: 1, levelId: 'level-0', snapshot: snapshot(1) });
+    createSave({ name: 'B', note: '', seed: 2, levelId: 'level-0', snapshot: snapshot(2) });
+    expect(listSaves()).toHaveLength(2);
+  });
+
+  it('更新会刷新 updatedAt 与内容', async () => {
+    const slot = createSave({ name: 'A', note: '', seed: 1, levelId: 'level-0', snapshot: snapshot(1) })!;
+    const before = slot.updatedAt;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    expect(updateSave(slot.id, { playTime: 120, note: '改过了' })).toBe(true);
+    const loaded = getSave(slot.id)!;
+    expect(loaded.playTime).toBe(120);
+    expect(loaded.note).toBe('改过了');
+    expect(loaded.updatedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it('删除后列表为空', () => {
+    const slot = createSave({ name: 'A', note: '', seed: 1, levelId: 'level-0', snapshot: snapshot(1) })!;
+    expect(deleteSave(slot.id)).toBe(true);
+    expect(listSaves()).toHaveLength(0);
+    expect(getSave(slot.id)).toBeNull();
+  });
+
+  it('数据损坏时能识别出来', () => {
+    const slot = createSave({ name: 'A', note: '', seed: 1, levelId: 'level-0', snapshot: snapshot(1) })!;
+    expect(checkSaveHealth(slot.id)).toBe('ok');
+
+    localStorage.setItem('backrooms.saves.v1', '{坏掉的 JSON');
+    expect(checkSaveHealth(slot.id)).toBe('corrupt');
+
+    localStorage.removeItem('backrooms.saves.v1');
+    expect(checkSaveHealth(slot.id)).toBe('missing');
+  });
+
+  it('结构不合法的存档会被过滤掉', () => {
+    localStorage.setItem('backrooms.saves.v1', JSON.stringify([
+      { id: 'ok', name: 'A', note: '', playTime: 0, createdAt: 1, updatedAt: 1, snapshot: snapshot(1) },
+      { id: 'bad', name: 'B' },
+    ]));
+    const saves = listSaves();
+    expect(saves).toHaveLength(1);
+    expect(saves[0]!.id).toBe('ok');
+  });
+
+  it('游玩时长格式化', () => {
+    expect(formatPlayTime(0)).toBe('00:00');
+    expect(formatPlayTime(65)).toBe('01:05');
+    expect(formatPlayTime(3725)).toBe('1:02:05');
+  });
+});
+
+describe('层级表', () => {
+  it('只有 Level 0 是开放的', () => {
+    expect(openLevels()).toHaveLength(1);
+    expect(openLevels()[0]!.id).toBe('level-0');
+  });
+
+  it('未完成的层级都标记为 locked', () => {
+    const locked = LEVELS.filter((level) => level.status === 'locked');
+    expect(locked.length).toBeGreaterThan(0);
+    expect(locked.every((level) => level.code.startsWith('LEVEL'))).toBe(true);
+  });
+});

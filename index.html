@@ -29,9 +29,99 @@
       <p id="bootTip" class="tip">加载中…</p>
     </div>
 
-    <div class="menu-foot">
+    <div class="menu-foot hidden">
       <span id="version">v0.3.0</span>
       <span id="meta"></span>
+    </div>
+  </div>
+
+
+  <!-- 探索档案中心（点开始游戏后首先进入这里） -->
+  <div id="saves" class="screen hidden">
+    <div class="saves-wrap">
+      <header class="saves-head">
+        <p class="eyebrow">EXPLORATION TERMINAL</p>
+        <h2>探索档案</h2>
+        <p class="sub">选择一份档案继续，或新建一份</p>
+      </header>
+
+      <div class="saves-body">
+        <section class="saves-list">
+          <h3>存档列表</h3>
+          <div id="saveList"></div>
+          <button type="button" class="new-save" id="btnNewSave">
+            ＋ 创建新档案
+            <em>自定义名称、简介与地图</em>
+          </button>
+        </section>
+
+        <section class="saves-detail" id="saveDetail">
+          <div class="detail-empty" id="saveEmpty">
+            <p>左侧还没有档案</p>
+            <em>点「创建新档案」开始第一次探索</em>
+          </div>
+          <div class="detail-body hidden" id="saveBody">
+            <div class="level-pick">
+              <h4>当前层级</h4>
+              <div id="levelCards" class="level-cards"></div>
+            </div>
+            <div class="detail-note">
+              <h4>档案简介</h4>
+              <p id="saveNoteText">—</p>
+            </div>
+            <dl class="detail-stats">
+              <dt>游玩时长</dt><dd id="saveTime">00:00</dd>
+              <dt>最后游玩</dt><dd id="saveUpdated">—</dd>
+              <dt>任务进度</dt><dd id="saveProgress">1/3</dd>
+            </dl>
+          </div>
+        </section>
+      </div>
+
+      <footer class="saves-foot">
+        <button type="button" class="ghost" data-action="back">返回</button>
+        <div class="right">
+          <button type="button" class="ghost" id="btnEditSave" disabled>编辑档案</button>
+          <button type="button" class="ghost danger" id="btnDeleteSave" disabled>删除档案</button>
+          <button type="button" class="primary" id="btnContinue" disabled>继续探索</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 新建/编辑档案 -->
+  <div id="saveForm" class="screen hidden">
+    <div class="form-wrap">
+      <h2 id="saveFormTitle">创建新档案</h2>
+      <label class="field">
+        <span>档案名称</span>
+        <input id="saveName" type="text" maxlength="20" placeholder="例如：初次探索" />
+      </label>
+      <label class="field">
+        <span>简介（可选）</span>
+        <input id="saveNote" type="text" maxlength="40" placeholder="寻找出口，记录这个异常空间" />
+      </label>
+      <div class="field">
+        <span>选择地图</span>
+        <div id="formLevels" class="level-cards"></div>
+      </div>
+      <p class="form-hint" id="saveFormHint"></p>
+      <div class="form-actions">
+        <button type="button" class="ghost" id="btnSaveFormCancel">取消</button>
+        <button type="button" class="primary" id="btnSaveFormOk">创建并进入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 删除确认 -->
+  <div id="confirm" class="screen hidden">
+    <div class="confirm-box">
+      <h3 id="confirmText">确定删除这份档案吗？</h3>
+      <p>删除后无法恢复。</p>
+      <div class="form-actions">
+        <button type="button" class="ghost" id="btnConfirmCancel">取消</button>
+        <button type="button" class="primary danger" id="btnConfirmOk">删除</button>
+      </div>
     </div>
   </div>
 
