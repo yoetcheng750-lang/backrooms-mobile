@@ -341,6 +341,34 @@
       <button type="button" data-mode="immersive"><em></em>沉浸模式<b>✓</b></button>
     </div>
 
+    <!-- 折叠模式：功能收纳入口 -->
+    <nav class="hud-more hidden" id="hudMore">
+      <button type="button" data-panel="bag" aria-label="背包">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V6a3 3 0 016 0v2h3v12H4V8zm2 0h4V6a2 2 0 00-4 0z"/></svg>
+      </button>
+      <button type="button" data-panel="map" aria-label="地图">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9a2.5 2.5 0 110-5 2.5 2.5 0 010 5z"/></svg>
+      </button>
+      <button type="button" data-panel="archive" aria-label="档案">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM13 4v5h5"/></svg>
+      </button>
+      <button type="button" id="btnSettingsMini" aria-label="设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 100 8 4 4 0 000-8zm9 4l-2-1 1-2-2-2-2 1-1-2h-3l-1 2-2-1-2 2 1 2-2 1v3l2 1-1 2 2 2 2-1 1 2h3l1-2 2 1 2-2-1-2z"/></svg>
+      </button>
+    </nav>
+
+    <!-- 背包 / 地图 通用浮层 -->
+    <div class="hud-panel hidden" id="hudPanel">
+      <header>
+        <span id="hudPanelTitle">背包</span>
+        <button type="button" class="ui-close" id="btnHudPanelClose" aria-label="关闭">✕</button>
+      </header>
+      <div class="hud-panel__body" id="hudPanelBody"></div>
+    </div>
+
+    <!-- 折叠模式：简化任务提示 -->
+    <div class="hud-quest--mini hidden" id="questMini"></div>
+
     <!-- 右侧中部：交互 -->
     <button type="button" id="btnInteract" class="hud-interact" data-drag="interact">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 013 0v6h1V4a1.5 1.5 0 013 0v7h1V6a1.5 1.5 0 013 0v9a6 6 0 01-6 6h-1a6 6 0 01-6-6v-3a1.5 1.5 0 013 0z"/></svg>

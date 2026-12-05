@@ -10,7 +10,7 @@ import { createMenuScene, type MenuScene } from './render/menuScene';
 import { WebGLRenderer } from 'three';
 import { bakeLibrary, estimateTextureMemory, type BakedLibrary } from './render/bakeTextures';
 import {
-  applyLayout, findOverlaps, loadLayout, resetLayout,
+  DRAGGABLE, applyLayout, inspectLayout, loadLayout, resetLayout,
   saveLayout, type LayoutMap,
 } from './input/layout';
 import { InteractRegistry, type Interactable } from './logic/interact';
@@ -167,6 +167,19 @@ let bakedLibrary: BakedLibrary | null = null;
 let textureMemoryMB = 0;
 let lastBakeMs = 0;
 let debugMode = false;
+
+/** 侧栏按钮要用的当前会话数据，begin() 里赋值 */
+const hudSession: {
+  inventory: InventoryState;
+  player: { x: number; z: number };
+  props: ReadonlyArray<{ kind: string; x: number; z: number }>;
+  grid: MazeGrid | null;
+} = {
+  inventory: { slots: [null, null, null, null, null], selected: 0 },
+  player: { x: 0, z: 0 },
+  props: [],
+  grid: null,
+};
 let bakeSizeUsed = 0;
 
 function showLoading(stage: string, progress: number): void {
@@ -221,6 +234,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const torch: TorchState = createTorch();
   const registry = new InteractRegistry();
 
+  hudSession.inventory = inventory;
+  hudSession.props = level.props;
+  hudSession.grid = activeGrid;
+
   const propState = new Map<string, 'idle' | 'active' | 'open'>();
   let powered = false;
   let cleared = false;
@@ -232,6 +249,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const sig = session.signal;
 
   const player = createPlayer(grid);
+  hudSession.player = player;
   const entity = createEntity(grid, pickEntitySpawn(grid), SEED);
   let initializedWorld: WorldRender | undefined;
 
@@ -907,7 +925,7 @@ function openLayoutEditor(): void {
   const hudEl = document.getElementById('hud');
   if (hudEl) hudEl.style.visibility = 'hidden';
 
-  for (const key of ['stick', 'interact', 'questPanel', 'sideBar', 'hotbar', 'actions']) {
+  for (const key of DRAGGABLE) {
     const source = document.querySelector<HTMLElement>(`#hud [data-drag="${key}"]`);
     if (!source) continue;
     const clone = source.cloneNode(true) as HTMLElement;
@@ -983,9 +1001,12 @@ function setLayoutEditing(editing: boolean): void {
 
   if (!editing) {
     saveLayout(layout);
-    const conflicts = findOverlaps(layout);
-    if (conflicts.length > 0) {
-      console.warn('[layout] 按钮重叠：', conflicts);
+    const issues = inspectLayout(layout);
+    if (issues.length > 0) {
+      console.warn('[layout] 检测到问题：', issues);
+      notify(`布局有 ${issues.length} 处问题，已自动修正`, 'warn');
+      layout = loadLayout();
+      applyLayout(layout);
     }
   }
 }
@@ -1193,13 +1214,23 @@ function applyHudMode(mode: HudMode): void {
     });
   };
 
-  show('.hud-quest', mode === 'full');
-  show('.hud-hotbar', mode === 'full');
-  show('.hud-actions', mode !== 'compact');
-  show('.hud-icons', mode !== 'immersive');
+  // 基础操作：任何模式都必须保留（沉浸模式不是无 UI）
+  show('#stick', true);
+  show('#btnRun', true);
+  show('#btnCrouch', true);
+  show('#btnTorch', true);
+  show('#btnInteract', true);
+  show('#btnHudMode', true);
+
+  // 状态与任务
   show('.hud-status', mode !== 'immersive');
-  show('#btnRun', mode === 'full');
-  show('.hud-interact', true);
+  show('.hud-quest', mode === 'full');
+  show('.hud-quest--mini', mode === 'compact');
+
+  // 物品栏与功能导航
+  show('.hud-hotbar', mode === 'full');
+  show('.hud-icons', mode === 'full');
+  show('#hudMore', mode !== 'full');
 
   // 同步模式面板的选中态
   document.querySelectorAll('#hudModePanel [data-mode]').forEach((el) => {
@@ -1217,6 +1248,62 @@ function toggleHudModePanel(): void {
   document.getElementById('hudModePanel')?.classList.toggle('hidden');
 }
 
+
+// ---- 背包与地图浮层 ----
+function openHudPanel(kind: 'bag' | 'map', deps: {
+  inventory: InventoryState;
+  grid: MazeGrid;
+  player: { x: number; z: number };
+  props: ReadonlyArray<{ kind: string; x: number; z: number }>;
+}): void {
+  const panel = document.getElementById('hudPanel');
+  const title = document.getElementById('hudPanelTitle');
+  const body = document.getElementById('hudPanelBody');
+  if (!panel || !title || !body) return;
+
+  title.textContent = kind === 'bag' ? '背包' : '地图';
+  body.innerHTML = '';
+
+  if (kind === 'bag') {
+    const rows = deps.inventory.slots.map((stack, index) => {
+      const active = index === deps.inventory.selected ? ' active' : '';
+      if (!stack) {
+        return `<div class="bag-row${active}"><b>${index + 1}</b><span class="grow">空</span></div>`;
+      }
+      const def = ITEMS[stack.id];
+      return `<div class="bag-row${active}"><b>${index + 1}</b><span class="grow">${def.name}</span><span class="cnt">×${stack.count}</span></div>`;
+    });
+    body.innerHTML = rows.join('') || '<p class="ui-row__note">背包是空的，去储物柜找点东西</p>';
+  } else {
+    // 只画出已探索区域：以玩家为中心 21×21 格
+    const radius = 10;
+    const cellX = Math.floor(deps.player.x / CELL_SIZE_METERS);
+    const cellY = Math.floor(deps.player.z / CELL_SIZE_METERS);
+    const propCells = new Set(
+      deps.props.map((p) => `${Math.floor(p.x / CELL_SIZE_METERS)},${Math.floor(p.z / CELL_SIZE_METERS)}`),
+    );
+
+    const cells: string[] = [];
+    for (let y = cellY - radius; y <= cellY + radius; y += 1) {
+      for (let x = cellX - radius; x <= cellX + radius; x += 1) {
+        const walkable = isWalkable(deps.grid, x, y);
+        const cls: string[] = [walkable ? 'seen' : 'wall'];
+        if (propCells.has(`${x},${y}`)) cls.push('prop');
+        if (x === cellX && y === cellY) cls.push('player');
+        cells.push(`<i class="${cls.join(' ')}"></i>`);
+      }
+    }
+    body.innerHTML = `<div class="map-grid" style="grid-template-columns:repeat(${radius * 2 + 1},1fr)">${cells.join('')}</div>`;
+  }
+
+  panel.classList.remove('hidden');
+  paused = true;
+}
+
+function closeHudPanel(): void {
+  document.getElementById('hudPanel')?.classList.add('hidden');
+  if (running) paused = false;
+}
 
 // ---- 轻量通知 ----
 let noticeTimer = 0;
@@ -1680,17 +1767,21 @@ function bindSidebar(): void {
     sidebar.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
     button.classList.add('active');
 
-    const hint = document.getElementById('hudState');
     if (panel === 'archive') {
       openArchive();
       return;
     }
-    if (panel === 'quest') {
-      document.getElementById('questPanel')?.classList.toggle('hidden');
+    if (panel === 'bag') {
+      if (hudSession.grid) openHudPanel('bag', { inventory: hudSession.inventory, grid: hudSession.grid, player: hudSession.player, props: hudSession.props });
       return;
     }
-    if (hint) {
-      hint.textContent = panel === 'bag' ? '背包是空的' : '这一层的平面图还没画出来';
+    if (panel === 'map') {
+      if (hudSession.grid) openHudPanel('map', { inventory: hudSession.inventory, grid: hudSession.grid, player: hudSession.player, props: hudSession.props });
+      return;
+    }
+    if (panel === 'quest') {
+      applyHudMode(hudMode === 'immersive' ? 'full' : hudMode);
+      return;
     }
   }, true);
 }
@@ -2101,6 +2192,11 @@ try {
     if (c) menuScene?.resize(c.clientWidth || window.innerWidth, c.clientHeight || window.innerHeight);
   });
   bindSidebar();
+  document.getElementById('btnHudPanelClose')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeHudPanel();
+  });
   bindSaveScreens();
   bindLayoutDrag();
   bindLayoutEditorControls();

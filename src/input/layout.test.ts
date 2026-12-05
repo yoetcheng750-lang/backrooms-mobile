@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_LAYOUT, LAYOUT_KEY, findOverlaps, loadLayout, resetLayout, saveLayout,
+  DEFAULT_LAYOUT, LAYOUT_KEY, inspectLayout, loadLayout, resetLayout, saveLayout,
 } from './layout';
 
 function installStorage(): void {
@@ -53,8 +53,8 @@ describe('按键布局', () => {
     expect(loadLayout().stick!.x).toBe(DEFAULT_LAYOUT.stick!.x);
   });
 
-  it('默认布局没有互相重叠', () => {
-    expect(findOverlaps(DEFAULT_LAYOUT)).toEqual([]);
+  it('默认布局没有越界与重叠', () => {
+    expect(inspectLayout(DEFAULT_LAYOUT)).toEqual([]);
   });
 
   it('把两个按钮拖到一起能被检出', () => {
@@ -63,7 +63,22 @@ describe('按键布局', () => {
       stick: { x: 0.5, y: 0.5, scale: 1 },
       interact: { x: 0.52, y: 0.51, scale: 1 },
     };
-    const conflicts = findOverlaps(layout);
-    expect(conflicts.some(([a, b]) => (a === 'stick' && b === 'interact') || (a === 'interact' && b === 'stick'))).toBe(true);
+    const issues = inspectLayout(layout);
+    expect(issues.some((issue) => issue.kind === 'overlap')).toBe(true);
+  });
+
+  it('超出屏幕的坐标会被拉回安全区', () => {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ stick: { x: 1.2, y: 1.5, scale: 1 } }));
+    const loaded = loadLayout();
+    const issues = inspectLayout(loaded);
+    expect(issues.filter((i) => i.key === 'stick' && i.kind === 'outside')).toEqual([]);
+  });
+
+  it('旧版 v1 布局会被清除，不污染新版', () => {
+    localStorage.setItem('backrooms.layout.v1', JSON.stringify({ questPanel: { x: 0.01, y: 0.01, scale: 1 } }));
+    loadLayout();
+    expect(localStorage.getItem('backrooms.layout.v1')).toBeNull();
+    // v1 里的 questPanel 不会出现在 v2 布局里
+    expect(loadLayout().questPanel).toBeUndefined();
   });
 });
