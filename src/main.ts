@@ -33,6 +33,9 @@ interface Settings {
   quality: QualityLevel;
   sensitivity: number; // 0.3 ~ 2.0
   volume: number; // 0 ~ 1
+  musicVolume: number; // 0 ~ 1
+  /** 帧率上限，30 / 60 / 90 / 120 */
+  fpsCap: number;
 }
 
 const SETTINGS_KEY = 'backrooms.settings.v1';
@@ -41,7 +44,9 @@ const SETTINGS_KEY = 'backrooms.settings.v1';
 const BAKE_SIZE: Record<QualityLevel, number> = { low: 512, medium: 1024, high: 2048 };
 
 function loadSettings(): Settings {
-  const fallback: Settings = { quality: 'medium', sensitivity: 1, volume: 0.85 };
+  const fallback: Settings = {
+    quality: 'high', sensitivity: 100, volume: 0.85, musicVolume: 1, fpsCap: 120,
+  };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return fallback;
@@ -54,6 +59,8 @@ function loadSettings(): Settings {
       quality,
       sensitivity: typeof parsed.sensitivity === 'number' ? parsed.sensitivity : fallback.sensitivity,
       volume: typeof parsed.volume === 'number' ? parsed.volume : fallback.volume,
+      musicVolume: typeof parsed.musicVolume === 'number' ? parsed.musicVolume : fallback.musicVolume,
+      fpsCap: typeof parsed.fpsCap === 'number' ? parsed.fpsCap : fallback.fpsCap,
     };
   } catch {
     return fallback;
@@ -643,8 +650,19 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     showError('图形连接中断', new Error('WebGL 2 已断开，请重新加载以恢复画面。'));
   }
 
+  let lastRender = 0;
+
   function loop(now: number): void {
     raf = 0;
+
+    // 帧率上限：不到间隔就跳过这一帧（仍保留 RAF 回调节奏）
+    const minInterval = 1000 / Math.max(30, settings.fpsCap || 120);
+    if (now - lastRender < minInterval - 1) {
+      raf = requestAnimationFrame(loop);
+      return;
+    }
+    lastRender = now;
+
     const frameTime = (now - last) / 1000;
     last = now;
 
@@ -763,7 +781,11 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         hudElapsed += frameTime;
         hudFrames += 1;
         if (hudElapsed >= 0.4) {
-          hudFps.textContent = `${(hudFrames / hudElapsed).toFixed(0)} fps`;
+          fpsSample = hudFrames / hudElapsed;
+          frameTimeMs = 1000 / Math.max(1, fpsSample);
+          hudFps.textContent = `${fpsSample.toFixed(0)} fps`;
+          if (debugMode) refreshDebugReadout();
+          entityDebugText = `mode=${entity.mode} dist=${dist.toFixed(1)}m alert=${entity.alert.toFixed(2)}`;
           if (debugMode) hudState.textContent = `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}`;
           const bar = document.getElementById('staminaBar');
           if (bar) bar.style.width = `${Math.round(player.stamina * 100)}%`;
@@ -790,11 +812,137 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   raf = requestAnimationFrame(loop);
 }
 
+// ---- 布局预设 ----
+const PRESET_KEY = 'backrooms.layout.presets.v1';
+
+interface Preset { name: string; layout: LayoutMap }
+
+function loadPresets(): Preset[] {
+  try {
+    const raw = localStorage.getItem(PRESET_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((p): p is Preset =>
+      !!p && typeof p === 'object' &&
+      typeof (p as Preset).name === 'string' &&
+      !!(p as Preset).layout);
+  } catch {
+    return [];
+  }
+}
+
+function savePresets(list: Preset[]): void {
+  try {
+    localStorage.setItem(PRESET_KEY, JSON.stringify(list));
+  } catch {
+    /* 忽略 */
+  }
+}
+
+let presets = loadPresets();
+let activePresetName = '默认';
+
 // ---- 自定义按键布局 ----
 let layout: LayoutMap = loadLayout();
 applyLayout(layout);
 
 let layoutEditing = false;
+
+let layoutEditorTarget: string | null = null;
+
+/** 打开独立的布局编辑界面：暂停游戏，只显示可拖动的 HUD */
+function openLayoutEditor(): void {
+  if (!running) {
+    // 主菜单里没进游戏，HUD 不存在，先提示
+    const state = document.getElementById('settingsSaveState');
+    if (state) {
+      state.textContent = '请先进入游戏，再编辑按键布局';
+      state.style.color = '#ad4842';
+      window.setTimeout(() => {
+        state.textContent = '';
+        state.style.color = '';
+      }, 2200);
+    }
+    return;
+  }
+
+  const editor = document.getElementById('layoutEditor');
+  const stage = document.getElementById('layoutStage');
+  if (!editor || !stage) return;
+
+  // 把真实的 HUD 元素搬进编辑舞台，保存时再搬回
+  stage.innerHTML = '';
+  const hudEl = document.getElementById('hud');
+  if (hudEl) hudEl.style.visibility = 'hidden';
+
+  for (const key of ['stick', 'interact', 'questPanel', 'sideBar', 'hotbar', 'actions']) {
+    const source = document.querySelector<HTMLElement>(`#hud [data-drag="${key}"]`);
+    if (!source) continue;
+    const clone = source.cloneNode(true) as HTMLElement;
+    clone.dataset.drag = key;
+    clone.style.left = `${(layout[key]?.x ?? 0.5) * 100}%`;
+    clone.style.top = `${(layout[key]?.y ?? 0.5) * 100}%`;
+    clone.style.transform = `translate(-50%, -50%) scale(${layout[key]?.scale ?? 1})`;
+    stage.appendChild(clone);
+  }
+
+  paused = true;
+  editor.classList.remove('hidden');
+  document.getElementById('settings')?.classList.add('hidden');
+  renderPresets();
+
+  // 选中态
+  stage.querySelectorAll<HTMLElement>('[data-drag]').forEach((el) => {
+    el.addEventListener('pointerdown', () => {
+      layoutEditorTarget = el.dataset.drag ?? null;
+      stage.querySelectorAll('[data-drag]').forEach((x) => x.classList.remove('dragging'));
+      el.classList.add('dragging');
+      const scale = layout[layoutEditorTarget ?? '']?.scale ?? 1;
+      const slider = document.getElementById('layoutScale') as HTMLInputElement | null;
+      if (slider) slider.value = String(Math.round(scale * 100));
+      const label = document.getElementById('layoutScaleValue');
+      if (label) label.textContent = `${Math.round(scale * 100)}%`;
+    });
+  });
+}
+
+function closeLayoutEditor(save: boolean): void {
+  const editor = document.getElementById('layoutEditor');
+  editor?.classList.add('hidden');
+  const hudEl = document.getElementById('hud');
+  if (hudEl) hudEl.style.visibility = '';
+  if (save) saveLayout(layout);
+  applyLayout(layout);
+  paused = false;
+}
+
+function renderPresets(): void {
+  const box = document.getElementById('layoutPresets');
+  if (!box) return;
+  box.innerHTML = ['默认', ...presets.map((p) => p.name)]
+    .map((name) => `<button type="button" data-preset="${escapeHtml(name)}" class="${name === activePresetName ? 'active' : ''}">${escapeHtml(name)}</button>`)
+    .join('');
+
+  box.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const name = button.dataset.preset ?? '默认';
+      const preset = presets.find((p) => p.name === name);
+      layout = preset ? { ...preset.layout } : { ...loadLayout() };
+      activePresetName = name;
+      applyLayout(layout);
+      renderPresets();
+      // 同步到编辑舞台
+      document.querySelectorAll<HTMLElement>('#layoutStage [data-drag]').forEach((el) => {
+        const key = el.dataset.drag;
+        if (!key || !layout[key]) return;
+        el.style.left = `${layout[key]!.x * 100}%`;
+        el.style.top = `${layout[key]!.y * 100}%`;
+        el.style.transform = `translate(-50%, -50%) scale(${layout[key]!.scale})`;
+      });
+    });
+  });
+}
 
 function setLayoutEditing(editing: boolean): void {
   layoutEditing = editing;
@@ -809,6 +957,91 @@ function setLayoutEditing(editing: boolean): void {
       console.warn('[layout] 按钮重叠：', conflicts);
     }
   }
+}
+
+function bindLayoutEditorControls(): void {
+  const stage = document.getElementById('layoutStage');
+  if (!stage) return;
+
+  let drag: { key: string; id: number; sx: number; sy: number; bx: number; by: number } | null = null;
+
+  stage.addEventListener('pointerdown', (event) => {
+    const el = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-drag]');
+    if (!el) return;
+    const key = el.dataset.drag;
+    if (!key || !layout[key]) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    layoutEditorTarget = key;
+    el.classList.add('dragging');
+    drag = { key, id: event.pointerId, sx: event.clientX, sy: event.clientY, bx: layout[key]!.x, by: layout[key]!.y };
+    el.setPointerCapture?.(event.pointerId);
+
+    const slider = document.getElementById('layoutScale') as HTMLInputElement | null;
+    if (slider) slider.value = String(Math.round(layout[key]!.scale * 100));
+    const label = document.getElementById('layoutScaleValue');
+    if (label) label.textContent = `${Math.round(layout[key]!.scale * 100)}%`;
+  }, true);
+
+  stage.addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const rect = stage.getBoundingClientRect();
+    const nx = drag.bx + (event.clientX - drag.sx) / Math.max(1, rect.width);
+    const ny = drag.by + (event.clientY - drag.sy) / Math.max(1, rect.height);
+    const item = layout[drag.key];
+    if (!item) return;
+    item.x = Math.max(0.04, Math.min(0.96, nx));
+    item.y = Math.max(0.06, Math.min(0.94, ny));
+
+    const el = stage.querySelector<HTMLElement>(`[data-drag="${drag.key}"]`);
+    if (el) {
+      el.style.left = `${item.x * 100}%`;
+      el.style.top = `${item.y * 100}%`;
+      el.style.transform = `translate(-50%, -50%) scale(${item.scale})`;
+    }
+  }, true);
+
+  const end = (): void => { drag = null; };
+  stage.addEventListener('pointerup', end, true);
+  stage.addEventListener('pointercancel', end, true);
+
+  // 大小滑块
+  document.getElementById('layoutScale')?.addEventListener('input', (event) => {
+    const value = Number((event.target as HTMLInputElement).value) || 100;
+    const label = document.getElementById('layoutScaleValue');
+    if (label) label.textContent = `${value}%`;
+    const key = layoutEditorTarget;
+    if (!key || !layout[key]) return;
+    layout[key]!.scale = value / 100;
+    const el = stage.querySelector<HTMLElement>(`[data-drag="${key}"]`);
+    if (el) el.style.transform = `translate(-50%, -50%) scale(${layout[key]!.scale})`;
+  });
+
+  document.getElementById('btnLayoutClose')?.addEventListener('click', () => closeLayoutEditor(false));
+  document.getElementById('btnLayoutSave')?.addEventListener('click', () => closeLayoutEditor(true));
+  document.getElementById('btnLayoutReset')?.addEventListener('click', () => {
+    layout = resetLayout();
+    activePresetName = '默认';
+    closeLayoutEditor(true);
+    openLayoutEditor();
+  });
+
+  document.getElementById('btnPresetNew')?.addEventListener('click', () => {
+    const name = `预设 ${presets.length + 1}`;
+    presets = [...presets, { name, layout: JSON.parse(JSON.stringify(layout)) as LayoutMap }];
+    savePresets(presets);
+    activePresetName = name;
+    renderPresets();
+  });
+
+  document.getElementById('btnPresetDelete')?.addEventListener('click', () => {
+    if (activePresetName === '默认') return;
+    presets = presets.filter((p) => p.name !== activePresetName);
+    savePresets(presets);
+    activePresetName = '默认';
+    renderPresets();
+  });
 }
 
 function bindLayoutDrag(): void {
@@ -1299,52 +1532,185 @@ function applyDebugUi(): void {
   perf?.classList.toggle('hidden', !debugMode);
   const state = document.getElementById('hudState');
   if (state) state.classList.toggle('hidden', !debugMode);
-  // FPS 也只在调试模式显示
   const fps = document.getElementById('hudFps');
   if (fps) fps.classList.toggle('hidden', !debugMode);
+
+  // 开关本身的状态反馈
+  const toggle = document.getElementById('btnDebugToggle');
+  toggle?.classList.toggle('on', debugMode);
+  toggle?.setAttribute('aria-pressed', String(debugMode));
+  const text = document.getElementById('debugStateText');
+  if (text) text.textContent = debugMode ? '开启' : '关闭';
+
+  refreshDebugReadout();
+}
+
+let frameTimeMs = 0;
+
+/** 开发者面板里的实时读数 */
+function refreshDebugReadout(): void {
+  const box = document.getElementById('debugReadout');
+  if (!box) return;
+  if (!debugMode) {
+    box.textContent = '调试信息已关闭';
+    return;
+  }
+  box.textContent =
+    `FPS       ${fpsSample.toFixed(0)}\n` +
+    `帧耗时    ${frameTimeMs.toFixed(1)} ms\n` +
+    `渲染      ${settings.quality} · ${bakeSizeUsed}px · 贴图 ${textureMemoryMB.toFixed(0)}MB\n` +
+    `烘焙      ${lastBakeMs}ms\n` +
+    `实体      ${entityDebugText}`;
+}
+
+let fpsSample = 0;
+let entityDebugText = '未生成';
+
+function markSettingsChanged(): void {
+  saveSettings();
+  const state = document.getElementById('settingsSaveState');
+  if (state) {
+    state.textContent = '已保存';
+    state.classList.add('saved');
+    window.setTimeout(() => {
+      state.textContent = '';
+      state.classList.remove('saved');
+    }, 1400);
+  }
+}
+
+function persistSettings(): void {
+  saveSettings();
+  markSettingsChanged();
+  closeSettingsInGame();
+}
+
+function syncSettingsUi(): void {
+  const qualityGroup = document.getElementById('qualityGroup');
+  qualityGroup?.querySelectorAll<HTMLButtonElement>('button[data-quality]').forEach((button) => {
+    button.classList.toggle('active', button.dataset.quality === settings.quality);
+  });
+
+  const fpsGroup = document.getElementById('fpsGroup');
+  fpsGroup?.querySelectorAll<HTMLButtonElement>('button[data-fps]').forEach((button) => {
+    button.classList.toggle('active', Number(button.dataset.fps) === settings.fpsCap);
+  });
+
+  const sensitivity = document.getElementById('sensitivity') as HTMLInputElement | null;
+  const volumeInput = document.getElementById('volume') as HTMLInputElement | null;
+  const musicInput = document.getElementById('musicVolume') as HTMLInputElement | null;
+
+  if (sensitivity) sensitivity.value = String(Math.round(settings.sensitivity));
+  if (volumeInput) volumeInput.value = String(Math.round(settings.volume * 100));
+  if (musicInput) musicInput.value = String(Math.round(settings.musicVolume * 100));
+
+  const sv = document.getElementById('sensitivityValue');
+  const vv = document.getElementById('volumeValue');
+  const mv = document.getElementById('musicVolumeValue');
+  if (sv) sv.textContent = `${Math.round(settings.sensitivity)}%`;
+  if (vv) vv.textContent = `${Math.round(settings.volume * 100)}%`;
+  if (mv) mv.textContent = `${Math.round(settings.musicVolume * 100)}%`;
+
+  const toggle = document.getElementById('btnDebugToggle');
+  toggle?.classList.toggle('on', debugMode);
+  toggle?.setAttribute('aria-pressed', String(debugMode));
+  const ds = document.getElementById('debugStateText');
+  if (ds) ds.textContent = debugMode ? '开启' : '关闭';
 }
 
 function bindSettings(): void {
   const panel = document.getElementById('settings');
-  const qualityGroup = document.getElementById('qualityGroup');
+  if (!panel) return;
+
   const sensitivity = document.getElementById('sensitivity') as HTMLInputElement | null;
   const volumeInput = document.getElementById('volume') as HTMLInputElement | null;
-  const sensitivityValue = document.getElementById('sensitivityValue');
-  const volumeValue = document.getElementById('volumeValue');
-  const hint = document.getElementById('qualityHint');
-  if (!panel || !qualityGroup || !sensitivity || !volumeInput) return;
+  const musicInput = document.getElementById('musicVolume') as HTMLInputElement | null;
 
-  const paintQuality = (): void => {
-    qualityGroup.querySelectorAll<HTMLButtonElement>('button[data-quality]').forEach((button) => {
-      button.classList.toggle('active', button.dataset.quality === settings.quality);
+  syncSettingsUi();
+
+  // 分类切换
+  document.getElementById('settingsNav')?.addEventListener('click', (event) => {
+    const tab = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-tab]');
+    if (!tab) return;
+    const name = tab.dataset.tab;
+    document.querySelectorAll('#settingsNav .ui-tab').forEach((el) => el.classList.remove('active'));
+    tab.classList.add('active');
+    document.querySelectorAll('#settingsPanels .ui-panel').forEach((el) => {
+      el.classList.toggle('active', (el as HTMLElement).dataset.panel === name);
     });
-  };
+    if (name === 'dev') refreshDebugReadout();
+    ensureSfx().play('click');
+  });
 
-  sensitivity.value = String(Math.round(settings.sensitivity * 100));
-  volumeInput.value = String(Math.round(settings.volume * 100));
-  if (sensitivityValue) sensitivityValue.textContent = `${sensitivity.value}%`;
-  if (volumeValue) volumeValue.textContent = `${volumeInput.value}%`;
-  paintQuality();
-
-  qualityGroup.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-quality]');
-    if (!button || !button.dataset.quality) return;
+  // 画质
+  document.getElementById('qualityGroup')?.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-quality]');
+    if (!button?.dataset.quality) return;
     settings.quality = button.dataset.quality as QualityLevel;
-    paintQuality();
-    saveSettings();
-    if (hint) hint.textContent = '画质已保存，下次进入时生效。';
+    syncSettingsUi();
+    markSettingsChanged();
   });
 
-  sensitivity.addEventListener('input', () => {
-    settings.sensitivity = Number(sensitivity.value) / 100;
-    if (sensitivityValue) sensitivityValue.textContent = `${sensitivity.value}%`;
-    saveSettings();
+  // 帧率上限
+  document.getElementById('fpsGroup')?.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-fps]');
+    if (!button) return;
+    settings.fpsCap = Number(button.dataset.fps) || 60;
+    syncSettingsUi();
+    markSettingsChanged();
   });
 
-  volumeInput.addEventListener('input', () => {
-    settings.volume = Number(volumeInput.value) / 100;
-    if (volumeValue) volumeValue.textContent = `${volumeInput.value}%`;
-    saveSettings();
+  // 滑块
+  sensitivity?.addEventListener('input', () => {
+    settings.sensitivity = Number(sensitivity.value) || 100;
+    syncSettingsUi();
+    markSettingsChanged();
+  });
+
+  volumeInput?.addEventListener('input', () => {
+    settings.volume = (Number(volumeInput.value) || 0) / 100;
+    sfx?.setVolume(settings.volume);
+    ambient?.setVolume(settings.volume);
+    syncSettingsUi();
+    markSettingsChanged();
+  });
+
+  musicInput?.addEventListener('input', () => {
+    settings.musicVolume = (Number(musicInput.value) || 0) / 100;
+    music?.setVolume(settings.musicVolume);
+    syncSettingsUi();
+    markSettingsChanged();
+  });
+
+  // 开发者开关
+  document.getElementById('btnDebugToggle')?.addEventListener('click', () => {
+    debugMode = !debugMode;
+    applyDebugUi();
+    syncSettingsUi();
+    markSettingsChanged();
+    ensureSfx().play('toggle');
+  });
+
+  // 编辑布局
+  document.getElementById('btnLayoutEdit')?.addEventListener('click', () => {
+    openLayoutEditor();
+  });
+
+  // 完成 / 恢复默认
+  document.getElementById('btnCloseSettings2')?.addEventListener('click', () => {
+    persistSettings();
+  });
+
+  document.getElementById('btnSettingsReset')?.addEventListener('click', () => {
+    settings.quality = 'high';
+    settings.sensitivity = 100;
+    settings.volume = 0.85;
+    settings.musicVolume = 1;
+    settings.fpsCap = 120;
+    debugMode = false;
+    syncSettingsUi();
+    applyDebugUi();
+    persistSettings();
   });
 }
 
@@ -1524,6 +1890,7 @@ try {
   bindSidebar();
   bindSaveScreens();
   bindLayoutDrag();
+  bindLayoutEditorControls();
   document.getElementById('btnCloseArchive')?.addEventListener('pointerup', (event) => {
     event.preventDefault();
     event.stopPropagation();

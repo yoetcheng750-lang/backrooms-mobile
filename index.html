@@ -20,10 +20,10 @@
       <p class="level">LEVEL 0 · THE LOBBY</p>
 
       <nav id="menuItems">
-        <button type="button" data-action="start">开始游戏</button>
-        <button type="button" data-action="settings">设置</button>
-        <button type="button" data-action="credits">制作人员</button>
-        <button type="button" data-action="quit">退出</button>
+        <button type="button" class="ui-tab" data-action="start">开始游戏</button>
+        <button type="button" class="ui-tab" data-action="settings">设置</button>
+        <button type="button" class="ui-tab" data-action="credits">制作人员</button>
+        <button type="button" class="ui-tab" data-action="quit">退出</button>
       </nav>
 
       <p id="bootTip" class="tip">加载中…</p>
@@ -79,11 +79,11 @@
       </div>
 
       <footer class="saves-foot">
-        <button type="button" class="ghost" data-action="back">返回</button>
+        <button type="button" class="ui-btn" data-action="back">返回</button>
         <div class="right">
-          <button type="button" class="ghost" id="btnEditSave" disabled>编辑档案</button>
-          <button type="button" class="ghost danger" id="btnDeleteSave" disabled>删除档案</button>
-          <button type="button" class="primary" id="btnContinue" disabled>继续探索</button>
+          <button type="button" class="ui-btn" id="btnEditSave" disabled>编辑档案</button>
+          <button type="button" class="ui-btn ui-btn--danger" id="btnDeleteSave" disabled>删除档案</button>
+          <button type="button" class="ui-btn ui-btn--primary" id="btnContinue" disabled>继续探索</button>
         </div>
       </footer>
     </div>
@@ -107,8 +107,8 @@
       </div>
       <p class="form-hint" id="saveFormHint"></p>
       <div class="form-actions">
-        <button type="button" class="ghost" id="btnSaveFormCancel">取消</button>
-        <button type="button" class="primary" id="btnSaveFormOk">创建并进入</button>
+        <button type="button" class="ui-btn" id="btnSaveFormCancel">取消</button>
+        <button type="button" class="ui-btn ui-btn--primary" id="btnSaveFormOk">创建并进入</button>
       </div>
     </div>
   </div>
@@ -119,132 +119,142 @@
       <h3 id="confirmText">确定删除这份档案吗？</h3>
       <p>删除后无法恢复。</p>
       <div class="form-actions">
-        <button type="button" class="ghost" id="btnConfirmCancel">取消</button>
-        <button type="button" class="primary danger" id="btnConfirmOk">删除</button>
+        <button type="button" class="ui-btn" id="btnConfirmCancel">取消</button>
+        <button type="button" class="ui-btn ui-btn--danger" id="btnConfirmOk">删除</button>
       </div>
     </div>
   </div>
 
   <!-- 设置 -->
-  <div id="settings" class="screen hidden">
-    <button type="button" class="close-x" id="btnCloseSettings" aria-label="关闭">✕</button>
-    <div class="settings-body">
-      <h2>设置</h2>
+  <div id="settings" class="screen ui-settings hidden">
+    <div class="ui-settings__shell">
+      <aside class="ui-settings__nav" id="settingsNav">
+        <button type="button" class="ui-tab active" data-tab="video">画面</button>
+        <button type="button" class="ui-tab" data-tab="audio">音频</button>
+        <button type="button" class="ui-tab" data-tab="control">操作</button>
+        <button type="button" class="ui-tab" data-tab="game">游戏</button>
+        <button type="button" class="ui-tab" data-tab="dev">开发者</button>
+      </aside>
 
-      <div class="row">
-        <span class="label">画质</span>
-        <div class="seg" id="qualityGroup">
-          <button type="button" data-quality="low">低</button>
-          <button type="button" data-quality="medium">中</button>
-          <button type="button" data-quality="high">高</button>
+      <section class="ui-settings__content">
+        <header class="ui-settings__head">
+          <h2>设置<span class="en">SETTINGS</span></h2>
+          <button type="button" class="ui-close" id="btnCloseSettings" aria-label="关闭">✕</button>
+        </header>
+
+        <div class="ui-settings__panels" id="settingsPanels">
+          <!-- 画面 -->
+          <div class="ui-panel active" data-panel="video">
+            <div class="ui-row">
+              <span class="ui-row__label">画质预设</span>
+              <div class="ui-seg" id="qualityGroup">
+                <button type="button" data-quality="low">低</button>
+                <button type="button" data-quality="medium">中</button>
+                <button type="button" data-quality="high">高</button>
+              </div>
+            </div>
+            <div class="ui-row">
+              <span class="ui-row__label">帧率上限</span>
+              <div class="ui-seg" id="fpsGroup">
+                <button type="button" data-fps="30">30</button>
+                <button type="button" data-fps="60">60</button>
+                <button type="button" data-fps="90">90</button>
+                <button type="button" data-fps="120">120</button>
+              </div>
+            </div>
+            <p class="ui-row__note">高级渲染选项（阴影、体积光、环境遮蔽）将在画质升级版本开放。</p>
+          </div>
+
+          <!-- 音频 -->
+          <div class="ui-panel" data-panel="audio">
+            <div class="ui-row">
+              <span class="ui-row__label">主音量</span>
+              <input id="volume" class="ui-range" type="range" min="0" max="100" step="5" />
+              <span class="ui-row__value" id="volumeValue">85%</span>
+            </div>
+            <div class="ui-row">
+              <span class="ui-row__label">菜单音乐</span>
+              <input id="musicVolume" class="ui-range" type="range" min="0" max="100" step="5" />
+              <span class="ui-row__value" id="musicVolumeValue">100%</span>
+            </div>
+            <p class="ui-row__note">环境音与实体低吼跟随主音量。</p>
+          </div>
+
+          <!-- 操作 -->
+          <div class="ui-panel" data-panel="control">
+            <div class="ui-row">
+              <span class="ui-row__label">转向灵敏度</span>
+              <input id="sensitivity" class="ui-range" type="range" min="30" max="200" step="5" />
+              <span class="ui-row__value" id="sensitivityValue">100%</span>
+            </div>
+            <div class="ui-row">
+              <span class="ui-row__label">按键布局</span>
+              <button type="button" class="ui-btn" id="btnLayoutEdit">编辑布局</button>
+            </div>
+            <p class="ui-row__note">进入游戏后打开设置，可在此拖动调整所有按键位置与大小。</p>
+          </div>
+
+          <!-- 游戏 -->
+          <div class="ui-panel" data-panel="game">
+            <div class="ui-row">
+              <span class="ui-row__label">存档</span>
+              <button type="button" class="ui-btn" id="btnToMenu">回到主菜单</button>
+            </div>
+            <p class="ui-row__note">回到主菜单会立即停止当前游戏并保存进度。</p>
+          </div>
+
+          <!-- 开发者 -->
+          <div class="ui-panel" data-panel="dev">
+            <div class="ui-row">
+              <span class="ui-row__label">调试信息</span>
+              <button type="button" class="ui-toggle" id="btnDebugToggle" aria-pressed="false"></button>
+              <span class="ui-row__value" id="debugStateText">关闭</span>
+            </div>
+            <p class="ui-row__note">开启后游戏内显示 FPS、帧耗时、烘焙数据、实体状态与距离。</p>
+            <div class="ui-row ui-row--stack">
+              <span class="ui-row__label">当前状态</span>
+              <pre class="ui-debug-readout" id="debugReadout">未进入游戏</pre>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div class="row">
-        <span class="label">转向灵敏度</span>
-        <input id="sensitivity" type="range" min="30" max="200" step="5" />
-        <span class="value" id="sensitivityValue">100%</span>
-      </div>
-
-      <div class="row">
-        <span class="label">音量</span>
-        <input id="volume" type="range" min="0" max="100" step="5" />
-        <span class="value" id="volumeValue">85%</span>
-      </div>
-
-      <div class="row">
-        <span class="label">按键布局</span>
-        <div class="seg">
-          <button type="button" id="btnLayoutEdit">自定义按键</button>
-          <button type="button" id="btnLayoutReset">恢复默认</button>
-        </div>
-      </div>
-
-      <div class="row">
-        <span class="label">开发者调试</span>
-        <div class="seg" id="debugGroup">
-          <button type="button" data-debug="off">关</button>
-          <button type="button" data-debug="on">开</button>
-        </div>
-      </div>
-
-      <p class="hint" id="qualityHint">画质改动在下次进入时生效。</p>
-
-      <div class="actions">
-        <button type="button" class="back" data-action="back">返回</button>
-        <button type="button" class="back" id="btnToMenu">回到主菜单</button>
-      </div>
+        <footer class="ui-settings__foot">
+          <span id="settingsSaveState"></span>
+          <span class="spacer"></span>
+          <button type="button" class="ui-btn" id="btnSettingsReset">恢复默认</button>
+          <button type="button" class="ui-btn ui-btn--primary" id="btnCloseSettings2">完成</button>
+        </footer>
+      </section>
     </div>
   </div>
 
 
-  <!-- 实体档案（照第二张图的设定卡） -->
-  <div id="archive" class="screen hidden">
-    <div class="archive-wrap">
-      <header class="archive-head">
-        <h2>实体档案</h2>
-        <p>BACTERIA · 细菌</p>
+  <!-- 自定义按键编辑器（独立界面，暂停游戏） -->
+  <div id="layoutEditor" class="screen ui-layout hidden">
+    <div class="ui-layout__shell">
+      <header class="ui-layout__head">
+        <h2>按键布局</h2>
+        <span class="hint">拖动摇杆与按钮调整位置，选中后用滑块调大小</span>
+        <span style="flex:1"></span>
+        <button type="button" class="ui-close" id="btnLayoutClose" aria-label="关闭">✕</button>
       </header>
 
-      <div class="archive-body">
-        <div class="archive-views">
-          <figure>
-            <svg viewBox="0 0 60 150" aria-hidden="true">
-              <circle cx="30" cy="22" r="13" class="f"/>
-              <path d="M30 35 L30 88" class="l"/>
-              <path d="M30 44 L12 78 L8 118" class="l"/>
-              <path d="M30 44 L48 78 L52 118" class="l"/>
-              <path d="M27 88 L20 128 L18 146" class="l"/>
-              <path d="M33 88 L40 128 L42 146" class="l"/>
-            </svg>
-            <figcaption>正视图</figcaption>
-          </figure>
-          <figure>
-            <svg viewBox="0 0 60 150" aria-hidden="true">
-              <circle cx="34" cy="22" r="13" class="f"/>
-              <path d="M34 35 Q30 60 28 88" class="l"/>
-              <path d="M32 44 L20 82 L16 120" class="l"/>
-              <path d="M28 88 L22 128 L24 146" class="l"/>
-              <path d="M28 88 L30 128 L34 146" class="l"/>
-            </svg>
-            <figcaption>侧视图</figcaption>
-          </figure>
-          <figure>
-            <svg viewBox="0 0 60 150" aria-hidden="true">
-              <circle cx="30" cy="22" r="13" class="f"/>
-              <path d="M30 35 Q27 60 30 88" class="l"/>
-              <path d="M30 44 L14 80 L10 120" class="l"/>
-              <path d="M30 44 L46 80 L50 120" class="l"/>
-              <path d="M27 88 L22 128 L20 146" class="l"/>
-              <path d="M33 88 L38 128 L40 146" class="l"/>
-            </svg>
-            <figcaption>后视图</figcaption>
-          </figure>
-        </div>
-
-        <div class="archive-info">
-          <section class="card">
-            <h3>实体：细菌 <span>Bacteria</span></h3>
-            <dl>
-              <dt>类型</dt><dd>后室常见敌对实体</dd>
-              <dt>威胁等级</dt><dd class="danger">危险</dd>
-              <dt>行为特征</dt><dd>感知玩家存在后迅速接近，移动速度快，攻击致命</dd>
-              <dt>常见层级</dt><dd>Level 0、Level 1 等</dd>
-            </dl>
-          </section>
-          <section class="card">
-            <h3>模型规格</h3>
-            <dl>
-              <dt>面数（低模）</dt><dd>△ 6,000 – 12,000</dd>
-              <dt>贴图尺寸</dt><dd>2048 × 2048（PBR）</dd>
-              <dt>材质</dt><dd>金属度 / 粗糙度（写实风）</dd>
-              <dt>骨骼</dt><dd>基础骨骼 + IK</dd>
-            </dl>
-          </section>
-        </div>
+      <div class="ui-layout__stage" id="layoutStage">
+        <!-- HUD 的克隆会放进这里 -->
       </div>
 
-      <button type="button" class="back" id="btnCloseArchive">返回</button>
+      <div class="ui-layout__controls">
+        <span class="label">预设</span>
+        <div class="ui-presets" id="layoutPresets"></div>
+        <button type="button" class="ui-btn" id="btnPresetNew">新建预设</button>
+        <button type="button" class="ui-btn" id="btnPresetDelete">删除预设</button>
+        <span style="flex:1"></span>
+        <span class="label">大小</span>
+        <input id="layoutScale" class="ui-range" type="range" min="70" max="160" step="5" value="100" />
+        <span class="ui-row__value" id="layoutScaleValue">100%</span>
+        <button type="button" class="ui-btn" id="btnLayoutReset">恢复默认</button>
+        <button type="button" class="ui-btn ui-btn--primary" id="btnLayoutSave">保存并完成</button>
+      </div>
     </div>
   </div>
 

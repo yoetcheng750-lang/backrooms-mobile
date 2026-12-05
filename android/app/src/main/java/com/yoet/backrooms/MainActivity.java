@@ -11,6 +11,9 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import androidx.activity.EdgeToEdge;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -39,17 +42,19 @@ public class MainActivity extends BridgeActivity {
         relaxMediaGesture();
     }
 
-    /** 第一帧就全屏：不画状态栏、不画导航栏、内容延伸到整个屏幕 */
+    /**
+     * 第一帧就全屏。
+     *
+     * 注意：这里**不用** FLAG_LAYOUT_NO_LIMITS，它会让 WebView 按超出屏幕的尺寸布局，
+     * 冷启动时算错视口，表现就是「要切一次后台才恢复正常比例」。
+     * 用 WindowCompat 的 insets 方案，让内容真正铺进状态栏与导航栏区域。
+     */
     private void applyFullscreenFlags() {
-        getWindow().setFlags(
-                WindowManager.LayoutParams.FLAG_FULLSCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                WindowManager.LayoutParams.FLAG_FULLSCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
-
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         getWindow().setBackgroundDrawableResource(android.R.color.black);
+
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
     }
 
     /** 不避让刘海与挖孔：画面直接铺满 */
@@ -60,6 +65,16 @@ public class MainActivity extends BridgeActivity {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyCutoutMode();
+        hideSystemBars();
+        // WebView 布局完成后再刷一次，避免冷启动第一帧尺寸不对
+        getWindow().getDecorView().postDelayed(this::hideSystemBars, 120);
+        getWindow().getDecorView().postDelayed(this::hideSystemBars, 600);
     }
 
     @Override
@@ -80,28 +95,14 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void hideSystemBars() {
-        View decor = getWindow().getDecorView();
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController controller = decor.getWindowInsetsController();
-            if (controller != null) {
-                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                controller.setSystemBarsBehavior(
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                // 刘海区域也铺满
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    controller.hide(WindowInsets.Type.displayCutout());
-                }
-            }
-            return;
-        }
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
 
-        decor.setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        controller.hide(WindowInsetsCompat.Type.systemBars()
+                | WindowInsetsCompat.Type.displayCutout());
+        controller.setSystemBarsBehavior(
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
     }
 }
