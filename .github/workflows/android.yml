@@ -28,8 +28,6 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
-
       - name: 安装依赖
         run: npm ci
 
@@ -44,11 +42,14 @@ jobs:
       - name: 同步到 Android 工程
         run: npx cap sync android
 
-      - name: 补齐 SDK 组件
+      - name: 准备 Android SDK
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" > /dev/null 2>&1 || \
-          sdkmanager "platforms;android-37" > /dev/null 2>&1 || true
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          echo "sdkmanager=$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37" > /dev/null 2>&1 || echo "android-37 预装失败，交给 Gradle 自动下载"
+          "$SDKMANAGER" --list_installed 2>/dev/null | head -20 || true
 
       - name: 编译 Debug APK
         working-directory: android
