@@ -9,6 +9,10 @@ import { createSfx, type Sfx } from './audio/sfx';
 import { createMenuScene, type MenuScene } from './render/menuScene';
 import { WebGLRenderer } from 'three';
 import { bakeLibrary, estimateTextureMemory, type BakedLibrary } from './render/bakeTextures';
+import {
+  applyLayout, findOverlaps, loadLayout, resetLayout,
+  saveLayout, type LayoutMap,
+} from './input/layout';
 import { InteractRegistry, type Interactable } from './logic/interact';
 import {
   addItem, createInventory, createTorch, cycleSlot,
@@ -213,6 +217,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   let powered = false;
   let cleared = false;
   let growlTimer = 6;
+  let interactTick = 0;
+  let currentTarget: ReturnType<InteractRegistry['update']> = null;
   // 这次游戏会话的所有监听器都挂在它上面，退出时一次性清干净
   const session = new AbortController();
   const sig = session.signal;
@@ -402,6 +408,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       if (count) count.textContent = stack && stack.count > 1 ? String(stack.count) : '';
     });
   }
+
+  let lastTorchStep = -1;
+  let lastInteractLabel = '';
 
   function refreshTorch(): void {
     if (!torchMeter) return;
@@ -704,21 +713,34 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           }
         }
 
-        const target = registry.update(activeGrid, player.x, player.z, yaw, dt);
+        interactTick += 1;
+        if (interactTick % 2 === 0) {
+          const target = registry.update(activeGrid, player.x, player.z, yaw, dt * 2);
+          currentTarget = target;
+        }
         if (interactBtn) {
-          const label = target?.label ?? '交互';
-          if (interactBtn.textContent !== label) interactBtn.textContent = label;
-          interactBtn.classList.toggle('on', target !== null);
+          const label = currentTarget?.label ?? '交互';
+          if (label !== lastInteractLabel) {
+            lastInteractLabel = label;
+            interactBtn.textContent = label;
+            interactBtn.classList.toggle('on', currentTarget !== null);
+          }
         }
 
-        // 手电耗电
+        // 手电耗电（每帧只改数值，UI 按 4% 步进刷新，避免每帧重排）
         if (torch.on) {
           torch.charge = Math.max(0, torch.charge - dt * 0.006);
           if (torch.charge <= 0) {
             torch.on = false;
             world.toggleTorch?.();
+            refreshTorch();
+          } else {
+            const percent = Math.round(torch.charge * 25);
+            if (percent !== lastTorchStep) {
+              lastTorchStep = percent;
+              refreshTorch();
+            }
           }
-          refreshTorch();
         }
 
         world.render(player, yaw, pitch, entity, dt);
@@ -766,6 +788,107 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   window.addEventListener('pointerdown', wakeAudio, { signal: sig });
   resize();
   raf = requestAnimationFrame(loop);
+}
+
+// ---- 自定义按键布局 ----
+let layout: LayoutMap = loadLayout();
+applyLayout(layout);
+
+let layoutEditing = false;
+
+function setLayoutEditing(editing: boolean): void {
+  layoutEditing = editing;
+  const hudEl = document.getElementById('hud');
+  hudEl?.classList.toggle('editing', editing);
+  document.getElementById('layoutTools')?.classList.toggle('hidden', !editing);
+
+  if (!editing) {
+    saveLayout(layout);
+    const conflicts = findOverlaps(layout);
+    if (conflicts.length > 0) {
+      console.warn('[layout] 按钮重叠：', conflicts);
+    }
+  }
+}
+
+function bindLayoutDrag(): void {
+  const hudEl = document.getElementById('hud');
+  if (!hudEl) return;
+
+  let dragging: { key: string; pointerId: number; startX: number; startY: number; baseX: number; baseY: number } | null = null;
+  let pinch: { key: string; startScale: number; startDist: number } | null = null;
+  const pointers = new Map<number, { x: number; y: number }>();
+
+  hudEl.addEventListener('pointerdown', (event) => {
+    if (!layoutEditing) return;
+    const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-drag]');
+    if (!target) return;
+
+    const key = target.dataset.drag;
+    if (!key) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      pinch = {
+        key,
+        startScale: layout[key]?.scale ?? 1,
+        startDist: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)),
+      };
+      return;
+    }
+
+    dragging = {
+      key,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      baseX: layout[key]?.x ?? 0.5,
+      baseY: layout[key]?.y ?? 0.5,
+    };
+    target.setPointerCapture?.(event.pointerId);
+  }, true);
+
+  hudEl.addEventListener('pointermove', (event) => {
+    if (!layoutEditing) return;
+    if (pointers.has(event.pointerId)) {
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+
+    if (pinch && pointers.size >= 2) {
+      const [a, b] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      const dist = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
+      const next = Math.max(0.7, Math.min(1.6, pinch.startScale * (dist / pinch.startDist)));
+      if (layout[pinch.key]) {
+        layout[pinch.key]!.scale = next;
+        applyLayout(layout);
+      }
+      return;
+    }
+
+    if (!dragging || event.pointerId !== dragging.pointerId) return;
+    const width = window.innerWidth || 1;
+    const height = window.innerHeight || 1;
+    const nextX = dragging.baseX + (event.clientX - dragging.startX) / width;
+    const nextY = dragging.baseY + (event.clientY - dragging.startY) / height;
+
+    const item = layout[dragging.key];
+    if (!item) return;
+    item.x = Math.max(0.04, Math.min(0.96, nextX));
+    item.y = Math.max(0.06, Math.min(0.94, nextY));
+    applyLayout(layout);
+  }, true);
+
+  const endDrag = (event: PointerEvent): void => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (dragging && event.pointerId === dragging.pointerId) dragging = null;
+  };
+  hudEl.addEventListener('pointerup', endDrag, true);
+  hudEl.addEventListener('pointercancel', endDrag, true);
 }
 
 // ---- 探索档案中心 ----
@@ -1085,6 +1208,23 @@ function bindSaveScreens(): void {
     void begin(slot);
   });
 
+  // 布局编辑
+  document.getElementById('btnLayoutEdit')?.addEventListener('click', () => {
+    const editing = !layoutEditing;
+    setLayoutEditing(editing);
+    const button = document.getElementById('btnLayoutEdit');
+    if (button) button.textContent = editing ? '完成' : '自定义按键';
+  });
+  document.getElementById('btnLayoutDone')?.addEventListener('click', () => {
+    setLayoutEditing(false);
+    const button = document.getElementById('btnLayoutEdit');
+    if (button) button.textContent = '自定义按键';
+  });
+  document.getElementById('btnLayoutReset')?.addEventListener('click', () => {
+    layout = resetLayout();
+    applyLayout(layout);
+  });
+
   // 确认框
   document.getElementById('btnConfirmCancel')?.addEventListener('click', () => {
     confirmAction = null;
@@ -1383,6 +1523,7 @@ try {
   });
   bindSidebar();
   bindSaveScreens();
+  bindLayoutDrag();
   document.getElementById('btnCloseArchive')?.addEventListener('pointerup', (event) => {
     event.preventDefault();
     event.stopPropagation();

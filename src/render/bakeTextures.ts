@@ -278,8 +278,25 @@ export interface BakeProgress {
 
 export interface BakeOptions {
   readonly renderer: WebGLRenderer;
+  /** 基础分辨率；各材质会按下面的比例缩放 */
   readonly size: number;
   readonly onProgress?: BakeProgress;
+}
+
+/**
+ * 每种材质的分辨率系数。
+ * 墙纸和地毯是玩家看得最多的，保持满分辨率；
+ * 天花板和灯罩离得远、面积小，减半以省显存与带宽。
+ */
+const SIZE_FACTOR: Record<MaterialKind, number> = {
+  wall: 1,
+  carpet: 1,
+  ceiling: 0.5,
+  lamp: 0.25,
+};
+
+function sizeFor(kind: MaterialKind, base: number): number {
+  return Math.max(64, Math.round((base * SIZE_FACTOR[kind]) / 2) * 2);
 }
 
 /** 烘焙四种材质；有缓存就直接读 */
@@ -302,14 +319,20 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
   const scene = new Scene();
   scene.add(quad);
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const target = new WebGLRenderTarget(size, size, {
-    depthBuffer: false,
-    stencilBuffer: false,
-  });
+  const rt = { current: null as WebGLRenderTarget | null, size: 0 };
+
+  const ensureTarget = (edge: number): WebGLRenderTarget => {
+    if (rt.current && rt.size === edge) return rt.current;
+    rt.current?.dispose();
+    rt.current = new WebGLRenderTarget(edge, edge, { depthBuffer: false, stencilBuffer: false });
+    rt.size = edge;
+    return rt.current;
+  };
 
   let index = 0;
   for (const kind of kinds) {
-    const key = `${MATERIAL_VERSION}:${kind}:${size}`;
+    const kindSize = sizeFor(kind, size);
+    const key = `${MATERIAL_VERSION}:${kind}:${kindSize}`;
     const cached = await readCache(key);
 
     if (cached) {
@@ -318,7 +341,7 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
         blobToTexture(cached[1]!, false),
         blobToTexture(cached[2]!, false),
       ]);
-      result[kind] = { albedo: a, normal: n, roughness: r, size };
+      result[kind] = { albedo: a, normal: n, roughness: r, size: kindSize };
     } else {
       const material = quad.material as ShaderMaterial;
       const blobs: Blob[] = [];
@@ -326,9 +349,10 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
       for (let channel = 0; channel < 3; channel += 1) {
         material.uniforms.uKind!.value = KIND_ID[kind];
         material.uniforms.uChannel!.value = channel;
-        material.uniforms.uSize!.value = size;
+        material.uniforms.uSize!.value = kindSize;
         material.uniforms.uSeed!.value = 1.0 + KIND_ID[kind] * 7.3;
 
+        const target = ensureTarget(kindSize);
         renderer.setRenderTarget(target);
         renderer.render(scene, camera);
         const blob = await readPixels(renderer, target);
@@ -345,7 +369,7 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
         blobToTexture(blobs[1]!, false),
         blobToTexture(blobs[2]!, false),
       ]);
-      result[kind] = { albedo: a, normal: n, roughness: r, size };
+      result[kind] = { albedo: a, normal: n, roughness: r, size: kindSize };
     }
 
     index += 1;
@@ -354,7 +378,7 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
 
   quad.geometry.dispose();
   (quad.material as ShaderMaterial).dispose();
-  target.dispose();
+  rt.current?.dispose();
 
   return result;
 }
@@ -363,10 +387,16 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
 export function estimateTextureMemory(library: BakedLibrary): number {
   let bytes = 0;
   for (const material of Object.values(library)) {
-    const perTex = material.size * material.size * 4;
-    bytes += perTex * 3;
+    bytes += material.size * material.size * 4 * 3;
   }
   return bytes / 1024 / 1024;
+}
+
+/** 各材质的分辨率摘要，调试图层用 */
+export function describeSizes(library: BakedLibrary): string {
+  return (Object.entries(library) as Array<[MaterialKind, { size: number }]>)
+    .map(([kind, material]) => `${kind}:${material.size}`)
+    .join(' ');
 }
 
 /** 清缓存（调试用） */

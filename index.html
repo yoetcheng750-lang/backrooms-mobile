@@ -153,6 +153,14 @@
       </div>
 
       <div class="row">
+        <span class="label">按键布局</span>
+        <div class="seg">
+          <button type="button" id="btnLayoutEdit">自定义按键</button>
+          <button type="button" id="btnLayoutReset">恢复默认</button>
+        </div>
+      </div>
+
+      <div class="row">
         <span class="label">开发者调试</span>
         <div class="seg" id="debugGroup">
           <button type="button" data-debug="off">关</button>
@@ -271,7 +279,7 @@
     </div>
 
     <!-- 左侧功能栏 -->
-    <nav class="hud-side" id="sideBar">
+    <nav class="hud-side" id="sideBar" data-drag="sideBar">
       <button type="button" data-panel="bag"><b>包</b><span>背包</span></button>
       <button type="button" data-panel="quest" class="active"><b>务</b><span>任务</span></button>
       <button type="button" data-panel="map"><b>图</b><span>地图</span></button>
@@ -279,7 +287,7 @@
     </nav>
 
     <!-- 任务目标面板 -->
-    <section class="hud-quest" id="questPanel">
+    <section class="hud-quest" id="questPanel" data-drag="questPanel">
       <header>
         <span>任务目标</span>
         <b id="questCount">1/3</b>
@@ -292,7 +300,7 @@
     </section>
 
     <!-- 物品栏 -->
-    <div class="hud-hotbar">
+    <div class="hud-hotbar" data-drag="hotbar">
       <button type="button" class="arrow" data-hot="prev">‹</button>
       <div class="slot active"><i>手电</i><b>1</b></div>
       <div class="slot"><i>对讲</i><b>2</b></div>
@@ -303,17 +311,17 @@
     </div>
 
     <!-- 右侧中部：交互键 -->
-    <button type="button" id="btnInteract" class="hud-interact">交互</button>
+    <button type="button" id="btnInteract" class="hud-interact" data-drag="interact">交互</button>
 
     <!-- 右下动作键 -->
-    <div class="hud-actions">
+    <div class="hud-actions" data-drag="actions">
       <button type="button" id="btnRun">奔跑</button>
       <button type="button" id="btnTorch">手电</button>
       <button type="button" id="btnCrouch">蹲下</button>
     </div>
 
     <!-- 摇杆 -->
-    <div id="stick"><div id="stickKnob"></div></div>
+    <div id="stick" data-drag="stick"><div id="stickKnob"></div></div>
   </div>
 
   <div id="levelCard" class="hidden">

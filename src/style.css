@@ -723,3 +723,75 @@ input[type="range"]::-webkit-slider-thumb {
   .level-cards { grid-template-columns: repeat(4, 1fr); }
   .level-card .thumb { height: 36px; }
 }
+
+/* ============================================================
+   可拖动布局：所有 HUD 元素都用 CSS 变量定位
+   变量在 applyLayout() 里由 JS 写入，默认值写在下面
+   ============================================================ */
+:root {
+  --stick-x: 17%; --stick-y: 74%; --stick-s: 1;
+  --interact-x: 88%; --interact-y: 50%; --interact-s: 1;
+  --questPanel-x: 79%; --questPanel-y: 20%; --questPanel-s: 1;
+  --sideBar-x: 4.5%; --sideBar-y: 46%; --sideBar-s: 1;
+  --hotbar-x: 50%; --hotbar-y: 93%; --hotbar-s: 1;
+  --actions-x: 93%; --actions-y: 80%; --actions-s: 1;
+}
+
+#stick {
+  left: var(--stick-x); top: var(--stick-y);
+  transform: translate(-50%, -50%) scale(var(--stick-s));
+  bottom: auto;
+}
+.hud-interact {
+  left: var(--interact-x); top: var(--interact-y);
+  transform: translate(-50%, -50%) scale(var(--interact-s));
+  right: auto;
+}
+.hud-quest {
+  left: var(--questPanel-x); top: var(--questPanel-y);
+  transform: translate(-50%, -50%) scale(var(--questPanel-s));
+  right: auto;
+}
+.hud-side {
+  left: var(--sideBar-x); top: var(--sideBar-y);
+  transform: translate(-50%, -50%) scale(var(--sideBar-s));
+}
+.hud-hotbar {
+  left: var(--hotbar-x); top: var(--hotbar-y);
+  transform: translate(-50%, -50%) scale(var(--hotbar-s));
+  bottom: auto;
+}
+.hud-actions {
+  left: var(--actions-x); top: var(--actions-y);
+  transform: translate(-50%, -50%) scale(var(--actions-s));
+  right: auto; bottom: auto;
+}
+
+/* 编辑模式 */
+#hud.editing [data-drag] {
+  outline: 1px dashed rgba(242, 193, 78, .8);
+  outline-offset: 4px;
+  cursor: move;
+}
+#hud.editing::after {
+  content: "拖动调整位置 · 双指缩放 · 再点「完成」";
+  position: absolute; left: 50%; top: 12px; transform: translateX(-50%);
+  font-size: 10px; letter-spacing: 2px; color: rgba(242, 193, 78, .85);
+  z-index: 99; pointer-events: none;
+}
+#hud.editing { pointer-events: none; }
+#hud.editing [data-drag] { pointer-events: auto; touch-action: none; }
+
+/* 布局编辑浮层按钮 */
+.layout-tools {
+  position: fixed; right: 14px; bottom: 14px; z-index: 99;
+  display: flex; gap: 8px;
+}
+.layout-tools.hidden { display: none; }
+.layout-tools button {
+  appearance: none; padding: 8px 16px; border-radius: 2px;
+  border: 1px solid rgba(216, 178, 74, .4);
+  background: rgba(16, 14, 9, .8);
+  font: inherit; font-size: 11px; letter-spacing: 2px;
+  color: rgba(232, 226, 204, .8);
+}
