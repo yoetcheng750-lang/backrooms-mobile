@@ -28,7 +28,7 @@ export interface BakedMaterial {
 
 export type BakedLibrary = Record<MaterialKind, BakedMaterial>;
 
-const MATERIAL_VERSION = 'v1';
+export const MATERIAL_VERSION = 'v2';
 
 const KIND_ID: Record<MaterialKind, number> = {
   wall: 0,
@@ -45,152 +45,104 @@ void main() {
 }
 `;
 
-/** 一次算好：albedo(g=height) / normal / roughness 都从这个高度场派生 */
+/** Seam-aware material surfaces evaluated only during baking. */
 const fragmentShader = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 
-uniform int uKind;      // 0 墙纸 1 地毯 2 天花板 3 灯罩
-uniform int uChannel;   // 0 albedo 1 normal 2 roughness
+uniform int uKind;
+uniform int uChannel;
 uniform float uSize;
 uniform float uSeed;
 
-// ---------- 噪声（只在烘焙时算一次） ----------
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21) + uSeed);
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
 }
 
-float vnoise(vec2 p) {
+float tileNoise(vec2 uv, vec2 period) {
+  vec2 p = uv * period;
   vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash(i);
-  float b = hash(i + vec2(1.0, 0.0));
-  float c = hash(i + vec2(0.0, 1.0));
-  float d = hash(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  vec2 w = smoothstep(0.0, 1.0, fract(p));
+  float a = hash(mod(i, period));
+  float b = hash(mod(i + vec2(1.0, 0.0), period));
+  float c = hash(mod(i + vec2(0.0, 1.0), period));
+  float d = hash(mod(i + vec2(1.0), period));
+  return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
 }
 
-// 可平铺：对坐标取周期
-float vnoiseTile(vec2 p, float period) {
-  return vnoise(mod(p, period));
+float layers(vec2 uv, vec2 period) {
+  return tileNoise(uv, period) * 0.59 +
+         tileNoise(uv, period * 2.0) * 0.27 +
+         tileNoise(uv, period * 4.0) * 0.14;
 }
 
-float fbm(vec2 p, float period) {
-  float v = 0.0;
-  float a = 0.5;
-  for (int i = 0; i < 5; i++) {
-    v += a * vnoiseTile(p, period);
-    p *= 2.0;
-    period *= 2.0;
-    a *= 0.5;
-  }
-  return v;
-}
+struct Surface {
+  vec3 color;
+  float height;
+  float roughness;
+};
 
-float heightField(vec2 uv) {
+Surface sampleMaterial(vec2 uv) {
   if (uKind == 0) {
-    // 墙纸：竖条纹 + 细花纹 + 水渍
-    float stripes = smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(uv.x * 6.2831 * 24.0));
-    float weave = fbm(uv * 220.0, 220.0);
-    float motif = smoothstep(0.55, 0.75, fbm(uv * 26.0, 26.0));
-    float water = fbm(uv * 4.0, 4.0);
-    return stripes * 0.25 + weave * 0.35 + motif * 0.18 + water * 0.22;
+    float fiber = layers(uv, vec2(145.0, 370.0));
+    float band = 0.5 + 0.5 * cos(6.2831853 * uv.x * 18.0);
+    float thread = pow(0.5 + 0.5 * cos(6.2831853 * uv.x * 144.0), 4.0);
+    float printPattern = pow(abs(sin(3.14159265 * (uv.x * 18.0 + uv.y * 12.0))), 12.0) *
+                         pow(abs(sin(3.14159265 * (uv.x * 18.0 - uv.y * 12.0))), 8.0);
+    float roll = abs(fract(uv.x * 3.0 + 0.5) - 0.5);
+    float joint = 1.0 - smoothstep(0.001, 0.012, roll);
+    float warp = layers(uv, vec2(7.0, 3.0));
+    float wet = smoothstep(0.56, 0.78, layers(uv + vec2(warp * 0.06, 0.0), vec2(8.0, 3.0)));
+    float lower = (1.0 - smoothstep(0.02, 0.28, uv.y)) * (0.35 + 0.65 * wet);
+    float mold = lower * smoothstep(0.57, 0.84, tileNoise(uv, vec2(77.0, 39.0)));
+    vec3 color = mix(vec3(0.61, 0.54, 0.35), vec3(0.79, 0.72, 0.52), 0.40 + band * 0.28 + fiber * 0.12);
+    color *= 0.96 + printPattern * 0.065 + thread * 0.028 + warp * 0.09;
+    color = mix(color, vec3(0.40, 0.34, 0.22), wet * 0.20 + lower * 0.21 + joint * 0.25);
+    color = mix(color, vec3(0.32, 0.34, 0.23), mold * 0.43);
+    return Surface(color, fiber * 0.25 + band * 0.03 + thread * 0.065 - joint * 0.17 + wet * 0.045,
+                   0.86 + fiber * 0.11 - wet * 0.19);
   }
   if (uKind == 1) {
-    // 地毯：高频纤维 + 低频色块
-    float fibers = fbm(uv * 400.0, 400.0);
-    float clumps = fbm(uv * 18.0, 18.0);
-    float wear = smoothstep(0.45, 0.7, fbm(uv * 9.0, 9.0));
-    return fibers * 0.6 + clumps * 0.3 + wear * 0.1;
+    float tufts = layers(uv, vec2(415.0, 196.0));
+    float yarn = tileNoise(uv, vec2(232.0, 504.0));
+    float nap = layers(uv, vec2(52.0, 18.0));
+    float stain = smoothstep(0.49, 0.74, layers(uv, vec2(6.0, 5.0)));
+    float pressed = smoothstep(0.40, 0.70, layers(uv, vec2(13.0, 5.0)));
+    vec3 color = mix(vec3(0.31, 0.255, 0.17), vec3(0.56, 0.49, 0.345), tufts * 0.65 + yarn * 0.19 + nap * 0.16);
+    color = mix(color, color * vec3(0.69, 0.67, 0.61), stain * 0.65);
+    return Surface(color * (0.92 + pressed * 0.16), (tufts * 0.66 + yarn * 0.27) * (1.0 - pressed * 0.38),
+                   0.89 + nap * 0.10 - stain * 0.13);
   }
   if (uKind == 2) {
-    // 天花板：方格 + 孔洞
-    vec2 cell = fract(uv * 4.0);
-    float seam = step(0.965, max(cell.x, cell.y)) + step(max(cell.x, cell.y), 0.02);
-    float holes = smoothstep(0.62, 0.95, fbm(uv * 320.0, 320.0));
-    return holes * 0.5 + (1.0 - clamp(seam, 0.0, 1.0)) * 0.35 + fbm(uv * 12.0, 12.0) * 0.15;
+    vec2 cell = abs(fract(uv * 5.0 + 0.5) - 0.5);
+    float seam = 1.0 - smoothstep(0.008, 0.026, min(cell.x, cell.y));
+    float pores = smoothstep(0.55, 0.79, tileNoise(uv, vec2(240.0, 225.0)));
+    float dust = layers(uv, vec2(15.0, 19.0));
+    float tileShade = hash(mod(floor(uv * 5.0), 5.0));
+    vec3 color = mix(vec3(0.60, 0.60, 0.51), vec3(0.78, 0.76, 0.66), dust * 0.64 + tileShade * 0.36);
+    color = mix(color, vec3(0.31, 0.31, 0.26), seam * 0.7 + pores * 0.29);
+    return Surface(color, 0.75 - seam * 0.42 - pores * 0.23, 0.86 + dust * 0.12);
   }
-  // 灯罩：发光面板 + 边缘脏污
-  vec2 c = abs(uv - 0.5) * 2.0;
-  float edge = smoothstep(0.86, 1.0, max(c.x, c.y));
-  return 1.0 - edge * 0.8 + fbm(uv * 90.0, 90.0) * 0.1;
-}
-
-vec3 albedoColor(vec2 uv, float h) {
-  if (uKind == 0) {
-    vec3 base = vec3(0.80, 0.72, 0.44);
-    float stripes = smoothstep(0.4, 0.6, 0.5 + 0.5 * sin(uv.x * 6.2831 * 24.0));
-    base *= 0.88 + stripes * 0.12;
-
-    // 水渍与霉斑（低频）
-    float water = fbm(uv * 5.0, 5.0);
-    base = mix(base, vec3(0.42, 0.34, 0.16), smoothstep(0.55, 0.8, water) * 0.55);
-    float mould = smoothstep(0.66, 0.85, fbm(uv * 13.0, 13.0));
-    base = mix(base, vec3(0.18, 0.19, 0.13), mould * 0.5);
-
-    // 靠近地面更脏（UV.y 越大越接近地面）
-    float grime = smoothstep(0.55, 1.0, uv.y);
-    base = mix(base, base * 0.55, grime * 0.75);
-
-    // 接缝与翘边
-    float seam = smoothstep(0.02, 0.0, abs(uv.x - floor(uv.x * 4.0) / 4.0));
-    base = mix(base, vec3(0.22, 0.19, 0.10), seam * 0.6);
-
-    return base * (0.82 + h * 0.36);
-  }
-  if (uKind == 1) {
-    vec3 base = vec3(0.52, 0.44, 0.25);
-    float stain = smoothstep(0.5, 0.8, fbm(uv * 7.0, 7.0));
-    base = mix(base, vec3(0.26, 0.22, 0.12), stain * 0.6);
-    float wear = smoothstep(0.5, 0.75, fbm(uv * 11.0, 11.0));
-    base = mix(base, vec3(0.62, 0.55, 0.36), wear * 0.35);
-    return base * (0.7 + h * 0.6);
-  }
-  if (uKind == 2) {
-    vec3 base = vec3(0.72, 0.68, 0.55);
-    float spot = smoothstep(0.6, 0.85, fbm(uv * 16.0, 16.0));
-    base = mix(base, vec3(0.34, 0.32, 0.22), spot * 0.55);
-    return base * (0.78 + h * 0.34);
-  }
-  // 灯罩：自发光面板
-  vec3 base = vec3(1.0, 0.96, 0.84);
-  float dirt = smoothstep(0.55, 0.9, fbm(uv * 22.0, 22.0));
-  return mix(base, vec3(0.55, 0.48, 0.32), dirt * 0.7);
+  float edge = smoothstep(0.78, 0.99, 2.0 * max(abs(uv.x - 0.5), abs(uv.y - 0.5)));
+  float prism = 0.5 + 0.5 * cos(6.2831853 * uv.y * 36.0);
+  float dust = layers(uv, vec2(36.0, 24.0));
+  vec3 color = mix(vec3(0.99, 0.96, 0.85), vec3(0.55, 0.49, 0.35), edge * 0.62 + dust * 0.27);
+  return Surface(color * (0.88 + prism * 0.12), prism * 0.22 - edge * 0.31, 0.56 + dust * 0.23);
 }
 
 void main() {
-  vec2 uv = vUv;
-
+  Surface surface = sampleMaterial(vUv);
   if (uChannel == 0) {
-    float h = heightField(uv);
-    gl_FragColor = vec4(albedoColor(uv, h), 1.0);
-    return;
+    gl_FragColor = vec4(surface.color, 1.0);
+  } else if (uChannel == 1) {
+    float strength = (uKind == 1 ? 1.7 : 1.25) * uSize / 1024.0;
+    vec3 normal = normalize(vec3(-dFdx(surface.height) * strength, -dFdy(surface.height) * strength, 1.0));
+    gl_FragColor = vec4(normal * 0.5 + 0.5, 1.0);
+  } else {
+    gl_FragColor = vec4(vec3(surface.roughness), 1.0);
   }
-
-  if (uChannel == 1) {
-    // 法线：对高度场求梯度
-    float e = 1.5 / uSize;
-    float hL = heightField(uv - vec2(e, 0.0));
-    float hR = heightField(uv + vec2(e, 0.0));
-    float hD = heightField(uv - vec2(0.0, e));
-    float hU = heightField(uv + vec2(0.0, e));
-    float strength = uKind == 1 ? 3.0 : 1.6;
-    vec3 n = normalize(vec3((hL - hR) * strength, (hD - hU) * strength, 1.0));
-    gl_FragColor = vec4(n * 0.5 + 0.5, 1.0);
-    return;
-  }
-
-  // 粗糙度：单通道写进 R，其余通道留 0
-  float h = heightField(uv);
-  float rough;
-  if (uKind == 0) rough = 0.86 + h * 0.12;
-  else if (uKind == 1) rough = 0.92 + h * 0.08;
-  else if (uKind == 2) rough = 0.9 + h * 0.08;
-  else rough = 0.35 + h * 0.25;
-  gl_FragColor = vec4(vec3(rough), 1.0);
 }
 `;
 
@@ -250,7 +202,7 @@ async function writeCache(key: string, blobs: Blob[]): Promise<void> {
 }
 
 async function blobToTexture(blob: Blob, isColor: boolean): Promise<Texture> {
-  const bitmap = await createImageBitmap(blob);
+  const bitmap = await createImageBitmap(blob, { imageOrientation: 'flipY', colorSpaceConversion: 'none' });
   const texture = new Texture(bitmap);
   texture.needsUpdate = true;
   texture.flipY = false;
@@ -267,20 +219,18 @@ function readPixels(renderer: WebGLRenderer, target: WebGLRenderTarget): Promise
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const imageData = new ImageData(new Uint8ClampedArray(buffer), size, size);
-
-  // WebGL 的 y 轴朝上，画到 canvas 要翻一次
-  const flipped = document.createElement('canvas');
-  flipped.width = size;
-  flipped.height = size;
-  const fctx = flipped.getContext('2d')!;
-  fctx.putImageData(imageData, 0, 0);
-  ctx.translate(0, size);
-  ctx.scale(1, -1);
-  ctx.drawImage(flipped, 0, 0);
-
-  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob!), 'image/png'));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Promise.reject(new Error('无法建立材质转码画布'));
+  const imageData = ctx.createImageData(size, size);
+  const stride = size * 4;
+  for (let y = 0; y < size; y += 1) {
+    imageData.data.set(buffer.subarray(y * stride, (y + 1) * stride), (size - 1 - y) * stride);
+  }
+  ctx.putImageData(imageData, 0, 0);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => {
+    if (blob) resolve(blob);
+    else reject(new Error('材质 PNG 转码失败'));
+  }, 'image/png'));
 }
 
 export interface BakeProgress {
@@ -292,6 +242,7 @@ export interface BakeOptions {
   /** 基础分辨率；各材质会按下面的比例缩放 */
   readonly size: number;
   readonly onProgress?: BakeProgress;
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -312,7 +263,8 @@ function sizeFor(kind: MaterialKind, base: number): number {
 
 /** 烘焙四种材质；有缓存就直接读 */
 export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
-  const { renderer, size, onProgress } = options;
+  const { renderer, size, onProgress, signal } = options;
+  signal?.throwIfAborted();
   const kinds: MaterialKind[] = ['wall', 'carpet', 'ceiling', 'lamp'];
   const total = kinds.length;
   const result = {} as BakedLibrary;
@@ -346,6 +298,7 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
       const kindSize = sizeFor(kind, size);
       const key = `${MATERIAL_VERSION}:${kind}:${kindSize}`;
       const cached = await readCache(key);
+      signal?.throwIfAborted();
       if (cached) {
         // An interrupted or older write may contain blobs that cannot be decoded.
         try {
@@ -362,6 +315,7 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
           material.uniforms.uChannel!.value = channel;
           material.uniforms.uSize!.value = kindSize;
           material.uniforms.uSeed!.value = 1.0 + KIND_ID[kind] * 7.3;
+          signal?.throwIfAborted();
           const target = ensureTarget(kindSize);
           renderer.setRenderTarget(target);
           renderer.render(scene, camera);
@@ -372,6 +326,7 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
         result[kind] = await decodeMaterial(blobs, kindSize);
         await writeCache(key, blobs);
       }
+      signal?.throwIfAborted();
       onProgress?.(index + 1, total, kind);
     }
     return result;
@@ -379,7 +334,7 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
     disposeBakedLibrary(result);
     throw error;
   } finally {
-    renderer.setRenderTarget(previousTarget);
+    if (!renderer.getContext().isContextLost()) renderer.setRenderTarget(previousTarget);
     quad.geometry.dispose();
     (quad.material as ShaderMaterial).dispose();
     rt.current?.dispose();

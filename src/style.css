@@ -905,18 +905,33 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* 任务面板 */
 .hud-quest {
-  border: 1px solid var(--line); border-radius: 2px;
-  background: rgba(10, 11, 9, .62);
-  padding: 9px 11px;
+  border: 1px solid var(--line); border-radius: 11px;
+  background: linear-gradient(155deg, rgba(31, 30, 22, .92), rgba(10, 11, 9, .72));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .28);
   pointer-events: auto;
 }
-.hud-quest header {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 11px; letter-spacing: 1px; color: var(--text);
-  padding-bottom: 7px; border-bottom: 1px solid var(--line);
+.quest-toggle {
+  display: flex; width: 100%; min-height: 36px; align-items: center; gap: 6px;
+  padding: 7px 10px; border: 0; border-radius: 10px;
+  color: var(--text); background: transparent;
+  font: inherit; font-size: 11px; letter-spacing: .8px; text-align: left;
 }
-.hud-quest header b { font-weight: 400; color: var(--gold); margin-left: auto; }
-.hud-quest ul { list-style: none; margin: 7px 0 0; padding: 0; }
+.quest-toggle b { font-weight: 500; color: var(--gold); margin-left: auto; }
+.quest-chevron {
+  width: 13px; height: 13px; flex: none;
+  fill: none; stroke: var(--gold); stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform 230ms cubic-bezier(.24,1.5,.55,1);
+}
+.hud-quest.folded .quest-chevron { transform: rotate(-90deg); }
+.quest-list-frame {
+  display: grid; grid-template-rows: 1fr;
+  transition: grid-template-rows 245ms cubic-bezier(.22,.85,.27,1), opacity 160ms ease;
+}
+.hud-quest.folded .quest-list-frame { grid-template-rows: 0fr; opacity: 0; }
+.hud-quest ul { list-style: none; margin: 0; padding: 0; min-height: 0; overflow: hidden; }
+.hud-quest li { margin-inline: 10px; }
+.hud-quest li:first-child { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
+.hud-quest li:last-child { margin-bottom: 8px; }
 .hud-quest li {
   display: flex; align-items: flex-start; gap: 7px;
   font-size: 10px; line-height: 1.7; color: var(--text-sub);
@@ -1253,4 +1268,22 @@ input[type="range"]::-webkit-slider-thumb {
 .bag-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   color: var(--text-sub); font-size: 11px;
+}
+
+
+/* Press feedback uses the individual scale property, preserving HUD positioning transforms. */
+#hud button, .hud-panel button, .ui-settings button {
+  transition: scale 240ms cubic-bezier(.22,1.45,.46,1), background-color 140ms ease, border-color 140ms ease;
+}
+#hud button:active, .hud-panel button:active, .ui-settings button:active {
+  scale: .93;
+  transition-duration: 85ms;
+}
+#hud .hud-icons button, #hud .hud-slot, .hud-panel { border-radius: 9px; }
+#hud .hud-icons button:focus-visible, .quest-toggle:focus-visible {
+  outline: 2px solid var(--gold); outline-offset: -2px;
+}
+#qualityGroup button { padding-inline: 11px; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  #hud button, .hud-panel button, .ui-settings button, .quest-chevron, .quest-list-frame { transition: none; }
 }

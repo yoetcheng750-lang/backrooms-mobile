@@ -7,7 +7,7 @@ import { createMusic, type MusicPlayer } from './audio/music';
 import { createAmbient, type Ambient } from './audio/samples';
 import { createSfx, type Sfx } from './audio/sfx';
 import { createMenuScene, type MenuScene } from './render/menuScene';
-import { WebGLRenderer } from 'three';
+import type { WebGLRenderer } from 'three';
 import { bakeLibrary, disposeBakedLibrary, estimateTextureMemory, type BakedLibrary } from './render/bakeTextures';
 import {
   DRAGGABLE, applyLayout, inspectLayout, loadLayout, normalizeLayout,
@@ -26,13 +26,16 @@ import {
   checkSaveHealth, createSave, deleteSave, formatDate, formatPlayTime,
   getSave, listSaves, setActiveSave, updateSave, type SaveSlot,
 } from './logic/save';
-import { createWorld, QUALITY_PRESETS, type QualityLevel, type WorldRender } from './render/world';
+import { createWorld, type WorldRender } from './render/world';
+import { QUALITY_PRESETS, type QualityLevel } from './render/quality';
+import { createRenderDevice } from './render/device';
+import { countWalls } from './logic/hearing';
 
 const params = new URLSearchParams(location.search);
 
 interface Settings {
   quality: QualityLevel;
-  sensitivity: number; // 0.3 ~ 2.0
+  sensitivity: number; // 30–200 percent
   volume: number; // 0 ~ 1
   musicVolume: number; // 0 ~ 1
   /** 帧率上限，30 / 60 / 90 / 120 */
@@ -41,8 +44,11 @@ interface Settings {
 
 const SETTINGS_KEY = 'backrooms.settings.v1';
 
-/** 烘焙分辨率：低档 512，中 1024，高 2048 */
-const BAKE_SIZE: Record<QualityLevel, number> = { low: 512, medium: 1024, high: 2048 };
+const FPS_CAPS = [30, 60, 90, 120];
+
+function boundedSetting(value: unknown, fallback: number, min: number, max: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+}
 
 function loadSettings(): Settings {
   const fallback: Settings = {
@@ -58,10 +64,10 @@ function loadSettings(): Settings {
         : fallback.quality;
     return {
       quality,
-      sensitivity: typeof parsed.sensitivity === 'number' ? parsed.sensitivity : fallback.sensitivity,
-      volume: typeof parsed.volume === 'number' ? parsed.volume : fallback.volume,
-      musicVolume: typeof parsed.musicVolume === 'number' ? parsed.musicVolume : fallback.musicVolume,
-      fpsCap: typeof parsed.fpsCap === 'number' ? parsed.fpsCap : fallback.fpsCap,
+      sensitivity: boundedSetting(parsed.sensitivity, fallback.sensitivity, 30, 200),
+      volume: boundedSetting(parsed.volume, fallback.volume, 0, 1),
+      musicVolume: boundedSetting(parsed.musicVolume, fallback.musicVolume, 0, 1),
+      fpsCap: FPS_CAPS.includes(parsed.fpsCap ?? 0) ? parsed.fpsCap! : fallback.fpsCap,
     };
   } catch {
     return fallback;
@@ -117,6 +123,8 @@ let ambient: Ambient | null = null;
 let resetGameInput: (() => void) | null = null;
 let updateGameSensitivity: ((sensitivity: number) => void) | null = null;
 let updateGameVolume: ((volume: number) => void) | null = null;
+let applyGameQuality: ((quality: QualityLevel) => Promise<void>) | null = null;
+let activeQuality: QualityLevel | null = null;
 
 function showError(stage: string, error: unknown): void {
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
@@ -186,6 +194,7 @@ const hudSession: {
   getTorchCharge: () => 0,
 };
 let bakeSizeUsed = 0;
+const MATERIAL_LABELS: Record<string, string> = { wall: '墙纸', carpet: '地毯', ceiling: '吊顶', lamp: '灯罩' };
 
 function showLoading(stage: string, progress: number): void {
   const panel = document.getElementById('loading');
@@ -266,10 +275,28 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }
   sig.addEventListener('abort', () => timers.forEach((timer) => window.clearTimeout(timer)));
 
-  // ---- 首次（或画质变化）烘焙材质，带进度 ----
   let bakedLibrary: BakedLibrary | undefined;
   let renderer: WebGLRenderer | undefined;
   let glContext: WebGL2RenderingContext | undefined;
+  const initialQuality = settings.quality;
+
+  async function loadMaterials(device: WebGLRenderer, selected: QualityLevel): Promise<BakedLibrary> {
+    const size = Math.min(QUALITY_PRESETS[selected].textureSize, device.capabilities.maxTextureSize);
+    showLoading('准备材质…', 0);
+    const started = performance.now();
+    const result = await bakeLibrary({
+      renderer: device,
+      size,
+      signal: sig,
+      onProgress: (done, total, material) => {
+        showLoading(`正在准备${MATERIAL_LABELS[material] ?? material}（${done}/${total}）`, done / total);
+      },
+    });
+    lastBakeMs = Math.round(performance.now() - started);
+    bakeSizeUsed = size;
+    textureMemoryMB = estimateTextureMemory(result);
+    return result;
+  }
 
   try {
     glContext = canvas.getContext('webgl2', {
@@ -280,38 +307,21 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
     if (!glContext) throw new Error('当前设备不支持 WebGL 2');
 
-    renderer = new WebGLRenderer({ canvas, context: glContext });
-    const bakeSize = BAKE_SIZE[settings.quality];
-    showLoading('准备材质…', 0);
-
-    const started = performance.now();
-    bakedLibrary = await bakeLibrary({
-      renderer,
-      size: bakeSize,
-      onProgress: (done, total, label) => {
-        const names: Record<string, string> = {
-          wall: '墙纸', carpet: '地毯', ceiling: '天花板', lamp: '灯罩',
-        };
-        showLoading(`正在生成材质：${names[label] ?? label}（${done}/${total}）`, done / total);
-      },
-    });
-    const bakeMs = Math.round(performance.now() - started);
-    lastBakeMs = bakeMs;
-    bakeSizeUsed = bakeSize;
-    textureMemoryMB = estimateTextureMemory(bakedLibrary);
-    console.info(`[bake] ${bakeMs}ms, ${bakeSize}px, 贴图约 ${textureMemoryMB.toFixed(1)}MB`);
+    renderer = createRenderDevice(canvas, glContext);
+    bakedLibrary = await loadMaterials(renderer, initialQuality);
     showLoading('正在构建场景…', 1);
 
     initializedWorld = createWorld({
       canvas,
       grid,
-      quality: QUALITY_PRESETS[settings.quality],
+      quality: QUALITY_PRESETS[initialQuality],
       renderer,
       context: glContext,
       library: bakedLibrary,
       props: level.props,
     });
     initializedWorld.render(player, 0, 0, entity, 0);
+    activeQuality = initialQuality;
   } catch (error) {
     session.abort();
     if (initializedWorld) initializedWorld.dispose();
@@ -324,7 +334,48 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }
 
   const world = initializedWorld;
-
+  const device = renderer;
+  applyGameQuality = async (selected) => {
+    if (!device || selected === activeQuality || sig.aborted) return;
+    const previousQuality = activeQuality!;
+    const previous = bakedLibrary!;
+    const previousStats = [lastBakeMs, bakeSizeUsed, textureMemoryMB] as const;
+    let replacement: BakedLibrary | undefined;
+    try {
+      // Release old GPU allocations during the bake. Their decoded bitmaps remain
+      // available for recovery until the new pipeline completes its first render.
+      for (const material of Object.values(previous)) {
+        material.albedo.dispose();
+        material.normal.dispose();
+        material.roughness.dispose();
+      }
+      replacement = await loadMaterials(device, selected);
+      sig.throwIfAborted();
+      world.setQuality(QUALITY_PRESETS[selected], replacement);
+      world.render(player, yaw, pitch, entity, 0);
+      bakedLibrary = replacement;
+      replacement = undefined;
+      disposeBakedLibrary(previous);
+      activeQuality = selected;
+      updatePerformanceLabel();
+    } catch (error) {
+      if (replacement) disposeBakedLibrary(replacement);
+      if (sig.aborted) return;
+      [lastBakeMs, bakeSizeUsed, textureMemoryMB] = previousStats;
+      // Texture.dispose frees GPU storage. Increment the version before re-upload.
+      for (const material of Object.values(previous)) {
+        material.albedo.needsUpdate = true;
+        material.normal.needsUpdate = true;
+        material.roughness.needsUpdate = true;
+      }
+      world.setQuality(QUALITY_PRESETS[previousQuality], previous);
+      settings.quality = previousQuality;
+      syncSettingsUi();
+      saveSettings();
+      logError('画质切换', error);
+      notify('无法应用新画质，已恢复原档位', 'warn');
+    }
+  };
 
   // 进入游戏后连续校正几次尺寸，修「要切前后台才恢复比例」
   [0, 60, 200, 600].forEach((delay) => later(resize, delay));
@@ -365,7 +416,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           if (propState.get(def.id) === 'active') return false;
           setProp(def.id, 'active');
           quests.advance('level0-main', 'breakers');
-          ensureSfx().play('toggle');
+          audio.cue('switch');
           return true;
         }
 
@@ -379,7 +430,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           // 供电恢复会惊动实体
           entity.mode = 'investigate';
           entity.alert = Math.max(entity.alert, 0.6);
-          audio.impact();
+          audio.cue('power');
           return true;
         }
 
@@ -387,6 +438,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           if (!powered) return false;
           setProp(def.id, 'open');
           amb.door();
+          audio.cue('door');
           if (!cleared) {
             cleared = true;
             quests.complete('level0-main', 'escape');
@@ -398,6 +450,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const loot = remainingLoot.get(def.id) ?? def.loot ?? [];
         if (loot.length === 0) {
           setProp(def.id, 'open');
+          audio.cue('locker');
           notify('柜子是空的', 'warn');
           return true;
         }
@@ -419,7 +472,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           notify(`获得 ${gained.join('、')}`, 'good');
         }
 
-        if (def.kind === 'archive' && gained.length) archives.add(def.id);
+        if (gained.length) {
+          if (def.kind === 'archive') archives.add(def.id);
+          audio.cue(def.kind === 'archive' ? 'paper' : 'locker');
+        }
         return gained.length > 0;
       },
     };
@@ -539,6 +595,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     stack.count -= 1;
     if (stack.count === 0) inventory.slots[index] = null;
     torch.charge = Math.min(1, torch.charge + 0.5);
+    audio.cue('battery');
     refreshTorch();
     refreshHotbar();
     return true;
@@ -685,12 +742,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     }, 1500);
   }
 
-  const perf = document.getElementById('hudPerf');
   applyDebugUi();
   refreshStamina();
-  if (perf) {
-    perf.textContent = `烘焙 ${lastBakeMs}ms · ${bakeSizeUsed}px · 贴图 ${textureMemoryMB.toFixed(0)}MB`;
-  }
+  updatePerformanceLabel();
 
   const crouchButton = document.getElementById('btnCrouch');
   const runButton = document.getElementById('btnRun');
@@ -719,7 +773,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     runButton.classList.toggle('on', forceRun);
   }, { signal: sig });
   torchButton?.addEventListener('click', () => {
-    if (torch.charge > 0) setTorchOn(!torch.on);
+    if (torch.charge > 0) {
+      setTorchOn(!torch.on);
+      audio.cue('switch');
+    }
   }, { signal: sig });
 
   stopCurrent = stop;
@@ -738,15 +795,22 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   function resize(): void {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
-    if (w > 0 && h > 0) world.resize(w, h);
+    if (w > 0 && h > 0) {
+      world.resize(w, h);
+      updatePerformanceLabel();
+    }
   }
 
   function visibilityChanged(): void {
     if (document.hidden) {
       input.reset();
+      amb.stopWind();
+      audio.setPaused(true);
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
     } else if (raf === 0) {
+      amb.startWind();
+      audio.setPaused(false);
       last = performance.now();
       raf = requestAnimationFrame(loop);
     }
@@ -771,6 +835,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     resetGameInput = null;
     updateGameSensitivity = null;
     updateGameVolume = null;
+    applyGameQuality = null;
+    activeQuality = null;
     stopCurrent = null;
     running = false;
     hudSession.grid = null;
@@ -788,18 +854,18 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     showError('图形连接中断', new Error('WebGL 2 已断开，请重新加载以恢复画面。'));
   }
 
-  let lastRender = 0;
+  let nextRender = 0;
 
   function loop(now: number): void {
     raf = 0;
 
     // 帧率上限：不到间隔就跳过这一帧（仍保留 RAF 回调节奏）
     const minInterval = 1000 / Math.max(30, settings.fpsCap || 120);
-    if (now - lastRender < minInterval - 1) {
+    if (now < nextRender - 0.8) {
       raf = requestAnimationFrame(loop);
       return;
     }
-    lastRender = now;
+    nextRender = now - nextRender > minInterval ? now + minInterval : nextRender + minInterval;
 
     const frameTime = (now - last) / 1000;
     last = now;
@@ -858,12 +924,15 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         if (growlTimer <= 0) {
           const chasing = entity.mode === 'chase' || entity.mode === 'grab';
           const near = Math.hypot(entity.x - player.x, entity.z - player.z) < 16;
-          if (chasing) {
-            amb.growl(1);
-            growlTimer = 2.4 + Math.random() * 1.8;
-          } else if (near) {
-            amb.growl(0.4);
-            growlTimer = 7 + Math.random() * 6;
+          if (chasing || near) {
+            const angle = Math.atan2(entity.z - player.z, entity.x - player.x);
+            const pan = Math.sin(angle - yaw);
+            const wallsBetween = countWalls(activeGrid, player.x, player.z, entity.x, entity.z);
+            const strength = (chasing ? 1 : 0.63) / (1 + dist * 0.07);
+            const blocked = 0.54 ** wallsBetween;
+            amb.growl(strength * blocked);
+            audio.entityCue(pan, strength * blocked, wallsBetween > 0);
+            growlTimer = chasing ? 2.4 + Math.random() * 1.8 : 7 + Math.random() * 6;
           } else {
             growlTimer = 4;
           }
@@ -906,6 +975,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           speed: result.speed,
           stress,
           mode: entity.mode,
+          powered,
           crouching: player.crouching,
           onFootstep: (loudness) => amb.step(loudness),
         });
@@ -942,6 +1012,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   document.addEventListener('visibilitychange', visibilityChanged, { signal: sig });
   canvas.addEventListener('webglcontextlost', contextLost, { signal: sig });
   const wakeAudio = (): void => {
+    amb.startWind();
     void audio.start().catch(() => {});
   };
   canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
@@ -1245,6 +1316,29 @@ function openHudPanel(kind: HudPanel): void {
   }
 }
 
+const QUEST_FOLD_KEY = 'backrooms.hud.questFolded.v1';
+
+function bindQuestDisclosure(): void {
+  const panel = document.getElementById('questPanel')!;
+  const toggle = document.getElementById('btnQuestToggle')!;
+  const list = document.getElementById('questList')!;
+  let folded = false;
+  try { folded = localStorage.getItem(QUEST_FOLD_KEY) === 'true'; } catch { /* Session-only fallback. */ }
+
+  function update(): void {
+    panel.classList.toggle('folded', folded);
+    toggle.setAttribute('aria-expanded', String(!folded));
+    list.inert = folded;
+  }
+
+  toggle.addEventListener('click', () => {
+    folded = !folded;
+    update();
+    try { localStorage.setItem(QUEST_FOLD_KEY, String(folded)); } catch { /* Keep the session value. */ }
+  });
+  update();
+}
+
 function bindHudControls(): void {
   const bar = document.getElementById('sideBar')!;
   bar.addEventListener('click', (event) => {
@@ -1341,6 +1435,16 @@ function showScreen(id: ScreenName): void {
 function closeOverlay(): void {
   switch (currentScreen) {
     case 'settings':
+      if (running && applyGameQuality && settings.quality !== activeQuality) {
+        const switchQuality = applyGameQuality;
+        showScreen('loading');
+        void switchQuality(settings.quality).finally(() => {
+          if (currentScreen === 'loading' && running) showScreen('none');
+        });
+      } else {
+        showScreen(running ? 'none' : 'menu');
+      }
+      break;
     case 'hudPanel':
       showScreen(running ? 'none' : 'menu');
       break;
@@ -1753,11 +1857,17 @@ function refreshDebugReadout(): void {
   box.textContent =
     `FPS       ${fpsSample.toFixed(0)}\n` +
     `帧耗时    ${frameTimeMs.toFixed(1)} ms\n` +
-    `渲染      ${settings.quality} · ${bakeSizeUsed}px · 贴图 ${textureMemoryMB.toFixed(0)}MB\n` +
+    `渲染      ${activeQuality ?? settings.quality} · ${canvas.width}×${canvas.height}\n` +
+    `贴图      ${bakeSizeUsed}px · ${textureMemoryMB.toFixed(0)}MiB（估算）\n` +
     `烘焙      ${lastBakeMs}ms\n` +
     `HUD 模式  ${hudMode}\n` +
     `实体      ${entityDebugText}\n` +
     `—— 最近错误 ——\n${formatErrors(5)}`;
+}
+
+function updatePerformanceLabel(): void {
+  const perf = document.getElementById('hudPerf');
+  if (perf) perf.textContent = `${canvas.width}×${canvas.height} · 贴图 ${bakeSizeUsed}px · ${textureMemoryMB.toFixed(0)}MiB`;
 }
 
 let fpsSample = 0;
@@ -2035,6 +2145,7 @@ try {
   bindSaveScreens();
   bindLayoutEditorControls();
   bindHudControls();
+  bindQuestDisclosure();
   new ResizeObserver(() => {
     if (currentScreen === 'none') applyGameLayout();
   }).observe(hud);

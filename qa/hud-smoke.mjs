@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 
 const base = 'http://backrooms.test/';
@@ -14,15 +15,28 @@ const hidden = (page, selector) => page.locator(selector).waitFor({ state: 'hidd
 try {
   const page = await browser.newPage({ viewport: { width: 915, height: 412 }, hasTouch: true });
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  // The audit export contains the source code. Optional audio samples are absent.
+  page.on('pageerror', (error) => {
+    errors.push(error.message);
+    console.error(error.message);
+  });
+  page.on('console', (message) => {
+    if (/Shader Error|INVALID_OPERATION|着色器编译失败/.test(message.text())) {
+      errors.push(message.text());
+      console.error(message.text());
+    }
+  });
+  // Serve the actual production build, including any optional audio bundled with it.
   await page.route(`${base}**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
-    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript' }[path.split('.').at(-1)];
+    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg' }[path.split('.').at(-1)];
     if (!contentType) return route.fulfill({ status: 404, body: '' });
-    const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
-    return route.fulfill({ contentType, body });
+    try {
+      const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
+      return route.fulfill({ contentType, body });
+    } catch {
+      return route.fulfill({ status: 404, body: '' });
+    }
   });
   await page.goto(base);
   await page.locator('#menu [data-action="settings"]').tap();
@@ -51,6 +65,20 @@ try {
   await page.locator('#btnSaveFormOk').tap();
   await page.locator('#hud').waitFor({ state: 'visible', timeout: 60_000 });
   await hidden(page, '#loading');
+  console.log('✓ WebGL scene initialized');
+
+  const canvasSize = () => page.locator('#view').evaluate(({ width, height }) => [width, height]);
+  assert.deepEqual(await canvasSize(), [1199, 540]);
+  const toggle = page.locator('#btnQuestToggle');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  const expandedHeight = (await page.locator('#questPanel').boundingBox()).height;
+  await toggle.tap();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await page.waitForFunction((height) => document.querySelector('#questPanel').getBoundingClientRect().height < height - 16, expandedHeight);
+  assert.equal(await page.locator('#questList').evaluate((list) => list.inert), true);
+  await toggle.tap();
+  await page.waitForFunction((height) => document.querySelector('#questPanel').getBoundingClientRect().height >= height - 1, expandedHeight);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
 
   for (const [width, height] of [[915, 412], [800, 360], [667, 375], [568, 320], [640, 280], [1280, 720]]) {
     await page.setViewportSize({ width, height });
@@ -73,6 +101,7 @@ try {
     assert.deepEqual(issues, [], `${width} × ${height} HUD`);
   }
   await page.setViewportSize({ width: 915, height: 412 });
+  console.log('✓ Task disclosure and landscape layout');
 
   for (const mode of ['full', 'compact', 'immersive']) {
     await page.locator('#btnHudMode').tap();
@@ -100,6 +129,7 @@ try {
       await visible(page, '#hud');
     }
   }
+  console.log('✓ All HUD modes and panels');
   await page.locator('#btnRun').tap();
   await page.locator('#btnCrouch').tap();
   const beforeTorch = await page.locator('#btnTorch').getAttribute('aria-pressed');
@@ -129,7 +159,7 @@ try {
   await hidden(page, '#layoutEditor');
   await hidden(page, '#hudPanel');
   assert.equal(await page.evaluate(() => localStorage.getItem('backrooms.hudMode.v1')), 'immersive');
-  const cacheKey = 'v1:wall:512';
+  const cacheKey = 'v2:wall:512';
   await page.evaluate(async (key) => {
     const slots = JSON.parse(localStorage.getItem('backrooms.saves.v1'));
     const snapshot = slots[0].snapshot;
@@ -197,8 +227,54 @@ try {
   assert.equal(snapshot.torch.charge, 0.7);
   assert.deepEqual(snapshot.archives, ['archive-1']);
 
+  console.log('✓ Settings, cache recovery and old saves');
+  // The game stays in the same session while the two higher presets are baked.
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.locator('#menu [data-action="start"]').tap();
+  await page.locator('#saveList [data-save]').first().tap();
+  await page.locator('#btnContinue').tap();
+  await page.locator('#hud').waitFor({ state: 'visible', timeout: 60_000 });
+  await page.locator('#btnHudMode').tap();
+  await page.locator('#hudModePanel [data-mode="full"]').tap();
+  for (const [quality, expected] of [['medium', [1280, 720]], ['high', [1920, 1080]], ['low', [960, 540]]]) {
+    await page.locator('#btnSettings').tap();
+    await page.locator('#settingsNav [data-tab="video"]').tap();
+    await page.locator(`#qualityGroup [data-quality="${quality}"]`).tap();
+    await page.locator('#btnCloseSettings2').tap();
+    console.log(`Applying ${quality}`);
+    await page.waitForFunction(([width, height]) => {
+      const canvas = document.querySelector('#view');
+      return !document.querySelector('#hud').classList.contains('hidden') &&
+        canvas.width === width && canvas.height === height;
+    }, expected, { timeout: 90_000 }).catch(async (error) => {
+      const details = await page.evaluate(() => ({
+        fail: document.getElementById('err')?.textContent,
+        stage: document.getElementById('loadingStage')?.textContent,
+        notice: document.getElementById('notice')?.textContent,
+        canvas: [document.querySelector('#view').width, document.querySelector('#view').height],
+        visible: ['hud', 'settings', 'loading', 'menu'].filter((id) => !document.getElementById(id)?.classList.contains('hidden')),
+        errors: Object.entries(localStorage).filter(([key]) => key.includes('error')),
+      }));
+      console.error(details);
+      throw error;
+    });
+    assert.deepEqual(await canvasSize(), expected);
+    console.log(`✓ ${quality}: ${expected.join(' × ')}`);
+    assert.equal(await page.locator('#btnTorch').getAttribute('aria-pressed'), 'false');
+    assert.match(await page.locator('#questList').innerText(), /找到出口/);
+    if (quality === 'high') {
+      await page.locator('#btnTorch').tap();
+      assert.equal(await page.locator('#btnTorch').getAttribute('aria-pressed'), 'true');
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      if (process.env.BACKROOMS_CAPTURE) {
+        await hidden(page, '#levelCard');
+        await page.screenshot({ path: join(process.env.BACKROOMS_CAPTURE, 'Backrooms-quality-high-preview.png') });
+      }
+      await page.locator('#btnTorch').tap();
+    }
+  }
   assert.deepEqual(errors, []);
-  console.log('HUD smoke test passed across 6 landscape sizes, 3 modes, menu, editor, overlays, corrupted cache recovery and save migration.');
+  console.log('HUD smoke test passed across 6 landscape sizes, 3 modes, menu, editor, overlays, corrupted cache recovery, save migration, quest disclosure, and live 540P/720P/1080P switching.');
 } finally {
   await browser.close();
 }

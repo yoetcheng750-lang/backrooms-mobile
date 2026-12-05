@@ -31,6 +31,7 @@ const WIND_SOURCES = ['audio/world/wind-1.ogg', 'audio/world/wind-2.ogg'];
 interface Pool {
   clips: HTMLAudioElement[];
   next: number;
+  base: number;
 }
 
 function makePool(sources: readonly string[], volume: number, loop = false): Pool {
@@ -41,7 +42,7 @@ function makePool(sources: readonly string[], volume: number, loop = false): Poo
     audio.loop = loop;
     return audio;
   });
-  return { clips, next: 0 };
+  return { clips, next: 0, base: volume };
 }
 
 export interface Ambient {
@@ -97,46 +98,46 @@ export function createAmbient(initialVolume = 1): Ambient {
     pool.next += 1;
 
     // 每次播放前重设音量，避免被上一条的临时调整影响
-    clip.volume = Math.min(1, clip.dataset.base ? Number(clip.dataset.base) : clip.volume);
+    clip.volume = Math.max(0, Math.min(1, pool.base * master * gain));
 
     try {
       clip.currentTime = 0;
     } catch {
       /* 还没加载好 */
     }
-    clip.volume = Math.min(1, clip.volume * gain);
     void clip.play().catch(() => {});
   };
 
   applyVolume();
 
-  let windPlaying = false;
+  let wind: HTMLAudioElement | null = null;
 
   return {
-    playSample(name: SampleName) {
-      play(pools[name]);
+    playSample(name: SampleName, gain = 1) {
+      play(pools[name], gain);
     },
     startWind() {
-      if (!unlocked || windPlaying) return;
+      if (!unlocked || wind) return;
       const clip = pools.wind.clips[Math.floor(Math.random() * pools.wind.clips.length)]!;
+      wind = clip;
       clip.volume = BASE_VOLUME.wind * master;
-      void clip.play().then(() => {
-        windPlaying = true;
-      }).catch(() => {});
+      void clip.play().catch(() => {
+        if (wind === clip) wind = null;
+      });
     },
     stopWind() {
       for (const clip of pools.wind.clips) {
         clip.pause();
         clip.currentTime = 0;
       }
-      windPlaying = false;
+      wind = null;
     },
     setVolume(volume: number) {
       master = Math.max(0, Math.min(1, volume));
       applyVolume();
     },
     growl(intensity: number) {
-      const gain = Math.max(0.15, Math.min(1, intensity));
+      const gain = Math.max(0, Math.min(1, intensity));
       play(pools.growl, gain);
     },
     door() {
@@ -147,6 +148,8 @@ export function createAmbient(initialVolume = 1): Ambient {
       play(pools.step, gain);
     },
     dispose() {
+      window.removeEventListener('pointerdown', unlock, true);
+      wind = null;
       for (const pool of Object.values(pools)) {
         for (const clip of pool.clips) {
           clip.pause();

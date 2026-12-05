@@ -148,9 +148,9 @@
             <div class="ui-row">
               <span class="ui-row__label">画质预设</span>
               <div class="ui-seg" id="qualityGroup">
-                <button type="button" data-quality="low">低</button>
-                <button type="button" data-quality="medium">中</button>
-                <button type="button" data-quality="high">高</button>
+                <button type="button" data-quality="low">低 · 阴影</button>
+                <button type="button" data-quality="medium">中 · 720P</button>
+                <button type="button" data-quality="high">高 · 1080P</button>
               </div>
             </div>
             <div class="ui-row">
@@ -162,7 +162,7 @@
                 <button type="button" data-fps="120">120</button>
               </div>
             </div>
-            <p class="ui-row__note">高级渲染选项（阴影、体积光、环境遮蔽）将在画质升级版本开放。</p>
+            <p class="ui-row__note">局内关闭设置后生效。高档包含实时手电阴影和 2K 墙纸、地毯。</p>
           </div>
 
           <!-- 音频 -->
@@ -302,12 +302,13 @@
 
       <!-- 左中：任务 -->
       <section class="hud-quest" id="questPanel">
-        <header>
+        <button type="button" class="quest-toggle" id="btnQuestToggle" aria-controls="questList" aria-expanded="true">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/></svg>
           <span>当前任务</span>
           <b id="questCount">(0/3)</b>
-        </header>
-        <ul id="questList"></ul>
+          <svg class="quest-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+        </button>
+        <div class="quest-list-frame"><ul id="questList"></ul></div>
       </section>
 
       <div class="hud-quest--mini" id="questMini"></div>

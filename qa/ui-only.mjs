@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 
 const base = 'http://backrooms.test/';
 const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
   args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 
@@ -33,6 +34,13 @@ try {
     }
   });
 
+  await page.addInitScript(() => {
+    const nativeContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') return null;
+      return nativeContext.call(this, type, ...args);
+    };
+  });
   await page.goto(base);
 
   // 1. 设置：打开 → 分类切换 → 关闭
@@ -87,20 +95,13 @@ try {
   assert.ok(totalLevels >= 6, `地图卡片应至少 6 张，实际 ${totalLevels}`);
   console.log(`✓ 地图选择：${totalLevels} 张卡片，只有 ${enabledLevels} 张可点`);
 
-  // 7. 创建存档后进入（本环境无 WebGL，允许报错但不能静默卡死）
+  // Force the no-WebGL path regardless of GPU and shader bake time on the test runner.
   await page.locator('#saveName').fill('UI smoke');
   await page.locator('#btnSaveFormOk').tap();
-  await page.waitForTimeout(2500);
-  const state = await page.evaluate(() => ({
-    err: document.getElementById('err')?.textContent?.trim() ?? '',
-    hud: document.getElementById('hud')?.className ?? '',
-  }));
-  if (state.err) {
-    console.log(`✓ 无 WebGL 时给出明确错误：${state.err.slice(0, 40)}`);
-  } else {
-    assert.ok(!state.hud.includes('hidden'), 'HUD 应该可见');
-    console.log('✓ 进入游戏后 HUD 可见');
-  }
+  await page.waitForFunction(() => document.querySelector('#err')?.textContent?.includes('WebGL 2'));
+  await hidden(page, '#loading');
+  await visible(page, '#menu');
+  console.log('✓ 无 WebGL 时返回菜单并显示错误');
 
   assert.deepEqual(errors, [], `页面报错：${errors.join(' | ')}`);
   console.log('\n全部通过');

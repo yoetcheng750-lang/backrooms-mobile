@@ -1,4 +1,5 @@
 import {
+  ACESFilmicToneMapping,
   Fog,
   Mesh,
   MeshLambertMaterial,
@@ -6,11 +7,12 @@ import {
   PlaneGeometry,
   PointLight,
   Scene,
-  WebGLRenderer,
   AmbientLight,
 } from 'three';
 import { makeWallTexture, makeCarpetTexture, makeCeilingTexture } from './textures';
-import { createPostFX, type PostFX } from './post';
+import { createPostFX } from './post';
+import { createRenderDevice } from './device';
+import { renderSize } from './quality';
 
 /**
  * 主菜单背景：对着一面发黄的旧墙，镜头有轻微手持感地缓慢漂移。
@@ -32,13 +34,14 @@ export function createMenuScene(canvas: HTMLCanvasElement): MenuScene {
     throw new Error('主菜单需要 WebGL 2');
   }
 
-  const renderer = new WebGLRenderer({ canvas, context });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  const renderer = createRenderDevice(canvas, context);
+  renderer.setPixelRatio(1);
+  renderer.toneMapping = ACESFilmicToneMapping;
+  const limit = Math.min(renderer.capabilities.maxTextureSize, context.getParameter(context.MAX_RENDERBUFFER_SIZE));
   renderer.setClearColor(0x0a0805, 1);
 
   const width = canvas.clientWidth || window.innerWidth || 640;
   const height = canvas.clientHeight || window.innerHeight || 360;
-  renderer.setSize(width, height, false);
 
   const scene = new Scene();
   scene.fog = new Fog(0x1a1308, 1.2, 7.5);
@@ -46,7 +49,16 @@ export function createMenuScene(canvas: HTMLCanvasElement): MenuScene {
   const camera = new PerspectiveCamera(58, width / Math.max(1, height), 0.05, 30);
   camera.rotation.order = 'YXZ';
 
-  const post: PostFX = createPostFX(width, height);
+  const post = createPostFX(renderer);
+  function resize(w: number, h: number): void {
+    if (!(w > 0) || !(h > 0)) return;
+    const size = renderSize(w, h, 540, limit);
+    if (canvas.width !== size.width || canvas.height !== size.height) renderer.setSize(size.width, size.height, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    post.configure(size.width, size.height, false, 0.20);
+  }
+  resize(width, height);
 
   // ---- 贴图 ----
   const wallTex = makeWallTexture();
@@ -123,17 +135,9 @@ export function createMenuScene(canvas: HTMLCanvasElement): MenuScene {
       lamp1.intensity = 22 * flicker;
       lamp2.intensity = 14 * (0.7 + 0.3 * Math.sin(elapsed * 2.3 + 1.2));
 
-      post.setFlicker(0.9 + 0.1 * flicker);
-      post.setStress(0.12);
-      post.render(renderer, scene, camera, dt);
+      post.render(scene, camera, 0.9 + 0.1 * flicker, 0.12);
     },
-    resize(w: number, h: number) {
-      if (!(w > 0) || !(h > 0)) return;
-      renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      post.setSize(w, h);
-    },
+    resize,
     dispose() {
       floor.geometry.dispose();
       ceiling.geometry.dispose();
