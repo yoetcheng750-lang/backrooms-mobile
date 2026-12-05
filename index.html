@@ -104,10 +104,20 @@
 
   <div id="loading" class="hidden">
     <div class="loading-box">
-      <p id="loadingText">正在烘焙材质…</p>
-      <div class="loading-track"><div id="loadingBar"></div></div>
-      <p class="loading-hint">首次进入需要生成贴图，之后会读缓存</p>
+      <div class="spinner"></div>
+      <p id="loadingText">正在加载游戏资源并渲染游戏资源，时间可能稍微有点久，请耐心等待。</p>
+      <div class="loading-row">
+        <div class="loading-track"><div id="loadingBar"></div></div>
+        <span id="loadingPct">0%</span>
+      </div>
+      <p class="loading-hint" id="loadingStage">准备中…</p>
     </div>
+  </div>
+
+  <div id="levelCard" class="hidden">
+    <p class="level-tag">LEVEL</p>
+    <p class="level-num">0</p>
+    <p class="level-name">THE LOBBY</p>
   </div>
 
   <div id="deathFlash"></div>

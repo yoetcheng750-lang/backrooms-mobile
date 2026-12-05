@@ -85,8 +85,7 @@ let stopCurrent: (() => void) | null = null;
 let menuScene: MenuScene | null = null;
 let menuRaf = 0;
 let music: MusicPlayer | null = null;
-let bgm: MusicPlayer | null = null;
-const BGM_TRACKS = ['bgm-complex', 'bgm-retrieval', 'bgm-decay', 'bgm-awakened', 'bgm-staysafe'];
+
 let sfx: Sfx | null = null;
 /** 局内打开设置时暂停主循环 */
 let paused = false;
@@ -142,13 +141,15 @@ let textureMemoryMB = 0;
 let lastBakeMs = 0;
 let bakeSizeUsed = 0;
 
-function showLoading(text: string, progress: number): void {
+function showLoading(stage: string, progress: number): void {
   const panel = document.getElementById('loading');
-  const label = document.getElementById('loadingText');
+  const stageLabel = document.getElementById('loadingStage');
+  const pct = document.getElementById('loadingPct');
   const bar = document.getElementById('loadingBar');
   if (!panel) return;
   panel.classList.remove('hidden');
-  if (label) label.textContent = text;
+  if (stageLabel) stageLabel.textContent = stage;
+  if (pct) pct.textContent = `${Math.round(progress * 100)}%`;
   if (bar) bar.style.width = `${Math.round(progress * 100)}%`;
 }
 
@@ -187,14 +188,17 @@ async function begin(): Promise<void> {
 
     renderer = new WebGLRenderer({ canvas, context: glContext });
     const bakeSize = BAKE_SIZE[settings.quality];
-    showLoading('正在烘焙材质…', 0);
+    showLoading('准备材质…', 0);
 
     const started = performance.now();
     bakedLibrary = await bakeLibrary({
       renderer,
       size: bakeSize,
       onProgress: (done, total, label) => {
-        showLoading(`正在烘焙材质 · ${label}`, done / total);
+        const names: Record<string, string> = {
+          wall: '墙纸', carpet: '地毯', ceiling: '天花板', lamp: '灯罩',
+        };
+        showLoading(`正在生成材质：${names[label] ?? label}（${done}/${total}）`, done / total);
       },
     });
     const bakeMs = Math.round(performance.now() - started);
@@ -226,15 +230,20 @@ async function begin(): Promise<void> {
   void renderer;
   const input = createInput(canvas, { sensitivity: settings.sensitivity });
   const audio = createAudio({ volume: settings.volume });
-
-  // 游戏内氛围 BGM：随机挑一首，音量压得很低
-  const track = BGM_TRACKS[Math.floor(Math.random() * BGM_TRACKS.length)]!;
-  bgm = createMusic(`music/${track}.ogg`, Math.min(0.3, settings.volume * 0.4), 0);
-  bgm.setActive(true);
-  bgm.play();
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
   });
+
+  // 进场：先黑屏淡入「LEVEL 0」，2.4 秒后淡出
+  const levelCard = document.getElementById('levelCard');
+  if (levelCard) {
+    levelCard.classList.remove('hidden');
+    requestAnimationFrame(() => levelCard.classList.add('show'));
+    window.setTimeout(() => {
+      levelCard.classList.remove('show');
+      window.setTimeout(() => levelCard.classList.add('hidden'), 900);
+    }, 2400);
+  }
 
   hud.classList.remove('hidden');
   const perf = document.getElementById('hudPerf');
@@ -284,9 +293,6 @@ async function begin(): Promise<void> {
   }
 
   function stop(): void {
-    bgm?.setActive(false);
-    bgm?.dispose();
-    bgm = null;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     window.removeEventListener('resize', resize);
@@ -431,13 +437,13 @@ function stopMenuScene(): void {
 
 function ensureMusic(): MusicPlayer {
   if (!music) {
-    music = createMusic('music/menu.ogg', Math.min(0.5, settings.volume * 0.6));
+    music = createMusic('music/menu.ogg', 1);
   }
   return music;
 }
 
 function ensureSfx(): Sfx {
-  if (!sfx) sfx = createSfx(settings.volume);
+  if (!sfx) sfx = createSfx(Math.max(0.6, settings.volume));
   return sfx;
 }
 

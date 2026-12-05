@@ -16,7 +16,7 @@ import {
 import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import type { BakedLibrary } from './bakeTextures';
-import { createHound } from './hound';
+import { createBacteria } from './bacteria';
 import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
 import { createPostFX, type PostFX } from './post';
 
@@ -290,11 +290,11 @@ export function createWorld(init: WorldInit): WorldRender {
     }
   }
 
-  // ---- 实体：Hound（四足，会追人） ----
-  const hound = createHound();
-  const entityGroup = hound.group;
+  // ---- 实体：Bacteria（瘦长人形，会追人） ----
+  const entityModel = createBacteria();
+  const entityGroup = entityModel.group;
   entityGroup.visible = false;
-  entityGroup.scale.setScalar(1.15);
+  entityGroup.scale.setScalar(1.05);
   scene.add(entityGroup);
 
   let elapsed = 0;
@@ -344,7 +344,7 @@ export function createWorld(init: WorldInit): WorldRender {
         const chasing = entity.mode === 'chase' || entity.mode === 'grab';
         // 玩家离得越远，它跑得越快（视觉上步频跟上）
         const speed = chasing ? 5.4 : 1.4;
-        hound.update(dt, speed, chasing);
+        entityModel.update(dt, speed, chasing);
       }
 
       const dx = entity.x - state.x;
@@ -394,7 +394,7 @@ export function createWorld(init: WorldInit): WorldRender {
       tubeGeo.dispose();
       tubeMat.dispose();
       tubes.dispose();
-      hound.dispose();
+      entityModel.dispose();
       post.dispose();
       renderer.dispose();
     },

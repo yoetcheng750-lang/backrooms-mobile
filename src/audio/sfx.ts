@@ -11,9 +11,9 @@ const SOURCES: Record<SfxName, string> = {
 };
 
 const VOLUME: Record<SfxName, number> = {
-  click: 0.5,
-  hover: 0.22,
-  toggle: 0.4,
+  click: 0.95,
+  hover: 0.55,
+  toggle: 0.85,
 };
 
 /** 每个音效保留几个实例轮换，避免连续点击时被截断 */
@@ -25,7 +25,7 @@ export interface Sfx {
   dispose(): void;
 }
 
-export function createSfx(masterVolume = 0.8): Sfx {
+export function createSfx(masterVolume = 1): Sfx {
   const pools = new Map<SfxName, HTMLAudioElement[]>();
   const cursor = new Map<SfxName, number>();
   let volume = masterVolume;
