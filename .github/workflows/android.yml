@@ -46,10 +46,13 @@ jobs:
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
           SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
-          echo "sdkmanager=$SDKMANAGER"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "找不到 sdkmanager，交给 Gradle 自动下载 SDK 组件"
+            exit 0
+          fi
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37" > /dev/null 2>&1 || echo "android-37 预装失败，交给 Gradle 自动下载"
-          "$SDKMANAGER" --list_installed 2>/dev/null | head -20 || true
+          "$SDKMANAGER" "platforms;android-37" > /dev/null 2>&1 || echo "platform 37 预装失败，交给 Gradle"
+          "$SDKMANAGER" "build-tools;36.0.0" > /dev/null 2>&1 || echo "build-tools 36 预装失败，交给 Gradle"
 
       - name: 编译 Debug APK
         working-directory: android

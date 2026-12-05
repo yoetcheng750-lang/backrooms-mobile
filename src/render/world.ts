@@ -52,11 +52,27 @@ function isFloor(grid: MazeGrid, gx: number, gy: number): boolean {
 }
 
 export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRender {
-  const renderer = new WebGLRenderer({
-    canvas,
+  const context = canvas.getContext('webgl2', {
+    alpha: false,
     antialias: false,
     powerPreference: 'high-performance',
   });
+  if (!context) {
+    throw new Error('当前环境无法启用 WebGL 2。请更新 Android System WebView 或用最新版 Chrome 打开游戏。');
+  }
+
+  const renderer = new WebGLRenderer({
+    canvas,
+    context,
+  });
+  renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+    const details = [
+      gl.getProgramInfoLog(program),
+      gl.getShaderInfoLog(vertex),
+      gl.getShaderInfoLog(fragment),
+    ].filter(Boolean).join('\n');
+    throw new Error(`WebGL 着色器编译失败。\n${details}`);
+  };
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setClearColor(0x0a0805, 1);
 
@@ -108,11 +124,8 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
   const tile = new PlaneGeometry(CELL_SIZE_METERS, CELL_SIZE_METERS);
   const floors = new InstancedMesh(tile, floorMat, floorCount);
   const ceilings = new InstancedMesh(tile, ceilMat, floorCount);
-  const walls = new InstancedMesh(
-    new PlaneGeometry(CELL_SIZE_METERS, WALL_HEIGHT),
-    wallMat,
-    Math.max(1, wallCount),
-  );
+  const wallTile = new PlaneGeometry(CELL_SIZE_METERS, WALL_HEIGHT);
+  const walls = new InstancedMesh(wallTile, wallMat, wallCount);
 
   const dummy = new Object3D();
   let fi = 0;
@@ -166,7 +179,7 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
   scene.add(floors, ceilings, walls);
 
   // ---- 灯光 ----
-  const ambient = new AmbientLight(0x3a2f18, 1.15);
+  const ambient = new AmbientLight(0xdbc78e, 0.8);
   scene.add(ambient);
 
   const lights: PointLight[] = [];
@@ -201,7 +214,7 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
       }
       const lamp = lamps[index]!;
       light.position.set(lamp.x, WALL_HEIGHT - 0.2, lamp.z);
-      let intensity = 9;
+      let intensity = 18;
       if (lamp.flicker) {
         const pulse = Math.sin(elapsed * 9 + lamp.x * 0.7) * 0.5 + 0.5;
         intensity *= pulse > 0.62 ? 1 : 0.04;
@@ -265,7 +278,7 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
 
       post.setFlicker(flickerValue * breathing * stressDarken);
       post.setStress(stress);
-      post.render(renderer, scene, camera);
+      post.render(renderer, scene, camera, dt);
     },
     resize(w: number, h: number) {
       renderer.setSize(w, h, false);
@@ -275,6 +288,7 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
     },
     dispose() {
       tile.dispose();
+      wallTile.dispose();
       floors.dispose();
       ceilings.dispose();
       walls.dispose();

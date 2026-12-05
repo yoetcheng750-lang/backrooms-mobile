@@ -121,18 +121,20 @@ export function createAudio(): AudioRig {
     },
 
     async start() {
-      if (running) return;
+      if (ctx) return;
       const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return;
-      ctx = new Ctor();
-      await ctx.resume();
-      noise = makeNoise(ctx);
+      const context = new Ctor();
+      ctx = context;
+      await context.resume();
+      if (ctx !== context) return;
+      noise = makeNoise(context);
 
-      master = ctx.createGain();
+      master = context.createGain();
       master.gain.value = 0.9;
-      master.connect(ctx.destination);
+      master.connect(context.destination);
 
-      humGain = startHum(ctx, master);
+      humGain = startHum(context, master);
       running = true;
     },
 
@@ -188,7 +190,9 @@ export function createAudio(): AudioRig {
       running = false;
       humGain = null;
       master = null;
-      void ctx?.close();
+      if (ctx && ctx.state !== 'closed') {
+        void ctx.close().catch(() => {});
+      }
       ctx = null;
     },
   };

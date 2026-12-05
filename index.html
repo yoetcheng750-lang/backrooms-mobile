@@ -22,6 +22,20 @@
 
   <pre id="err" aria-live="polite"></pre>
 
+  <script>
+    (() => {
+      const tip = document.getElementById('bootTip');
+      if (location.protocol === 'file:') {
+        tip.textContent = '请在项目目录运行 npm run dev，再从浏览器打开终端给出的地址。';
+        return;
+      }
+      window.addEventListener('error', (event) => {
+        if (event.target instanceof HTMLScriptElement && event.target.type === 'module') {
+          tip.textContent = '游戏脚本加载失败。请重新加载，或检查部署是否包含完整的 dist 目录。';
+        }
+      }, true);
+    })();
+  </script>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

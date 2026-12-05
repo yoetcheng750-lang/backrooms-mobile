@@ -5,7 +5,7 @@ import {
   Scene,
   ShaderMaterial,
   WebGLRenderTarget,
-  type Texture,
+  type Camera,
   type WebGLRenderer,
 } from 'three';
 
@@ -67,7 +67,7 @@ void main() {
   col *= 1.0 - step(0.9975, blot) * 0.35;
 
   // 暗角
-  float vig = smoothstep(0.85, 0.15, r2 * uVignette * 3.2);
+  float vig = 1.0 - smoothstep(0.15, 0.85, r2 * uVignette * 3.2);
   col *= mix(0.55, 1.0, vig);
 
   // 后室偏黄绿，压一点蓝
@@ -78,11 +78,12 @@ void main() {
   col *= 1.0 - 0.03 * step(0.5, fract(uv.y * uResolution.y * 0.5));
 
   gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
 }
 `;
 
 export interface PostFX {
-  render(renderer: WebGLRenderer, scene: Scene, camera: OrthographicCamera | object): void;
+  render(renderer: WebGLRenderer, scene: Scene, camera: Camera, dt: number): void;
   setSize(width: number, height: number): void;
   setFlicker(value: number): void;
   setStress(value: number): void;
@@ -99,12 +100,12 @@ export function createPostFX(width: number, height: number): PostFX {
     vertexShader,
     fragmentShader,
     uniforms: {
-      tDiffuse: { value: target.texture as Texture },
+      tDiffuse: { value: target.texture },
       uResolution: { value: [width, height] },
       uTime: { value: 0 },
       uFlicker: { value: 1 },
       uStress: { value: 0 },
-      uGrain: { value: 0.11 },
+      uGrain: { value: 0.026 },
       uVignette: { value: 1 },
       uAberration: { value: 0.006 },
     },
@@ -122,13 +123,12 @@ export function createPostFX(width: number, height: number): PostFX {
   let elapsed = 0;
 
   return {
-    render(renderer, scene, camera) {
-      elapsed += 0.016;
+    render(renderer, scene, camera, dt) {
+      elapsed += dt;
       material.uniforms.uTime!.value = elapsed;
-      const cam = camera as never;
       renderer.setRenderTarget(target);
       renderer.clear();
-      renderer.render(scene, cam);
+      renderer.render(scene, camera);
       renderer.setRenderTarget(null);
       renderer.render(postScene, postCamera);
     },

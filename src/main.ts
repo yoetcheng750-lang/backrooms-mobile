@@ -1,57 +1,53 @@
 import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
-import { createEntity, stepEntity, type EntityState } from './logic/entity';
+import { createEntity, stepEntity } from './logic/entity';
 import { CELL_SIZE_METERS, generate, type GridPoint, type MazeGrid } from './logic/maze';
-import { createPlayer, stepPlayer, worldToCell, type PlayerState } from './logic/player';
+import { createPlayer, stepPlayer, worldToCell } from './logic/player';
 import { createWorld, type WorldRender } from './render/world';
 
-/** 出任何运行时错误都直接显示在页面上，避免白屏没法查 */
-function showFatal(message: string): void {
-  const el = document.getElementById('err');
-  if (!el) return;
-  el.textContent += `${message}\n`;
-  el.classList.add('show');
-}
-
-window.addEventListener('error', (event) => {
-  showFatal(`${event.message} @ ${event.filename}:${event.lineno}:${event.colno}`);
-});
-window.addEventListener('unhandledrejection', (event) => {
-  showFatal(`Promise: ${String(event.reason)}`);
-});
-
 const params = new URLSearchParams(location.search);
-const SEED = Number(params.get('seed') ?? 20261205) | 0;
-const MAP_W = Number(params.get('w') ?? 44) | 0;
-const MAP_H = Number(params.get('h') ?? 58) | 0;
+const SEED = readInteger('seed', 20261205);
+// 场景按整图提交实例，限制尺寸以保住最差情况下的三角面预算。
+const MAP_W = readInteger('w', 44, 16, 80);
+const MAP_H = readInteger('h', 58, 16, 80);
 
-const canvas = document.getElementById('view') as HTMLCanvasElement;
-const boot = document.getElementById('boot')!;
-const tip = document.getElementById('bootTip')!;
-const meta = document.getElementById('meta')!;
-const btn = document.getElementById('btnEnter') as HTMLButtonElement;
-
-let grid: MazeGrid | null = null;
-let world: WorldRender | null = null;
-let player: PlayerState | null = null;
-let entity: EntityState | null = null;
-let input: ReturnType<typeof createInput> | null = null;
-let audio: ReturnType<typeof createAudio> | null = null;
-
-let yaw = 0;
-let raf = 0;
-let last = 0;
-let fpsAcc = 0;
-let fpsFrames = 0;
-let fps = 0;
-let caught = false;
-
-function resize(): void {
-  if (!world) return;
-  world.resize(canvas.clientWidth, canvas.clientHeight);
+function readInteger(
+  key: string,
+  fallback: number,
+  min = Number.MIN_SAFE_INTEGER,
+  max = Number.MAX_SAFE_INTEGER,
+): number {
+  const raw = params.get(key)?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= min && value <= max ? value : fallback;
 }
 
-/** 找一个离出生点 8~22 格的可通行格，把实体丢过去 */
+const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
+const boot = document.querySelector('#boot')!;
+const title = boot.querySelector('h1')!;
+const tip = document.querySelector('#bootTip')!;
+const meta = document.querySelector('#meta')!;
+const btn = document.querySelector<HTMLButtonElement>('#btnEnter')!;
+const errorBox = document.querySelector('#err')!;
+
+function showMenu(heading: string, description: string, button: string): void {
+  boot.classList.remove('hidden');
+  title.textContent = heading;
+  tip.textContent = description;
+  meta.textContent = `seed=${SEED}`;
+  btn.textContent = button;
+  btn.disabled = false;
+  btn.onclick = () => location.reload();
+}
+
+function showError(stage: string, error: unknown): void {
+  showMenu(stage, '可重新加载游戏。若问题持续，请记录下方错误。', '重新加载');
+  errorBox.textContent = error instanceof Error ? error.message : String(error);
+  errorBox.classList.add('show');
+}
+
+/** 找一个离出生点至少 8 格的可通行格。 */
 function pickEntitySpawn(map: MazeGrid): GridPoint {
   const spawn = map.spawn;
   for (let ring = 8; ring <= 24; ring += 1) {
@@ -66,108 +62,122 @@ function pickEntitySpawn(map: MazeGrid): GridPoint {
   return { x: 1, y: 1 };
 }
 
-function gameOver(): void {
-  if (caught) return;
-  caught = true;
-  if (raf) cancelAnimationFrame(raf);
-  raf = 0;
-
-  boot.classList.remove('hidden');
-  boot.querySelector('h1')!.textContent = '它找到你了';
-  tip.textContent = '你在这层待了 ' + Math.floor(performance.now() / 1000) + ' 秒。';
-  meta.textContent = `seed=${SEED}`;
-  btn.textContent = '再来';
-  btn.disabled = false;
-  btn.onclick = () => location.reload();
-}
-
-function start(): void {
-  if (!grid) return;
-
+function start(grid: MazeGrid): void {
   btn.disabled = true;
   btn.textContent = '…';
+
+  const player = createPlayer(grid);
+  const entity = createEntity(grid, pickEntitySpawn(grid), SEED);
+  let initializedWorld: WorldRender | undefined;
+
+  try {
+    initializedWorld = createWorld(canvas, grid);
+    initializedWorld.render(player, 0, entity, 0);
+  } catch (error) {
+    initializedWorld?.dispose();
+    showError('场景启动失败', error);
+    return;
+  }
+
+  const world = initializedWorld;
+  const input = createInput(canvas);
+  const audio = createAudio();
+  void audio.start().catch((error: unknown) => {
+    console.warn('音频启动失败，本次将静音运行。', error);
+  });
   boot.classList.add('hidden');
 
-  const t0 = performance.now();
-  world = createWorld(canvas, grid);
-  const buildMs = performance.now() - t0;
+  const startedAt = performance.now();
+  let last = startedAt;
+  let raf = 0;
+  let yaw = 0;
+  let hudElapsed = 0;
+  let hudFrames = 0;
 
-  player = createPlayer(grid);
-  entity = createEntity(grid, pickEntitySpawn(grid), SEED);
-  yaw = 0;
-  caught = false;
+  function resize(): void {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (w > 0 && h > 0) world.resize(w, h);
+  }
 
-  input = createInput(canvas);
-  audio = createAudio();
-  void audio.start();
-
-  resize();
-  window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', resize);
-
-  last = performance.now();
-  let hudTimer = 0;
-
-  const loop = (now: number): void => {
-    raf = requestAnimationFrame(loop);
-    if (!world || !player || !grid || !entity || !input) return;
-
-    const dt = Math.min((now - last) / 1000, 0.1);
-    last = now;
-    if (!(dt > 0)) return;
-
-    yaw += input.takeYaw();
-
-    const move = {
-      forward: input.state.forward,
-      strafe: input.state.strafe,
-      yaw,
-      sprint: input.state.sprint,
-    };
-    const result = stepPlayer(grid, player, move, dt);
-
-    // 跑动响、走路轻、站着没声
-    const loudness = result.speed < 0.3 ? 0 : Math.min(1, result.speed / 3.2);
-    const info = stepEntity(grid, entity, player, loudness, dt);
-
-    const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
-    const stress = Math.max(0, Math.min(1, 1 - dist / 22));
-
-    world.render(player, yaw, { x: entity.x, z: entity.z, yaw: entity.yaw, mode: entity.mode }, dt);
-    audio?.update(dt, { speed: result.speed, stress, mode: entity.mode });
-
-    if (info.grabbed) {
-      gameOver();
-      return;
-    }
-
-    fpsAcc += dt;
-    fpsFrames += 1;
-    hudTimer += dt;
-    if (hudTimer >= 0.4) {
-      fps = fpsFrames / fpsAcc;
-      fpsAcc = 0;
-      fpsFrames = 0;
-      hudTimer = 0;
-      const cell = worldToCell(player.x, player.z);
-      meta.textContent =
-        `${fps.toFixed(0)} fps · 格子 ${cell.x},${cell.y} · 它 ${Math.round(dist)}m ${labelOf(entity.mode)}`;
-    }
-  };
-
-  raf = requestAnimationFrame(loop);
-
-  document.addEventListener('visibilitychange', () => {
+  function visibilityChanged(): void {
     if (document.hidden) {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       raf = 0;
-    } else if (raf === 0 && !caught) {
+    } else if (raf === 0) {
       last = performance.now();
       raf = requestAnimationFrame(loop);
     }
-  });
+  }
 
-  tip.textContent = `场景构建 ${buildMs.toFixed(0)}ms · 左半屏摇杆，右半屏转头`;
+  function stop(): void {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    window.removeEventListener('resize', resize);
+    document.removeEventListener('visibilitychange', visibilityChanged);
+    canvas.removeEventListener('webglcontextlost', contextLost);
+    input.dispose();
+    audio.dispose();
+    world.dispose();
+  }
+
+  function contextLost(): void {
+    stop();
+    showError('图形连接中断', new Error('WebGL 2 已断开，请重新加载以恢复画面。'));
+  }
+
+  function loop(now: number): void {
+    raf = 0;
+    const frameTime = (now - last) / 1000;
+    last = now;
+
+    try {
+      if (frameTime > 0) {
+        const dt = Math.min(frameTime, 0.1);
+        yaw += input.takeYaw();
+        const result = stepPlayer(grid, player, {
+          forward: input.state.forward,
+          strafe: input.state.strafe,
+          yaw,
+          sprint: input.state.sprint,
+        }, dt);
+
+        const loudness = result.speed < 0.3 ? 0 : Math.min(1, result.speed / 3.2);
+        const info = stepEntity(grid, entity, player, loudness, dt);
+        const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
+        const stress = Math.max(0, Math.min(1, 1 - dist / 22));
+
+        world.render(player, yaw, entity, dt);
+        audio.update(dt, { speed: result.speed, stress, mode: entity.mode });
+
+        if (info.grabbed) {
+          stop();
+          const seconds = Math.floor((now - startedAt) / 1000);
+          showMenu('它找到你了', `你在这层待了 ${seconds} 秒。`, '再来');
+          return;
+        }
+
+        hudElapsed += frameTime;
+        hudFrames += 1;
+        if (hudElapsed >= 0.4) {
+          const fps = (hudFrames / hudElapsed).toFixed(0);
+          const cell = worldToCell(player.x, player.z);
+          meta.textContent = `${fps} fps · 格子 ${cell.x},${cell.y} · 它 ${Math.round(dist)}m ${labelOf(entity.mode)}`;
+          hudElapsed = 0;
+          hudFrames = 0;
+        }
+      }
+      raf = requestAnimationFrame(loop);
+    } catch (error) {
+      stop();
+      showError('游戏运行中断', error);
+    }
+  }
+
+  window.addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', visibilityChanged);
+  canvas.addEventListener('webglcontextlost', contextLost);
+  visibilityChanged();
 }
 
 function labelOf(mode: string): string {
@@ -185,21 +195,28 @@ function labelOf(mode: string): string {
 
 function bootstrap(): void {
   const t0 = performance.now();
-  grid = generate(SEED, { w: MAP_W, h: MAP_H });
+  const grid = generate(SEED, { w: MAP_W, h: MAP_H });
   const genMs = performance.now() - t0;
 
-  let floor = 0;
-  for (const cell of grid.cells) if (cell === 1) floor += 1;
-
+  const floor = grid.cells.reduce((count, cell) => count + Number(cell === 1), 0);
   const exit = grid.exits[0]!;
   tip.textContent = `Level 0 · ${grid.w}×${grid.h} 格 · 每格 ${CELL_SIZE_METERS} 米 · 可通行 ${floor} 格`;
   meta.textContent = `seed=${SEED} · 生成 ${genMs.toFixed(1)}ms · 出口在 (${exit.x},${exit.y})`;
+  btn.onclick = () => {
+    try {
+      start(grid);
+    } catch (error) {
+      showError('场景启动失败', error);
+    }
+  };
   btn.disabled = false;
-  btn.textContent = '进入';
 }
 
-btn.addEventListener('click', start);
-bootstrap();
+try {
+  bootstrap();
+} catch (error) {
+  showError('地图加载失败', error);
+}
 
 document.addEventListener('gesturestart', (event) => event.preventDefault());
 document.addEventListener('dblclick', (event) => event.preventDefault());

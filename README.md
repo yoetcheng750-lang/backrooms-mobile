@@ -14,19 +14,38 @@
 | 实体 AI（视线 + 听觉 + 巡逻/调查/追逐/抓取） | `src/logic/entity.ts` | ✅ 9 项测试通过 |
 | 音效（灯管嗡鸣 / 脚步 / 心跳 / 远处金属） | `src/audio/rig.ts` | ✅ 首版 |
 | 触屏操作（左摇杆 + 右转头） | `src/input/touch.ts` | ✅ 首版 |
-| 存档 / 层级切换 / APK | — | ⬜ 未开始 |
+| Android APK | `android/` | 通过 Capacitor 和 Gradle 构建 |
+| 存档 / 层级切换 | — | 未开始 |
 
 ## 本地开发
 
+在项目根目录使用 Node.js 24。
+
 ```bash
-npm install
+npm ci
 npm run dev          # 手机浏览器打开 http://<电脑局域网IP>:5173
-npm run test         # 23 项单元测试
+npm run test         # 32 项单元测试
 npm run typecheck
 npm run build        # 产出 dist/
+npm run preview      # 通过 HTTP 预览 dist/
 ```
 
-地址栏参数：`?seed=123456&w=44&h=58` 换地图。
+用终端给出的 HTTP 地址打开游戏。安卓浏览器和 WebView 需要支持 WebGL 2。
+
+用地址栏参数 `?seed=123456&w=44&h=58` 换地图。宽、高各支持 16 至 80 格，超出范围或格式错误时使用默认值。
+
+## 构建 Android Debug APK
+
+准备 JDK 21、Android SDK Platform 37.0 和 Build Tools 36.0.0。
+
+```bash
+npm run build
+npx cap sync android
+cd android
+./gradlew assembleDebug
+```
+
+Windows 使用 `gradlew.bat assembleDebug`，APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
 
 ## 它会来找你
 

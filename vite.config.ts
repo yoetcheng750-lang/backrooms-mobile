@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  // 相对 base：GitHub Pages 子路径（/backrooms-mobile/）与本地 file:// 都能跑
+  // 相对路径兼容 GitHub Pages 子目录和 Capacitor 的本地 HTTPS 服务。
   base: './',
   build: {
     target: 'es2022',
