@@ -2,7 +2,7 @@ import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
 import { createEntity, stepEntity } from './logic/entity';
 import { CELL_SIZE_METERS, generate, type GridPoint, type MazeGrid } from './logic/maze';
-import { createPlayer, stepPlayer, worldToCell } from './logic/player';
+import { createPlayer, stepPlayer } from './logic/player';
 import { createWorld, type WorldRender } from './render/world';
 
 const params = new URLSearchParams(location.search);
@@ -28,6 +28,9 @@ const boot = document.querySelector('#boot')!;
 const title = boot.querySelector('h1')!;
 const tip = document.querySelector('#bootTip')!;
 const meta = document.querySelector('#meta')!;
+const hud = document.querySelector('#hud')!;
+const hudFps = document.querySelector('#hudFps')!;
+const hudState = document.querySelector('#hudState')!;
 const btn = document.querySelector<HTMLButtonElement>('#btnEnter')!;
 const errorBox = document.querySelector('#err')!;
 
@@ -86,6 +89,7 @@ function start(grid: MazeGrid): void {
     console.warn('音频启动失败，本次将静音运行。', error);
   });
   boot.classList.add('hidden');
+  hud.classList.remove('hidden');
 
   const startedAt = performance.now();
   let last = startedAt;
@@ -161,8 +165,8 @@ function start(grid: MazeGrid): void {
         hudFrames += 1;
         if (hudElapsed >= 0.4) {
           const fps = (hudFrames / hudElapsed).toFixed(0);
-          const cell = worldToCell(player.x, player.z);
-          meta.textContent = `${fps} fps · 格子 ${cell.x},${cell.y} · 它 ${Math.round(dist)}m ${labelOf(entity.mode)}`;
+          hudFps.textContent = `${fps} fps`;
+          hudState.textContent = `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}`;
           hudElapsed = 0;
           hudFrames = 0;
         }

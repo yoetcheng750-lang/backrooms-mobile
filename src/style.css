@@ -39,3 +39,52 @@ button:not(:disabled):active { background: rgba(70, 60, 30, .9); border-color: #
   background: rgba(40, 0, 0, .88); white-space: pre-wrap; display: none; z-index: 99;
 }
 #err.show { display: block; }
+
+/* ---------- 游戏内 HUD（横屏用，边缘避开挖孔和手势条） ---------- */
+#hud {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 10px);
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, monospace;
+  letter-spacing: .5px;
+  color: rgba(230, 217, 163, .5);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .9);
+  pointer-events: none;
+  z-index: 50;
+}
+#hud.hidden { display: none; }
+#hudState { color: rgba(255, 155, 155, .62); }
+
+/* ---------- 横屏（APK 的主场景） ---------- */
+@media (orientation: landscape) {
+  .screen {
+    gap: 4px;
+    padding: 12px 40px;
+  }
+  .screen h1 {
+    font-size: 30px;
+    letter-spacing: 14px;
+  }
+  .sub { font-size: 10px; letter-spacing: 3px; }
+  .tip {
+    margin: 6px 0 0;
+    font-size: 12px;
+    line-height: 1.55;
+    max-width: 34em;
+  }
+  .meta { font-size: 10px; }
+  button {
+    margin-top: 10px;
+    padding: 10px 44px;
+    font-size: 15px;
+    letter-spacing: 5px;
+  }
+  #err {
+    max-height: 60vh;
+    font-size: 10px;
+  }
+}

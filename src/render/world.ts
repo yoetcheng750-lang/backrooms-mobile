@@ -76,14 +76,16 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setClearColor(0x0a0805, 1);
 
-  const width = canvas.clientWidth || 360;
-  const height = canvas.clientHeight || 640;
+  const width = canvas.clientWidth || Math.max(1, window.innerWidth) || 640;
+  const height = canvas.clientHeight || Math.max(1, window.innerHeight) || 360;
   renderer.setSize(width, height, false);
 
   const scene = new Scene();
   scene.fog = new Fog(0x120e07, 5, 34);
 
   const camera = new PerspectiveCamera(74, width / Math.max(1, height), 0.08, 64);
+  // 横屏时把垂直 FOV 收窄，避免超宽比例下方出现明显的鱼眼拉伸
+  camera.fov = camera.aspect > 1.4 ? 60 : 74;
   camera.rotation.order = 'YXZ';
 
   const post: PostFX = createPostFX(width, height);
@@ -281,8 +283,10 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
       post.render(renderer, scene, camera, dt);
     },
     resize(w: number, h: number) {
+      if (!(w > 0) || !(h > 0)) return;
       renderer.setSize(w, h, false);
-      camera.aspect = w / Math.max(1, h);
+      camera.aspect = w / h;
+      camera.fov = camera.aspect > 1.4 ? 60 : 74;
       camera.updateProjectionMatrix();
       post.setSize(w, h);
     },

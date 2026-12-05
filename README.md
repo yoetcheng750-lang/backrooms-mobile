@@ -17,6 +17,12 @@
 | Android APK | `android/` | 通过 Capacitor 和 Gradle 构建 |
 | 存档 / 层级切换 | — | 未开始 |
 
+## 形态
+
+**只做 APK，不做网页版。** 打开即横屏全屏（`sensorLandscape` + 沉浸式，隐藏状态栏和导航栏），游戏期间屏幕常亮。
+
+网页产物（`dist/`）只是 Capacitor 打包的中间物，不再部署到 GitHub Pages。
+
 ## 本地开发
 
 在项目根目录使用 Node.js 24。
@@ -43,6 +49,17 @@ npm run build
 npx cap sync android
 cd android
 ./gradlew assembleDebug
+```
+
+产物：`android/app/build/outputs/apk/debug/app-debug.apk`
+
+## 屏幕方向与全屏
+
+- `AndroidManifest.xml`：`android:screenOrientation="sensorLandscape"`，允许左右翻转，不允许竖屏
+- `MainActivity.java`：沉浸式全屏（隐藏状态栏/导航栏，边缘上滑临时呼出）、`FLAG_KEEP_SCREEN_ON`
+- 横屏下垂直 FOV 收到 60°，避免超宽比例鱼眼；HUD 贴顶部安全区
+
+```bash
 ```
 
 Windows 使用 `gradlew.bat assembleDebug`，APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
