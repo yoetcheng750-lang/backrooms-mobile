@@ -67,6 +67,8 @@ export interface PlayerState {
   crouching: boolean;
   /** 当前移动档位，渲染层与音效用它 */
   mode: MoveMode;
+  /** 上一帧的真实位移速度（米/秒）：顶着墙时为 0 */
+  actualSpeed: number;
   /** 体力耗尽后的强制降档剩余秒数 */
   fatigue: number;
 }
@@ -111,7 +113,7 @@ export function cellCenter(gx: number, gy: number): { x: number; z: number } {
 export function createPlayer(grid: MazeGrid, at?: GridPoint): PlayerState {
   const cell = at ?? grid.spawn;
   const { x, z } = cellCenter(cell.x, cell.y);
-  return { x, z, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false, mode: 'idle', fatigue: 0 };
+  return { x, z, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false, mode: 'idle', fatigue: 0, actualSpeed: 0 };
 }
 
 function isSolid(grid: MazeGrid, gx: number, gy: number): boolean {
@@ -222,10 +224,10 @@ export function stepPlayer(
     wishZ = f * sin + s * cos;
   }
 
-  // 摇杆幅度决定档位：轻推走、推满跑
+  // 摇杆只决定走路快慢，**不会自动跑步**；只有按住奔跑键才跑
   const magnitude = Math.min(1, Math.hypot(input.forward, input.strafe));
-  const wantsRun = (input.sprint || magnitude >= 0.85) && !input.crouch;
-  const canRun = state.stamina > 0.02 && state.fatigue <= 0;
+  const wantsRun = input.sprint && !input.crouch;
+  const canRun = state.stamina > 0 && state.fatigue <= 0;
 
   let mode: MoveMode;
   let target: number;
@@ -249,26 +251,35 @@ export function stepPlayer(
   state.mode = mode;
   state.crouching = mode === 'crouch';
 
-  // 体力：跑掉、快走微掉、走和站回；耗尽强制降档
+  const frameStartX = state.x;
+  const frameStartZ = state.z;
+
+  // 体力：只有按奔跑键才消耗；走路、快走、蹲下、站定全部恢复
   // 被追逐时（freeRun）不掉体力：逃命不该被惩罚
-  state.fatigue = Math.max(0, state.fatigue - dt);
+  if (state.fatigue > 0) {
+    // 最短锁 2 秒；2 秒过后如果体力还没回到 30%，继续锁着
+    state.fatigue -= dt;
+    state.fatigue = state.stamina >= 0.3
+      ? Math.max(0, state.fatigue)
+      : Math.max(state.fatigue, 0.0001);
+  }
   if (state.fatigue > 0 && input.freeRun) state.fatigue = 0;
-  if (mode === 'run' && !input.freeRun) {
+  // 顶着墙不动时不算跑步：用上一帧的真实位移判断，避免原地消耗体力
+  if (mode === 'run' && !input.freeRun && state.actualSpeed > 0.6) {
     state.stamina -= config.staminaRun * dt;
     if (state.stamina <= 0) {
       state.stamina = 0;
       state.fatigue = config.fatigueLock;
     }
-  } else if (mode === 'jog') {
-    state.stamina -= config.staminaJog * dt;
   } else if (mode === 'walk') {
+    // 走路就是恢复：不用停下来才能回体力
     state.stamina += config.staminaWalkRegen * dt;
+  } else if (mode === 'jog') {
+    state.stamina += config.staminaWalkRegen * 0.6 * dt;
   } else {
     state.stamina += config.staminaIdleRegen * dt;
   }
   state.stamina = Math.max(0, Math.min(1, state.stamina));
-  // 回到 30% 才能再跑
-  if (state.fatigue > 0 && state.stamina >= 0.3) state.fatigue = 0;
 
 
   for (let i = 0; i < steps; i += 1) {
@@ -318,6 +329,10 @@ export function stepPlayer(
     const speed = Math.hypot(state.vx, state.vz);
     state.bob += speed * sub * config.bobRate;
   }
+
+  // 真实位移速度：撞墙时 vx 可能还被推着，但位置没动
+  const movedDist = Math.hypot(state.x - frameStartX, state.z - frameStartZ);
+  state.actualSpeed = dt > 0 ? movedDist / dt : 0;
 
   return { hitX, hitZ, speed: Math.hypot(state.vx, state.vz) };
 }

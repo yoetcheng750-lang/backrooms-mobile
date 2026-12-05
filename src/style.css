@@ -1287,3 +1287,12 @@ input[type="range"]::-webkit-slider-thumb {
 @media (prefers-reduced-motion: reduce) {
   #hud button, .hud-panel button, .ui-settings button, .quest-chevron, .quest-list-frame { transition: none; }
 }
+
+/* 右下角返回主菜单：比动作键小一号，避免撑出屏幕 */
+.hud-actions .hud-quit {
+  width: 56px; height: 44px; border-radius: 22px;
+  margin-top: 2px;
+}
+.hud-actions .hud-quit svg { width: 16px; height: 16px; }
+.hud-actions .hud-quit span { font-size: 9px; }
+.hud-actions .hud-quit:active { border-color: rgba(173, 72, 66, .8); color: #e0897f; }

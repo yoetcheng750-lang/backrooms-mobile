@@ -1433,6 +1433,13 @@ function showScreen(id: ScreenName): void {
 
 /** Return to the owner of the current overlay. */
 function closeOverlay(): void {
+  // 从游戏内弹出的确认框，取消后要回到游戏
+  if (currentScreen === 'confirm' && confirmAction !== null) {
+    confirmAction = null;
+    showScreen(running ? 'none' : 'menu');
+    return;
+  }
+
   switch (currentScreen) {
     case 'settings':
       if (running && applyGameQuality && settings.quality !== activeQuality) {

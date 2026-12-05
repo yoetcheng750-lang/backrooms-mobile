@@ -81,31 +81,78 @@ describe('移动', () => {
     expect(Math.abs(p.z - startZ)).toBeLessThan(1e-6);
   });
 
-  it('推满摇杆是跑步，比走路快一倍以上', () => {
+  it('推满摇杆只是快走，不会自动跑', () => {
+    const grid = makeGrid(80, 10, () => false);
+    const p = createPlayer(grid);
+
+    run(grid, p, input({ forward: 1 }), 1.5);
+
+    expect(p.mode).toBe('jog');
+    expect(p.stamina).toBeGreaterThan(0.95);
+  });
+
+  it('按住奔跑键才真的跑，且比走路快一倍以上', () => {
     const grid = makeGrid(80, 10, () => false);
 
     const walker = createPlayer(grid);
-    run(grid, walker, input({ forward: 0.3 }), 1.5);
+    run(grid, walker, input({ forward: 0.3 }), 1.2);
     const walkDist = walker.x - 4.5;
 
     const runner = createPlayer(grid);
-    run(grid, runner, input({ forward: 1 }), 1.5);
+    run(grid, runner, input({ forward: 1, sprint: true }), 1.2);
     const runDist = runner.x - 4.5;
 
     expect(runner.mode).toBe('run');
     expect(runDist).toBeGreaterThan(walkDist * 1.8);
-    expect(runDist / 1.5).toBeLessThanOrEqual(DEFAULT_PLAYER_CONFIG.runSpeed + 1e-6);
+    expect(runDist / 1.2).toBeLessThanOrEqual(DEFAULT_PLAYER_CONFIG.runSpeed + 1e-6);
   });
 
-  it('跑 8 秒会耗尽体力并强制降档', () => {
+  it('走路时体力会恢复', () => {
+    const grid = makeGrid(60, 10, () => false);
+    const p = createPlayer(grid);
+    p.stamina = 0.3;
+
+    run(grid, p, input({ forward: 0.3 }), 2);
+
+    expect(p.mode).toBe('walk');
+    expect(p.stamina).toBeGreaterThan(0.3);
+  });
+
+  it('按住奔跑键会持续消耗体力', () => {
     const grid = makeGrid(400, 10, () => false);
     const p = createPlayer(grid);
 
-    run(grid, p, input({ forward: 1, sprint: true }), 8);
+    run(grid, p, input({ forward: 1, sprint: true }), 2);
+
+    expect(p.mode).toBe('run');
+    expect(p.stamina).toBeLessThan(0.75);
+  });
+
+  it('体力耗尽后强制降档，且必须回到 30% 才能再跑', () => {
+    const grid = makeGrid(400, 10, () => false);
+    const p = createPlayer(grid);
+    p.stamina = 0.2;
+
+    // 0.2 体力只够跑 1.3 秒，跑到耗尽
+    run(grid, p, input({ forward: 1, sprint: true }), 1.6);
 
     expect(p.stamina).toBeLessThan(0.3);
-    expect(['jog', 'walk']).toContain(p.mode);
-    expect(p.fatigue).toBeGreaterThanOrEqual(0);
+    expect(['jog', 'walk', 'idle']).toContain(p.mode);
+    expect(p.fatigue).toBeGreaterThan(0);
+  });
+
+  it('顶着墙不动时不再消耗体力', () => {
+    const grid = makeGrid(400, 10, () => false);
+    const p = createPlayer(grid);
+
+    // 跑 8 秒会撞到墙（实测约 44 米处）
+    run(grid, p, input({ forward: 1, sprint: true }), 8);
+    const atWall = p.stamina;
+
+    // 继续往里推 4 秒，体力不该继续掉
+    run(grid, p, input({ forward: 1, sprint: true }), 4);
+
+    expect(p.stamina).toBeGreaterThan(atWall * 0.9);
   });
 
   it('蹲下更慢，且不消耗体力', () => {
@@ -250,7 +297,7 @@ describe('晃动', () => {
 
   it('bobOffset 落在 ±amplitude 内', () => {
     for (let i = 0; i < 20; i += 1) {
-      const state: PlayerState = { x: 0, z: 0, vx: 0, vz: 0, bob: i * 0.7, stamina: 1, crouching: false, mode: 'idle', fatigue: 0 };
+      const state: PlayerState = { x: 0, z: 0, vx: 0, vz: 0, bob: i * 0.7, stamina: 1, crouching: false, mode: 'idle', fatigue: 0, actualSpeed: 0 };
       expect(Math.abs(bobOffset(state))).toBeLessThanOrEqual(0.035 + 1e-9);
     }
   });
