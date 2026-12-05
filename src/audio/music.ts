@@ -12,9 +12,12 @@ export interface MusicPlayer {
   dispose(): void;
 }
 
+/** 跳过前奏空白，直接从 3.5 秒开始 */
+const START_AT = 3.5;
+
 export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
   const audio = new Audio(url);
-  audio.loop = true;
+  audio.loop = false; // 自己控制循环点，才能每次回到 START_AT
   audio.preload = 'auto';
   audio.volume = 0;
   audio.crossOrigin = 'anonymous';
@@ -22,6 +25,20 @@ export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
   let target = initialVolume;
   let fadeTimer = 0;
   let armed = false;
+
+  const seekToStart = (): void => {
+    try {
+      if (audio.currentTime < START_AT) audio.currentTime = START_AT;
+    } catch {
+      /* 元数据还没加载好，忽略 */
+    }
+  };
+
+  audio.addEventListener('ended', () => {
+    seekToStart();
+    void audio.play().catch(() => {});
+  });
+  audio.addEventListener('loadedmetadata', seekToStart);
 
   function fadeTo(value: number, durationMs = 1200): void {
     if (fadeTimer) window.clearInterval(fadeTimer);
@@ -48,6 +65,7 @@ export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
       window.removeEventListener('pointerdown', resume, true);
       armed = false;
       if (audio.paused) {
+        seekToStart();
         void audio.play().then(() => fadeTo(target)).catch(() => {});
       }
     };
@@ -59,6 +77,7 @@ export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
       return !audio.paused;
     },
     play() {
+      seekToStart();
       audio.play().then(() => fadeTo(target)).catch(() => {
         // 被自动播放策略挡住，等下一次点击
         armGesture();

@@ -116,8 +116,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     }
     setKnob(dx, dy);
     stickStrafe = dx / STICK_TRAVEL;
-    // 按你的要求翻转：向下推 = 前进，向上推 = 后退
-    stickForward = dy / STICK_TRAVEL;
+    stickForward = -dy / STICK_TRAVEL; // 向上推 = 前进
     syncFromStick();
   };
 
@@ -149,9 +148,9 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     const dy = event.clientY - lookLastY;
     lookLastX = event.clientX;
     lookLastY = event.clientY;
-    // 向右拖 = 向右转；向下拖 = 低头
+    // 向右拖 = 向右转；向上拖 = 抬头（已反向）
     yawDelta += dx * lookSensitivity;
-    pitchDelta += dy * lookSensitivity;
+    pitchDelta -= dy * lookSensitivity;
   };
 
   const onCanvasUp = (event: PointerEvent): void => {

@@ -2,10 +2,7 @@ import {
   AmbientLight,
   BoxGeometry,
   Fog,
-  Group,
-  IcosahedronGeometry,
   InstancedMesh,
-  Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
   Object3D,
@@ -13,14 +10,13 @@ import {
   PlaneGeometry,
   PointLight,
   Scene,
-  Sprite,
-  SpriteMaterial,
   SpotLight,
   WebGLRenderer,
 } from 'three';
 import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
-import { makeCarpetTexture, makeCeilingTexture, makeSmilerFace, makeWallTexture } from './textures';
+import { createHound } from './hound';
+import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
 import { createPostFX, type PostFX } from './post';
 
 const WALL_HEIGHT = 3.0;
@@ -262,30 +258,11 @@ export function createWorld(
     }
   }
 
-  // ---- 实体：Smiler ----
-  // 一团几乎融进黑暗的影子，正面贴一张自己会发光的笑脸，Sprite 永远朝着你。
-  const entityGroup = new Group();
-  const silhouetteMat = new MeshBasicMaterial({ color: 0x05050a });
-
-  const blobGeo = new IcosahedronGeometry(0.7, 1);
-  const blob = new Mesh(blobGeo, silhouetteMat);
-  blob.scale.set(1.05, 1.35, 0.85);
-  blob.position.y = 1.5;
-
-  const faceTex = makeSmilerFace();
-  const faceMat = new SpriteMaterial({
-    map: faceTex,
-    transparent: true,
-    depthWrite: false,
-    depthTest: true,
-  });
-  const face = new Sprite(faceMat);
-  face.scale.set(1.7, 1.7, 1);
-  face.position.set(0, 1.55, 0.42);
-
-  entityGroup.add(blob, face);
-
+  // ---- 实体：Hound（四足，会追人） ----
+  const hound = createHound();
+  const entityGroup = hound.group;
   entityGroup.visible = false;
+  entityGroup.scale.setScalar(1.15);
   scene.add(entityGroup);
 
   let elapsed = 0;
@@ -305,15 +282,12 @@ export function createWorld(
       const visible = entity.mode !== 'dormant';
       entityGroup.visible = visible;
       if (visible) {
-        // 悬浮 + 轻微起伏，像贴地飘过来
-        const bob = Math.sin(elapsed * 3.1) * 0.035;
-        entityGroup.position.set(entity.x, bob, entity.z);
+        entityGroup.position.set(entity.x, 0, entity.z);
         entityGroup.rotation.y = Math.PI / 2 - entity.yaw;
-        // 追逐时整团轻微抖动
-        if (entity.mode === 'chase' || entity.mode === 'grab') {
-          entityGroup.position.x += Math.sin(elapsed * 33) * 0.012;
-          entityGroup.position.z += Math.cos(elapsed * 29) * 0.012;
-        }
+        const chasing = entity.mode === 'chase' || entity.mode === 'grab';
+        // 玩家离得越远，它跑得越快（视觉上步频跟上）
+        const speed = chasing ? 5.4 : 1.4;
+        hound.update(dt, speed, chasing);
       }
 
       const dx = entity.x - state.x;
@@ -363,10 +337,7 @@ export function createWorld(
       tubeGeo.dispose();
       tubeMat.dispose();
       tubes.dispose();
-      blobGeo.dispose();
-      silhouetteMat.dispose();
-      faceTex.dispose();
-      faceMat.dispose();
+      hound.dispose();
       post.dispose();
       renderer.dispose();
     },

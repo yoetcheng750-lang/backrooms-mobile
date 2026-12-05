@@ -4,6 +4,7 @@ import { createEntity, stepEntity } from './logic/entity';
 import { CELL_SIZE_METERS, generate, type GridPoint, type MazeGrid } from './logic/maze';
 import { createPlayer, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
+import { createSfx, type Sfx } from './audio/sfx';
 import { createMenuScene, type MenuScene } from './render/menuScene';
 import { createWorld, QUALITY_PRESETS, type QualityLevel, type WorldRender } from './render/world';
 
@@ -79,6 +80,7 @@ let stopCurrent: (() => void) | null = null;
 let menuScene: MenuScene | null = null;
 let menuRaf = 0;
 let music: MusicPlayer | null = null;
+let sfx: Sfx | null = null;
 /** 局内打开设置时暂停主循环 */
 let paused = false;
 
@@ -333,6 +335,25 @@ function ensureMusic(): MusicPlayer {
   return music;
 }
 
+function ensureSfx(): Sfx {
+  if (!sfx) sfx = createSfx(settings.volume);
+  return sfx;
+}
+
+/** 给菜单和设置里的可点元素挂上点击/悬停音效 */
+function bindUiSounds(): void {
+  const ui = ensureSfx();
+  document.addEventListener('pointerdown', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest('button, [data-action], [data-quality]')) ui.play('click');
+  }, true);
+  document.addEventListener('pointerenter', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.('#menuItems button')) ui.play('hover');
+  }, true);
+}
+
 // ---- 设置页 ----
 function bindSettings(): void {
   const panel = document.getElementById('settings');
@@ -521,6 +542,7 @@ try {
   bindMenu();
   bindSettings();
   startMenuScene();
+  bindUiSounds();
   // 首次点击菜单任意位置时开始播音乐（浏览器要求手势）
   window.addEventListener('pointerdown', () => ensureMusic().play(), { once: true, capture: true });
 } catch (error) {
