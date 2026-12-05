@@ -18,6 +18,8 @@ export interface AudioRig {
   readonly running: boolean;
   start(): Promise<void>;
   update(dt: number, state: AudioState): void;
+  /** 被抓的那一下：低频重击 + 噪声爆裂 */
+  impact(): void;
   dispose(): void;
 }
 
@@ -206,6 +208,14 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       }
     },
 
+    impact() {
+      if (!ctx || !master) return;
+      const now = ctx.currentTime;
+      thump(ctx, master, now, 1.6);
+      thump(ctx, master, now + 0.08, 1.2);
+      noiseBurst(ctx, master, 0.42, 240, 0.9, 0.3, 'lowpass');
+      noiseBurst(ctx, master, 0.18, 2400, 3.5, 0.12, 'highpass');
+    },
     dispose() {
       running = false;
       humGain = null;

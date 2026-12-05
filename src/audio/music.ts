@@ -7,15 +7,20 @@ export interface MusicPlayer {
   play(): void;
   /** 淡出并暂停 */
   pause(): void;
+  /** 立刻停止（进游戏时用，不留尾巴） */
+  halt(): void;
+  /** 是否允许播放：进游戏时设为 false，回菜单设回 true */
+  setActive(active: boolean): void;
   setVolume(volume: number): void;
   readonly playing: boolean;
   dispose(): void;
 }
 
-/** 跳过前奏空白，直接从 3.5 秒开始 */
-const START_AT = 3.5;
+/** 跳过前奏空白，直接从 3.5 秒开始（菜单音乐用；BGM 传 0） */
+const MENU_START_AT = 3.5;
 
-export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
+export function createMusic(url: string, initialVolume = 0.38, startAt = MENU_START_AT): MusicPlayer {
+  const START_AT = Math.max(0, startAt);
   const audio = new Audio(url);
   audio.loop = false; // 自己控制循环点，才能每次回到 START_AT
   audio.preload = 'auto';
@@ -25,6 +30,7 @@ export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
   let target = initialVolume;
   let fadeTimer = 0;
   let armed = false;
+  let active = true;
 
   const seekToStart = (): void => {
     try {
@@ -64,6 +70,8 @@ export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
     const resume = (): void => {
       window.removeEventListener('pointerdown', resume, true);
       armed = false;
+      // 进游戏之后不再因为点击把音乐捞回来
+      if (!active) return;
       if (audio.paused) {
         seekToStart();
         void audio.play().then(() => fadeTo(target)).catch(() => {});
@@ -77,6 +85,7 @@ export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
       return !audio.paused;
     },
     play() {
+      if (!active) return;
       seekToStart();
       audio.play().then(() => fadeTo(target)).catch(() => {
         // 被自动播放策略挡住，等下一次点击
@@ -88,6 +97,21 @@ export function createMusic(url: string, initialVolume = 0.38): MusicPlayer {
       window.setTimeout(() => {
         if (audio.volume <= 0.01) audio.pause();
       }, 760);
+    },
+    halt() {
+      if (fadeTimer) window.clearInterval(fadeTimer);
+      fadeTimer = 0;
+      audio.volume = 0;
+      audio.pause();
+    },
+    setActive(next: boolean) {
+      active = next;
+      if (!next) {
+        if (fadeTimer) window.clearInterval(fadeTimer);
+        fadeTimer = 0;
+        audio.volume = 0;
+        audio.pause();
+      }
     },
     setVolume(volume: number) {
       target = Math.max(0, Math.min(1, volume));

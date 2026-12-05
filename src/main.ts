@@ -80,6 +80,8 @@ let stopCurrent: (() => void) | null = null;
 let menuScene: MenuScene | null = null;
 let menuRaf = 0;
 let music: MusicPlayer | null = null;
+let bgm: MusicPlayer | null = null;
+const BGM_TRACKS = ['bgm-complex', 'bgm-retrieval', 'bgm-decay', 'bgm-awakened', 'bgm-staysafe'];
 let sfx: Sfx | null = null;
 /** 局内打开设置时暂停主循环 */
 let paused = false;
@@ -135,7 +137,8 @@ function begin(): void {
   running = true;
 
   stopMenuScene();
-  music?.pause();
+  music?.setActive(false);
+  music?.halt();
   menu.classList.add('hidden');
   credits.classList.add('hidden');
   errorBox.classList.remove('show');
@@ -158,6 +161,12 @@ function begin(): void {
   const world = initializedWorld;
   const input = createInput(canvas, { sensitivity: settings.sensitivity });
   const audio = createAudio({ volume: settings.volume });
+
+  // 游戏内氛围 BGM：随机挑一首，音量压得很低
+  const track = BGM_TRACKS[Math.floor(Math.random() * BGM_TRACKS.length)]!;
+  bgm = createMusic(`music/${track}.ogg`, Math.min(0.3, settings.volume * 0.4), 0);
+  bgm.setActive(true);
+  bgm.play();
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
   });
@@ -184,6 +193,7 @@ function begin(): void {
   let raf = 0;
   let yaw = 0;
   let pitch = 0;
+  let dying = 0; // 0 = 活着；>0 = 死亡镜头进度（秒）
   let hudElapsed = 0;
   let hudFrames = 0;
 
@@ -204,6 +214,9 @@ function begin(): void {
   }
 
   function stop(): void {
+    bgm?.setActive(false);
+    bgm?.dispose();
+    bgm = null;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     window.removeEventListener('resize', resize);
@@ -252,17 +265,35 @@ function begin(): void {
         const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
 
+        if (dying > 0) {
+          dying += dt;
+          world.render(player, yaw, pitch, entity, dt, Math.min(1, dying / 0.9));
+          audio.update(dt, { speed: 0, stress: 1, mode: 'grab' });
+          if (dying > 1.4) {
+            stop();
+            document.getElementById('deathFlash')?.classList.remove('on');
+            const seconds = Math.floor((now - startedAt) / 1000);
+            showMenuScreen('它找到你了', '再来', `你在这一层待了 ${seconds} 秒。`);
+            const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
+            again.onclick = () => location.reload();
+            startMenuScene();
+            ensureMusic().setActive(true);
+            ensureMusic().play();
+            return;
+          }
+          raf = requestAnimationFrame(loop);
+          return;
+        }
+
         world.render(player, yaw, pitch, entity, dt);
         audio.update(dt, { speed: result.speed, stress, mode: entity.mode });
 
-        if (info.grabbed) {
-          stop();
+        // 被抓：先播 1.4 秒死亡镜头，再结算
+        if (info.grabbed && dying === 0) {
+          dying = 0.0001;
+          document.getElementById('deathFlash')?.classList.add('on');
           document.getElementById('controls')?.classList.add('hidden');
-          const seconds = Math.floor((now - startedAt) / 1000);
-          showMenuScreen('它找到你了', '再来', `你在这一层待了 ${seconds} 秒。`);
-          const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
-          again.onclick = () => location.reload();
-          return;
+          audio.impact();
         }
 
         hudElapsed += frameTime;
@@ -451,6 +482,7 @@ function quitToMenu(): void {
   hud.classList.add('hidden');
   showMenuScreen('THE BACKROOMS', '继续游戏', '刚才那一层还在。');
   startMenuScene();
+  ensureMusic().setActive(true);
   ensureMusic().play();
 }
 
@@ -543,8 +575,8 @@ try {
   bindSettings();
   startMenuScene();
   bindUiSounds();
-  // 首次点击菜单任意位置时开始播音乐（浏览器要求手势）
-  window.addEventListener('pointerdown', () => ensureMusic().play(), { once: true, capture: true });
+  // 主菜单一出现就尝试播放；被浏览器拦会在第一次点击时自动补上
+  ensureMusic().play();
 } catch (error) {
   showError('地图生成失败', error);
 }

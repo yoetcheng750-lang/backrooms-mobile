@@ -203,3 +203,42 @@ export function makeSmilerFace(size = 512): Texture {
   tex.colorSpace = SRGBColorSpace;
   return tex;
 }
+
+/** 高清 PBR 贴图（从 public/textures/ 加载，失败就继续用程序化贴图） */
+import { TextureLoader, type Texture as ThreeTexture } from 'three';
+
+export interface HdTextureSet {
+  readonly albedo?: ThreeTexture;
+  readonly normal?: ThreeTexture;
+}
+
+const loader = new TextureLoader();
+
+function loadOne(url: string, isColor: boolean): Promise<ThreeTexture | undefined> {
+  return new Promise((resolve) => {
+    loader.load(
+      url,
+      (texture) => {
+        texture.wrapS = RepeatWrapping;
+        texture.wrapT = RepeatWrapping;
+        texture.anisotropy = 4;
+        if (isColor) texture.colorSpace = SRGBColorSpace;
+        resolve(texture);
+      },
+      undefined,
+      () => resolve(undefined),
+    );
+  });
+}
+
+/**
+ * 异步加载一整套高清贴图。任何一张失败都返回 undefined，
+ * 调用方保留程序化贴图即可。
+ */
+export async function loadHdSet(base: string, name: string): Promise<HdTextureSet> {
+  const [albedo, normal] = await Promise.all([
+    loadOne(`${base}textures/${name}-albedo.jpg`, true),
+    loadOne(`${base}textures/${name}-normal.png`, false),
+  ]);
+  return { albedo, normal };
+}

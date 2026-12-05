@@ -193,12 +193,20 @@ function pursueDirect(
   const step = Math.min(speed * dt, dist);
   const nx = state.x + (dx / dist) * step;
   const nz = state.z + (dz / dist) * step;
+
+  // 中途点也要检查，避免贴着墙角时一步跨进墙里
+  const midX = state.x + (dx / dist) * step * 0.5;
+  const midZ = state.z + (dz / dist) * step * 0.5;
+  const midCell = {
+    x: Math.floor(midX / CELL_SIZE_METERS),
+    y: Math.floor(midZ / CELL_SIZE_METERS),
+  };
   const cell = {
     x: Math.floor(nx / CELL_SIZE_METERS),
     y: Math.floor(nz / CELL_SIZE_METERS),
   };
 
-  if (!isWalkable(grid, cell.x, cell.y)) return false;
+  if (!isWalkable(grid, midCell.x, midCell.y) || !isWalkable(grid, cell.x, cell.y)) return false;
 
   state.x = nx;
   state.z = nz;

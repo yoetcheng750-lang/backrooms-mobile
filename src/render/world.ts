@@ -4,7 +4,7 @@ import {
   Fog,
   InstancedMesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
+  MeshStandardMaterial,
   Object3D,
   PerspectiveCamera,
   PlaneGeometry,
@@ -16,7 +16,7 @@ import {
 import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import { createHound } from './hound';
-import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
+import { loadHdSet, makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
 import { createPostFX, type PostFX } from './post';
 
 const WALL_HEIGHT = 3.0;
@@ -48,7 +48,7 @@ export interface EntityView {
 
 export interface WorldRender {
   readonly camera: PerspectiveCamera;
-  render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number): void;
+  render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number, dying?: number): void;
   resize(width: number, height: number): void;
   dispose(): void;
 }
@@ -109,9 +109,9 @@ export function createWorld(
   const carpetTex = makeCarpetTexture();
   const ceilingTex = makeCeilingTexture();
 
-  const wallMat = new MeshLambertMaterial({ map: wallTex });
-  const floorMat = new MeshLambertMaterial({ map: carpetTex });
-  const ceilMat = new MeshLambertMaterial({ map: ceilingTex });
+  const wallMat = new MeshStandardMaterial({ map: wallTex, roughness: 0.92, metalness: 0 });
+  const floorMat = new MeshStandardMaterial({ map: carpetTex, roughness: 0.98, metalness: 0 });
+  const ceilMat = new MeshStandardMaterial({ map: ceilingTex, roughness: 0.95, metalness: 0 });
 
   // ---- 统计 ----
   let floorCount = 0;
@@ -265,20 +265,70 @@ export function createWorld(
   entityGroup.scale.setScalar(1.15);
   scene.add(entityGroup);
 
+  // 异步换成 2048 高清 PBR 贴图；失败就继续用程序化贴图
+  const baseUrl = import.meta.env.BASE_URL || './';
+  void (async () => {
+    const [wallSet, floorSet, ceilSet] = await Promise.all([
+      loadHdSet(baseUrl, 'wall'),
+      loadHdSet(baseUrl, 'carpet'),
+      loadHdSet(baseUrl, 'ceiling'),
+    ]);
+    if (wallSet.albedo) {
+      wallMat.map = wallSet.albedo;
+      if (wallSet.normal) wallMat.normalMap = wallSet.normal;
+      wallMat.needsUpdate = true;
+    }
+    if (floorSet.albedo) {
+      floorMat.map = floorSet.albedo;
+      if (floorSet.normal) floorMat.normalMap = floorSet.normal;
+      floorMat.needsUpdate = true;
+    }
+    if (ceilSet.albedo) {
+      ceilMat.map = ceilSet.albedo;
+      if (ceilSet.normal) ceilMat.normalMap = ceilSet.normal;
+      ceilMat.needsUpdate = true;
+    }
+  })();
+
   let elapsed = 0;
   let flickerValue = 1;
   let nextDropout = 4 + Math.random() * 6;
 
   return {
     camera,
-    render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number) {
+    render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number, dying = 0) {
       elapsed += dt;
 
-      camera.position.set(state.x, EYE_HEIGHT + bobOffset(state), state.z);
-      camera.rotation.set(pitch, -yaw - Math.PI / 2, 0);
+      if (dying > 0) {
+        // 死亡镜头：被它拽过去，视线强制落在它脸上
+        const t = Math.min(1, dying);
+        const ease = t * t;
+        camera.position.set(
+          state.x + (entity.x - state.x) * ease * 0.85,
+          EYE_HEIGHT + bobOffset(state) + (1.35 - EYE_HEIGHT) * ease,
+          state.z + (entity.z - state.z) * ease * 0.85,
+        );
+        const faceYaw = Math.atan2(entity.z - camera.position.z, entity.x - camera.position.x);
+        camera.rotation.set(
+          -0.12 * ease + Math.sin(elapsed * 40) * 0.02 * ease,
+          -faceYaw - Math.PI / 2,
+          Math.sin(elapsed * 33) * 0.05 * ease,
+        );
+        camera.fov = 60 + ease * 22;
+        camera.updateProjectionMatrix();
+      } else {
+        camera.position.set(state.x, EYE_HEIGHT + bobOffset(state), state.z);
+        camera.rotation.set(pitch, -yaw - Math.PI / 2, 0);
+        const baseFov = camera.aspect > 1.4 ? 60 : 74;
+        if (Math.abs(camera.fov - baseFov) > 0.01) {
+          camera.fov = baseFov;
+          camera.updateProjectionMatrix();
+        }
+      }
 
       placeLights(state);
 
+      // 除了明确休眠，实体始终参与渲染（之前会莫名消失）
       const visible = entity.mode !== 'dormant';
       entityGroup.visible = visible;
       if (visible) {
