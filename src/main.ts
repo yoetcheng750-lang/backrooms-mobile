@@ -6,6 +6,8 @@ import { createPlayer, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
 import { createSfx, type Sfx } from './audio/sfx';
 import { createMenuScene, type MenuScene } from './render/menuScene';
+import { WebGLRenderer } from 'three';
+import { bakeLibrary, estimateTextureMemory, type BakedLibrary } from './render/bakeTextures';
 import { createWorld, QUALITY_PRESETS, type QualityLevel, type WorldRender } from './render/world';
 
 const params = new URLSearchParams(location.search);
@@ -17,6 +19,9 @@ interface Settings {
 }
 
 const SETTINGS_KEY = 'backrooms.settings.v1';
+
+/** 烘焙分辨率：低档 512，中 1024，高 2048 */
+const BAKE_SIZE: Record<QualityLevel, number> = { low: 512, medium: 1024, high: 2048 };
 
 function loadSettings(): Settings {
   const fallback: Settings = { quality: 'medium', sensitivity: 1, volume: 0.85 };
@@ -132,7 +137,26 @@ function labelOf(mode: string): string {
   }
 }
 
-function begin(): void {
+let bakedLibrary: BakedLibrary | null = null;
+let textureMemoryMB = 0;
+let lastBakeMs = 0;
+let bakeSizeUsed = 0;
+
+function showLoading(text: string, progress: number): void {
+  const panel = document.getElementById('loading');
+  const label = document.getElementById('loadingText');
+  const bar = document.getElementById('loadingBar');
+  if (!panel) return;
+  panel.classList.remove('hidden');
+  if (label) label.textContent = text;
+  if (bar) bar.style.width = `${Math.round(progress * 100)}%`;
+}
+
+function hideLoading(): void {
+  document.getElementById('loading')?.classList.add('hidden');
+}
+
+async function begin(): Promise<void> {
   if (!grid || running) return;
   running = true;
 
@@ -148,10 +172,50 @@ function begin(): void {
   const entity = createEntity(grid, pickEntitySpawn(grid), SEED);
   let initializedWorld: WorldRender | undefined;
 
+  // ---- 首次（或画质变化）烘焙材质，带进度 ----
+  let renderer: WebGLRenderer | undefined;
+  let glContext: WebGL2RenderingContext | undefined;
+
   try {
-    initializedWorld = createWorld(canvas, grid, QUALITY_PRESETS[settings.quality]);
+    glContext = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      powerPreference: 'high-performance',
+    }) as WebGL2RenderingContext | undefined;
+
+    if (!glContext) throw new Error('当前设备不支持 WebGL 2');
+
+    renderer = new WebGLRenderer({ canvas, context: glContext });
+    const bakeSize = BAKE_SIZE[settings.quality];
+    showLoading('正在烘焙材质…', 0);
+
+    const started = performance.now();
+    bakedLibrary = await bakeLibrary({
+      renderer,
+      size: bakeSize,
+      onProgress: (done, total, label) => {
+        showLoading(`正在烘焙材质 · ${label}`, done / total);
+      },
+    });
+    const bakeMs = Math.round(performance.now() - started);
+    lastBakeMs = bakeMs;
+    bakeSizeUsed = bakeSize;
+    textureMemoryMB = estimateTextureMemory(bakedLibrary);
+    console.info(`[bake] ${bakeMs}ms, ${bakeSize}px, 贴图约 ${textureMemoryMB.toFixed(1)}MB`);
+    showLoading('正在构建场景…', 1);
+
+    initializedWorld = createWorld({
+      canvas,
+      grid,
+      quality: QUALITY_PRESETS[settings.quality],
+      renderer,
+      context: glContext,
+      library: bakedLibrary,
+    });
     initializedWorld.render(player, 0, 0, entity, 0);
+    hideLoading();
   } catch (error) {
+    hideLoading();
     initializedWorld?.dispose();
     running = false;
     showError('场景启动失败', error);
@@ -159,6 +223,7 @@ function begin(): void {
   }
 
   const world = initializedWorld;
+  void renderer;
   const input = createInput(canvas, { sensitivity: settings.sensitivity });
   const audio = createAudio({ volume: settings.volume });
 
@@ -172,6 +237,11 @@ function begin(): void {
   });
 
   hud.classList.remove('hidden');
+  const perf = document.getElementById('hudPerf');
+  perf?.classList.remove('hidden');
+  if (perf) {
+    perf.textContent = `烘焙 ${lastBakeMs}ms · ${bakeSizeUsed}px · 贴图 ${textureMemoryMB.toFixed(0)}MB`;
+  }
   document.getElementById('controls')?.classList.remove('hidden');
 
   const crouchButton = document.getElementById('btnCrouch');

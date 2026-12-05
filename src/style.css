@@ -341,3 +341,37 @@ input[type="range"]::-webkit-slider-thumb {
   transition: opacity .12s linear;
 }
 #deathFlash.on { opacity: 1; }
+
+/* ---------- 加载与烘焙进度 ---------- */
+#loading {
+  position: fixed; inset: 0; z-index: 80;
+  background: radial-gradient(120% 90% at 50% 40%, #0d0c08, #050403 70%);
+  display: flex; align-items: center; justify-content: center;
+}
+#loading.hidden { display: none; }
+.loading-box { width: min(420px, 76vw); text-align: center; }
+#loadingText {
+  margin: 0 0 16px; font-size: 13px; letter-spacing: 3px; color: rgba(232, 226, 204, .78);
+}
+.loading-track {
+  height: 2px; background: rgba(216, 178, 74, .16); overflow: hidden;
+}
+#loadingBar {
+  height: 100%; width: 0%; background: rgba(216, 178, 74, .85);
+  transition: width .18s ease;
+}
+.loading-hint {
+  margin: 14px 0 0; font-size: 10px; letter-spacing: 1px; color: rgba(232, 226, 204, .3);
+}
+
+/* ---------- perf 叠加层（左下） ---------- */
+#hudPerf {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 158px);
+  font: 10px/1.4 ui-monospace, monospace;
+  letter-spacing: .4px; color: rgba(232, 226, 204, .34);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .9);
+  pointer-events: none; z-index: 50;
+}
+#hudPerf.hidden { display: none; }

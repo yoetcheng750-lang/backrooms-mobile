@@ -15,8 +15,9 @@ import {
 } from 'three';
 import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
+import type { BakedLibrary } from './bakeTextures';
 import { createHound } from './hound';
-import { loadHdSet, makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
+import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
 import { createPostFX, type PostFX } from './post';
 
 const WALL_HEIGHT = 3.0;
@@ -64,21 +65,34 @@ function isFloor(grid: MazeGrid, gx: number, gy: number): boolean {
   return grid.cells[gy * grid.w + gx] === 1;
 }
 
-export function createWorld(
-  canvas: HTMLCanvasElement,
-  grid: MazeGrid,
-  quality: QualityPreset = QUALITY_PRESETS.medium,
-): WorldRender {
-  const context = canvas.getContext('webgl2', {
-    alpha: false,
-    antialias: false,
-    powerPreference: 'high-performance',
-  });
+export interface WorldInit {
+  canvas: HTMLCanvasElement;
+  grid: MazeGrid;
+  quality?: QualityPreset;
+  /** 外部已创建好的 renderer（烘焙阶段复用，避免重复创建 WebGL 上下文） */
+  renderer?: WebGLRenderer;
+  context?: WebGL2RenderingContext;
+  /** 烘焙好的程序化材质 */
+  library?: BakedLibrary;
+}
+
+export function createWorld(init: WorldInit): WorldRender {
+  const { canvas, grid, library } = init;
+  const quality = init.quality ?? QUALITY_PRESETS.medium;
+
+  let context = init.context;
+  if (!context) {
+    context = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      powerPreference: 'high-performance',
+    }) as WebGL2RenderingContext | null ?? undefined;
+  }
   if (!context) {
     throw new Error('当前环境无法启用 WebGL 2。请更新 Android System WebView 或用最新版 Chrome 打开游戏。');
   }
 
-  const renderer = new WebGLRenderer({ canvas, context });
+  const renderer = init.renderer ?? new WebGLRenderer({ canvas, context });
   renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
     const details = [
       gl.getProgramInfoLog(program),
@@ -109,9 +123,27 @@ export function createWorld(
   const carpetTex = makeCarpetTexture();
   const ceilingTex = makeCeilingTexture();
 
-  const wallMat = new MeshStandardMaterial({ map: wallTex, roughness: 0.92, metalness: 0 });
-  const floorMat = new MeshStandardMaterial({ map: carpetTex, roughness: 0.98, metalness: 0 });
-  const ceilMat = new MeshStandardMaterial({ map: ceilingTex, roughness: 0.95, metalness: 0 });
+  const wallMat = new MeshStandardMaterial({
+    map: library?.wall.albedo ?? wallTex,
+    normalMap: library?.wall.normal,
+    roughnessMap: library?.wall.roughness,
+    roughness: 1,
+    metalness: 0,
+  });
+  const floorMat = new MeshStandardMaterial({
+    map: library?.carpet.albedo ?? carpetTex,
+    normalMap: library?.carpet.normal,
+    roughnessMap: library?.carpet.roughness,
+    roughness: 1,
+    metalness: 0,
+  });
+  const ceilMat = new MeshStandardMaterial({
+    map: library?.ceiling.albedo ?? ceilingTex,
+    normalMap: library?.ceiling.normal,
+    roughnessMap: library?.ceiling.roughness,
+    roughness: 1,
+    metalness: 0,
+  });
 
   // ---- 统计 ----
   let floorCount = 0;
@@ -264,31 +296,6 @@ export function createWorld(
   entityGroup.visible = false;
   entityGroup.scale.setScalar(1.15);
   scene.add(entityGroup);
-
-  // 异步换成 2048 高清 PBR 贴图；失败就继续用程序化贴图
-  const baseUrl = import.meta.env.BASE_URL || './';
-  void (async () => {
-    const [wallSet, floorSet, ceilSet] = await Promise.all([
-      loadHdSet(baseUrl, 'wall'),
-      loadHdSet(baseUrl, 'carpet'),
-      loadHdSet(baseUrl, 'ceiling'),
-    ]);
-    if (wallSet.albedo) {
-      wallMat.map = wallSet.albedo;
-      if (wallSet.normal) wallMat.normalMap = wallSet.normal;
-      wallMat.needsUpdate = true;
-    }
-    if (floorSet.albedo) {
-      floorMat.map = floorSet.albedo;
-      if (floorSet.normal) floorMat.normalMap = floorSet.normal;
-      floorMat.needsUpdate = true;
-    }
-    if (ceilSet.albedo) {
-      ceilMat.map = ceilSet.albedo;
-      if (ceilSet.normal) ceilMat.normalMap = ceilSet.normal;
-      ceilMat.needsUpdate = true;
-    }
-  })();
 
   let elapsed = 0;
   let flickerValue = 1;
