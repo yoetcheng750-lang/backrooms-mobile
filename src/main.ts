@@ -6,10 +6,6 @@ import { createPlayer, stepPlayer } from './logic/player';
 import { createWorld, type WorldRender } from './render/world';
 
 const params = new URLSearchParams(location.search);
-const SEED = readInteger('seed', 20261205);
-// 场景按整图提交实例，限制尺寸以保住最差情况下的三角面预算。
-const MAP_W = readInteger('w', 44, 16, 80);
-const MAP_H = readInteger('h', 58, 16, 80);
 
 function readInteger(
   key: string,
@@ -23,34 +19,41 @@ function readInteger(
   return Number.isSafeInteger(value) && value >= min && value <= max ? value : fallback;
 }
 
-const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
-const boot = document.querySelector('#boot')!;
-const title = boot.querySelector('h1')!;
-const tip = document.querySelector('#bootTip')!;
-const meta = document.querySelector('#meta')!;
-const hud = document.querySelector('#hud')!;
-const hudFps = document.querySelector('#hudFps')!;
-const hudState = document.querySelector('#hudState')!;
-const btn = document.querySelector<HTMLButtonElement>('#btnEnter')!;
-const errorBox = document.querySelector('#err')!;
+const SEED = readInteger('seed', 20261205);
+const MAP_W = readInteger('w', 44, 16, 80);
+const MAP_H = readInteger('h', 58, 16, 80);
 
-function showMenu(heading: string, description: string, button: string): void {
-  boot.classList.remove('hidden');
-  title.textContent = heading;
-  tip.textContent = description;
-  meta.textContent = `seed=${SEED}`;
-  btn.textContent = button;
-  btn.disabled = false;
-  btn.onclick = () => location.reload();
-}
+const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
+const menu = document.querySelector<HTMLElement>('#menu')!;
+const credits = document.querySelector<HTMLElement>('#credits')!;
+const hud = document.querySelector<HTMLElement>('#hud')!;
+const hudFps = document.querySelector<HTMLElement>('#hudFps')!;
+const hudState = document.querySelector<HTMLElement>('#hudState')!;
+const tip = document.querySelector<HTMLElement>('#bootTip')!;
+const meta = document.querySelector<HTMLElement>('#meta')!;
+const errorBox = document.querySelector<HTMLElement>('#err')!;
+
+let grid: MazeGrid | null = null;
+let running = false;
 
 function showError(stage: string, error: unknown): void {
-  showMenu(stage, '可重新加载游戏。若问题持续，请记录下方错误。', '重新加载');
+  showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
   errorBox.textContent = error instanceof Error ? error.message : String(error);
   errorBox.classList.add('show');
 }
 
-/** 找一个离出生点至少 8 格的可通行格。 */
+function showMenuScreen(heading: string, buttonText: string, tipText: string): void {
+  menu.classList.remove('hidden');
+  credits.classList.add('hidden');
+  hud.classList.add('hidden');
+  const title = menu.querySelector('h1')!;
+  const first = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
+  title.textContent = heading;
+  first.textContent = buttonText;
+  tip.textContent = tipText;
+}
+
+/** 找一个离出生点至少 8 格的可通行格 */
 function pickEntitySpawn(map: MazeGrid): GridPoint {
   const spawn = map.spawn;
   for (let ring = 8; ring <= 24; ring += 1) {
@@ -65,9 +68,27 @@ function pickEntitySpawn(map: MazeGrid): GridPoint {
   return { x: 1, y: 1 };
 }
 
-function start(grid: MazeGrid): void {
-  btn.disabled = true;
-  btn.textContent = '…';
+function labelOf(mode: string): string {
+  switch (mode) {
+    case 'chase':
+      return '在追你';
+    case 'investigate':
+      return '在靠近';
+    case 'grab':
+      return '抓到你';
+    default:
+      return '在游荡';
+  }
+}
+
+function begin(): void {
+  if (!grid || running) return;
+  running = true;
+
+  menu.classList.add('hidden');
+  credits.classList.add('hidden');
+  errorBox.classList.remove('show');
+  errorBox.textContent = '';
 
   const player = createPlayer(grid);
   const entity = createEntity(grid, pickEntitySpawn(grid), SEED);
@@ -78,6 +99,7 @@ function start(grid: MazeGrid): void {
     initializedWorld.render(player, 0, entity, 0);
   } catch (error) {
     initializedWorld?.dispose();
+    running = false;
     showError('场景启动失败', error);
     return;
   }
@@ -86,9 +108,9 @@ function start(grid: MazeGrid): void {
   const input = createInput(canvas);
   const audio = createAudio();
   void audio.start().catch((error: unknown) => {
-    console.warn('音频启动失败，本次将静音运行。', error);
+    console.warn('音频启动失败，本次静音运行。', error);
   });
-  boot.classList.add('hidden');
+
   hud.classList.remove('hidden');
 
   const startedAt = performance.now();
@@ -123,6 +145,7 @@ function start(grid: MazeGrid): void {
     input.dispose();
     audio.dispose();
     world.dispose();
+    running = false;
   }
 
   function contextLost(): void {
@@ -139,7 +162,7 @@ function start(grid: MazeGrid): void {
       if (frameTime > 0) {
         const dt = Math.min(frameTime, 0.1);
         yaw += input.takeYaw();
-        const result = stepPlayer(grid, player, {
+        const result = stepPlayer(grid!, player, {
           forward: input.state.forward,
           strafe: input.state.strafe,
           yaw,
@@ -147,7 +170,7 @@ function start(grid: MazeGrid): void {
         }, dt);
 
         const loudness = result.speed < 0.3 ? 0 : Math.min(1, result.speed / 3.2);
-        const info = stepEntity(grid, entity, player, loudness, dt);
+        const info = stepEntity(grid!, entity, player, loudness, dt);
         const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
 
@@ -157,15 +180,16 @@ function start(grid: MazeGrid): void {
         if (info.grabbed) {
           stop();
           const seconds = Math.floor((now - startedAt) / 1000);
-          showMenu('它找到你了', `你在这层待了 ${seconds} 秒。`, '再来');
+          showMenuScreen('它找到你了', '再来一次', `你在这一层待了 ${seconds} 秒。`);
+          const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
+          again.onclick = () => location.reload();
           return;
         }
 
         hudElapsed += frameTime;
         hudFrames += 1;
         if (hudElapsed >= 0.4) {
-          const fps = (hudFrames / hudElapsed).toFixed(0);
-          hudFps.textContent = `${fps} fps`;
+          hudFps.textContent = `${(hudFrames / hudElapsed).toFixed(0)} fps`;
           hudState.textContent = `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}`;
           hudElapsed = 0;
           hudFrames = 0;
@@ -174,53 +198,79 @@ function start(grid: MazeGrid): void {
       raf = requestAnimationFrame(loop);
     } catch (error) {
       stop();
-      showError('游戏运行中断', error);
+      showError('运行中断', error);
     }
   }
 
   window.addEventListener('resize', resize);
   document.addEventListener('visibilitychange', visibilityChanged);
   canvas.addEventListener('webglcontextlost', contextLost);
-  visibilityChanged();
+  resize();
+  raf = requestAnimationFrame(loop);
 }
 
-function labelOf(mode: string): string {
-  switch (mode) {
-    case 'chase':
-      return '在追你';
-    case 'investigate':
-      return '在靠近';
-    case 'grab':
-      return '抓到你';
-    default:
-      return '在游荡';
-  }
+// ---- 菜单交互 ----
+function bindMenu(): void {
+  document.addEventListener('click', (event) => {
+    const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
+    if (!target) return;
+    const action = target.dataset.action;
+    if (action === 'start') {
+      if (running) return;
+      begin();
+    } else if (action === 'credits') {
+      menu.classList.add('hidden');
+      credits.classList.remove('hidden');
+    } else if (action === 'back') {
+      credits.classList.add('hidden');
+      menu.classList.remove('hidden');
+    } else if (action === 'quit') {
+      const cap = (window as unknown as { Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } } }).Capacitor;
+      if (cap?.Plugins?.App?.exitApp) cap.Plugins.App.exitApp();
+      else tip.textContent = '按手机返回键即可退出。';
+    }
+  });
+
+  // 键盘：上下选择 + 回车
+  window.addEventListener('keydown', (event) => {
+    if (running) return;
+    const items = Array.from(
+      menu.querySelectorAll<HTMLButtonElement>('#menuItems button:not(:disabled)'),
+    );
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+
+    if (event.code === 'ArrowDown' || event.code === 'KeyS') {
+      event.preventDefault();
+      items[(index + 1 + items.length) % items.length]!.focus();
+    } else if (event.code === 'ArrowUp' || event.code === 'KeyW') {
+      event.preventDefault();
+      items[(index - 1 + items.length) % items.length]!.focus();
+    } else if (event.code === 'Enter' || event.code === 'Space') {
+      const active = document.activeElement as HTMLButtonElement | null;
+      if (active && items.includes(active)) {
+        event.preventDefault();
+        active.click();
+      }
+    }
+  });
 }
 
 function bootstrap(): void {
   const t0 = performance.now();
-  const grid = generate(SEED, { w: MAP_W, h: MAP_H });
+  grid = generate(SEED, { w: MAP_W, h: MAP_H });
   const genMs = performance.now() - t0;
 
-  const floor = grid.cells.reduce((count, cell) => count + Number(cell === 1), 0);
-  const exit = grid.exits[0]!;
-  tip.textContent = `Level 0 · ${grid.w}×${grid.h} 格 · 每格 ${CELL_SIZE_METERS} 米 · 可通行 ${floor} 格`;
-  meta.textContent = `seed=${SEED} · 生成 ${genMs.toFixed(1)}ms · 出口在 (${exit.x},${exit.y})`;
-  btn.onclick = () => {
-    try {
-      start(grid);
-    } catch (error) {
-      showError('场景启动失败', error);
-    }
-  };
-  btn.disabled = false;
+  let floor = 0;
+  for (const cell of grid.cells) if (cell === 1) floor += 1;
+
+  tip.textContent = '左半屏摇杆移动，右半屏拖动转头，推到底自动跑。别让它看见你。';
+  meta.textContent = `${grid.w}×${grid.h} 格 · 每格 ${CELL_SIZE_METERS} 米 · ${floor} 格可走 · ${genMs.toFixed(1)}ms`;
 }
 
 try {
   bootstrap();
+  bindMenu();
 } catch (error) {
-  showError('地图加载失败', error);
+  showError('地图生成失败', error);
 }
-
-document.addEventListener('gesturestart', (event) => event.preventDefault());
-document.addEventListener('dblclick', (event) => event.preventDefault());

@@ -1,38 +1,118 @@
 :root {
-  --wall: #c9ba7a;
-  --floor: #8f8046;
-  --ink: #ece5c8;
-  --dim: #8d8668;
+  --ink: #e8e2cc;
+  --dim: #7d7663;
+  --faint: #4a463a;
+  --accent: #d8b24a;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
-  margin: 0; height: 100%; overflow: hidden; background: #070604; color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  margin: 0; height: 100%; overflow: hidden; background: #060604; color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Helvetica Neue", sans-serif;
   touch-action: none; user-select: none;
 }
 #view { display: block; width: 100vw; height: 100vh; }
 
+/* ---------- 通用全屏层 ---------- */
 .screen {
-  position: fixed; inset: 0; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 10px; padding: 32px;
-  text-align: center; background: radial-gradient(120% 90% at 50% 30%, #171308, #070604 70%);
+  position: fixed; inset: 0; z-index: 20;
+  background: radial-gradient(130% 100% at 30% 40%, #0d0c08 0%, #060604 62%, #000 100%);
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: max(22px, env(safe-area-inset-top)) max(28px, env(safe-area-inset-right))
+           max(18px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left));
 }
 .screen.hidden { display: none; }
-.screen h1 {
-  margin: 0; font-size: 40px; letter-spacing: 16px; font-weight: 700; color: #d8c98a;
-  text-shadow: 0 0 24px rgba(216, 201, 138, .35);
-}
-.sub { margin: 0; color: var(--dim); font-size: 12px; letter-spacing: 4px; text-transform: uppercase; }
-.tip { margin: 14px 0 0; color: #a49b72; font-size: 13px; line-height: 1.6; max-width: 22em; }
-.meta { margin: 6px 0 0; color: #6f6a52; font-size: 11px; font-family: ui-monospace, monospace; }
-button {
-  margin-top: 20px; padding: 14px 52px; border: 1px solid #6b6141; border-radius: 2px;
-  font-size: 16px; letter-spacing: 6px; color: #e6d9a3; background: rgba(40, 34, 18, .7);
-  font-family: inherit; transition: background .15s ease, border-color .15s ease;
-}
-button:disabled { opacity: .35; }
-button:not(:disabled):active { background: rgba(70, 60, 30, .9); border-color: #a3924f; }
 
+/* ---------- 主菜单 ---------- */
+.menu-left { display: flex; flex-direction: column; }
+.eyebrow {
+  margin: 0 0 6px; font-size: 9px; letter-spacing: 6px;
+  color: var(--faint); text-transform: uppercase;
+}
+.screen h1 {
+  margin: 0; font-weight: 200; font-size: 54px; line-height: 1;
+  letter-spacing: 22px; color: #f0e9d0;
+  text-shadow: 0 0 40px rgba(216, 178, 74, .18);
+}
+.level {
+  margin: 10px 0 0; font-size: 10px; letter-spacing: 4px;
+  color: var(--dim); text-transform: uppercase;
+}
+
+#menuItems {
+  margin: clamp(18px, 5vh, 44px) 0 0;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+}
+#menuItems button {
+  position: relative; appearance: none; border: 0; background: none;
+  padding: 9px 4px 9px 22px; margin: 0;
+  font: inherit; font-size: 15px; font-weight: 300; letter-spacing: 3px;
+  color: var(--dim); text-align: left; cursor: pointer;
+  transition: color .16s ease, letter-spacing .16s ease;
+}
+#menuItems button::before {
+  content: ""; position: absolute; left: 0; top: 50%; width: 12px; height: 1px;
+  background: currentColor; opacity: 0; transform: translateY(-50%);
+  transition: opacity .16s ease, width .16s ease;
+}
+#menuItems button:hover,
+#menuItems button:focus-visible {
+  color: #f0e9d0; letter-spacing: 4px; outline: none;
+}
+#menuItems button:hover::before,
+#menuItems button:focus-visible::before {
+  opacity: 1; width: 16px; background: var(--accent);
+}
+#menuItems button:disabled { color: var(--faint); cursor: default; }
+#menuItems button:disabled:hover { letter-spacing: 3px; }
+#menuItems button:disabled:hover::before { opacity: 0; }
+.soon { font-size: 9px; letter-spacing: 1px; color: var(--faint); margin-left: 6px; }
+
+.tip {
+  margin: 14px 0 0; max-width: 30em;
+  font-size: 11px; line-height: 1.7; color: var(--faint);
+}
+
+.menu-foot {
+  display: flex; justify-content: space-between; gap: 16px;
+  font: 10px/1.4 ui-monospace, SFMono-Regular, monospace;
+  letter-spacing: 1px; color: var(--faint);
+}
+
+/* ---------- 制作人员 ---------- */
+#credits { justify-content: center; align-items: flex-start; }
+.credits-body { max-width: 30em; }
+.credits-body h2 {
+  margin: 0 0 18px; font-weight: 200; font-size: 22px; letter-spacing: 8px; color: #f0e9d0;
+}
+.credits-body dl {
+  margin: 0; display: grid; grid-template-columns: 7em 1fr; gap: 8px 14px;
+  font-size: 12px; line-height: 1.6;
+}
+.credits-body dt { color: var(--faint); letter-spacing: 1px; }
+.credits-body dd { margin: 0; color: var(--dim); }
+.credits-body button {
+  margin-top: 26px; appearance: none; border: 0; background: none;
+  padding: 0; font: inherit; font-size: 13px; letter-spacing: 3px;
+  color: var(--dim); cursor: pointer;
+}
+.credits-body button:hover { color: #f0e9d0; }
+
+/* ---------- 游戏内 HUD ---------- */
+#hud {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 10px);
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  display: flex; justify-content: space-between; gap: 12px;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, monospace;
+  letter-spacing: .5px; color: rgba(230, 217, 163, .5);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .9);
+  pointer-events: none; z-index: 50;
+}
+#hud.hidden { display: none; }
+#hudState { color: rgba(255, 155, 155, .62); }
+
+/* ---------- 错误浮层 ---------- */
 #err {
   position: fixed; inset: auto 0 0 0; max-height: 45vh; overflow: auto; margin: 0;
   padding: 10px 12px; font: 11px/1.5 ui-monospace, monospace; color: #ff9b9b;
@@ -40,51 +120,24 @@ button:not(:disabled):active { background: rgba(70, 60, 30, .9); border-color: #
 }
 #err.show { display: block; }
 
-/* ---------- 游戏内 HUD（横屏用，边缘避开挖孔和手势条） ---------- */
-#hud {
-  position: fixed;
-  top: calc(env(safe-area-inset-top) + 10px);
-  left: max(16px, env(safe-area-inset-left));
-  right: max(16px, env(safe-area-inset-right));
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font: 11px/1.4 ui-monospace, SFMono-Regular, monospace;
-  letter-spacing: .5px;
-  color: rgba(230, 217, 163, .5);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, .9);
-  pointer-events: none;
-  z-index: 50;
-}
-#hud.hidden { display: none; }
-#hudState { color: rgba(255, 155, 155, .62); }
-
-/* ---------- 横屏（APK 的主场景） ---------- */
+/* ---------- 横屏（APK 主场景） ---------- */
 @media (orientation: landscape) {
   .screen {
-    gap: 4px;
-    padding: 12px 40px;
+    padding: max(16px, env(safe-area-inset-top)) max(40px, env(safe-area-inset-right))
+             max(14px, env(safe-area-inset-bottom)) max(40px, env(safe-area-inset-left));
   }
-  .screen h1 {
-    font-size: 30px;
-    letter-spacing: 14px;
-  }
-  .sub { font-size: 10px; letter-spacing: 3px; }
-  .tip {
-    margin: 6px 0 0;
-    font-size: 12px;
-    line-height: 1.55;
-    max-width: 34em;
-  }
-  .meta { font-size: 10px; }
-  button {
-    margin-top: 10px;
-    padding: 10px 44px;
-    font-size: 15px;
-    letter-spacing: 5px;
-  }
-  #err {
-    max-height: 60vh;
-    font-size: 10px;
-  }
+  .screen h1 { font-size: 46px; letter-spacing: 18px; }
+  .level { margin-top: 8px; }
+  #menuItems { margin-top: 14px; }
+  #menuItems button { padding: 7px 4px 7px 22px; font-size: 14px; }
+  .tip { margin-top: 10px; font-size: 10px; }
+  #err { max-height: 60vh; font-size: 10px; }
+}
+
+/* 很矮的横屏（如 16:9 且状态栏占位）时进一步压缩 */
+@media (orientation: landscape) and (max-height: 400px) {
+  .screen h1 { font-size: 34px; letter-spacing: 14px; }
+  #menuItems { margin-top: 8px; }
+  #menuItems button { padding: 5px 4px 5px 22px; font-size: 13px; }
+  .tip { display: none; }
 }

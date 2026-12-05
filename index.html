@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
-  <meta name="theme-color" content="#0a0906" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#070705" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>后室 · Backrooms</title>
   <link rel="stylesheet" href="/src/style.css" />
@@ -12,12 +11,42 @@
 <body>
   <canvas id="view"></canvas>
 
-  <div id="boot" class="screen">
-    <h1>后 室</h1>
-    <p class="sub">Level 0 · The Lobby</p>
-    <p class="tip" id="bootTip">加载中…</p>
-    <button id="btnEnter" type="button" disabled>进入</button>
-    <p class="meta" id="meta"></p>
+  <!-- 主菜单：参考《逃离后室》的极简暗色排版 -->
+  <div id="menu" class="screen">
+    <div class="menu-left">
+      <p class="eyebrow">BACKROOMS</p>
+      <h1>后 室</h1>
+      <p class="level">LEVEL 0 · THE LOBBY</p>
+
+      <nav id="menuItems">
+        <button type="button" data-action="start">开始游戏</button>
+        <button type="button" data-action="settings" disabled>设置 <span class="soon">开发中</span></button>
+        <button type="button" data-action="credits">制作人员</button>
+        <button type="button" data-action="quit">退出</button>
+      </nav>
+
+      <p id="bootTip" class="tip">加载中…</p>
+    </div>
+
+    <div class="menu-foot">
+      <span id="version">v0.3.0</span>
+      <span id="meta"></span>
+    </div>
+  </div>
+
+  <!-- 制作人员 -->
+  <div id="credits" class="screen hidden">
+    <div class="credits-body">
+      <h2>制作人员</h2>
+      <dl>
+        <dt>设计 / 制作</dt><dd>YOET</dd>
+        <dt>引擎</dt><dd>three.js · TypeScript</dd>
+        <dt>主体代码</dt><dd>Little Code Sauce</dd>
+        <dt>代码审查</dt><dd>ChatGPT Plus</dd>
+        <dt>灵感</dt><dd>《逃离后室》Escape the Backrooms</dd>
+      </dl>
+      <button type="button" data-action="back">返回</button>
+    </div>
   </div>
 
   <div id="hud" class="hidden">
@@ -36,7 +65,7 @@
       }
       window.addEventListener('error', (event) => {
         if (event.target instanceof HTMLScriptElement && event.target.type === 'module') {
-          tip.textContent = '游戏脚本加载失败。请重新加载，或检查部署是否包含完整的 dist 目录。';
+          tip.textContent = '脚本加载失败，请重新加载。';
         }
       }, true);
     })();
