@@ -3,6 +3,8 @@ import { createInput } from './input/touch';
 import { createEntity, stepEntity } from './logic/entity';
 import { CELL_SIZE_METERS, generate, type GridPoint, type MazeGrid } from './logic/maze';
 import { createPlayer, stepPlayer } from './logic/player';
+import { createMusic, type MusicPlayer } from './audio/music';
+import { createMenuScene, type MenuScene } from './render/menuScene';
 import { createWorld, QUALITY_PRESETS, type QualityLevel, type WorldRender } from './render/world';
 
 const params = new URLSearchParams(location.search);
@@ -74,6 +76,9 @@ const errorBox = document.querySelector<HTMLElement>('#err')!;
 let grid: MazeGrid | null = null;
 let running = false;
 let stopCurrent: (() => void) | null = null;
+let menuScene: MenuScene | null = null;
+let menuRaf = 0;
+let music: MusicPlayer | null = null;
 /** 局内打开设置时暂停主循环 */
 let paused = false;
 
@@ -127,6 +132,8 @@ function begin(): void {
   if (!grid || running) return;
   running = true;
 
+  stopMenuScene();
+  music?.pause();
   menu.classList.add('hidden');
   credits.classList.add('hidden');
   errorBox.classList.remove('show');
@@ -286,6 +293,46 @@ function begin(): void {
   raf = requestAnimationFrame(loop);
 }
 
+// ---- 主菜单背景与音乐 ----
+function startMenuScene(): void {
+  if (menuScene) return;
+  const canvas = document.getElementById('menuCanvas') as HTMLCanvasElement | null;
+  if (!canvas) return;
+
+  try {
+    menuScene = createMenuScene(canvas);
+  } catch (error) {
+    console.warn('主菜单背景启动失败', error);
+    return;
+  }
+
+  menuScene.resize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
+  let last = performance.now();
+
+  const loop = (now: number): void => {
+    menuRaf = requestAnimationFrame(loop);
+    if (!menuScene) return;
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    if (dt > 0) menuScene.render(dt);
+  };
+  menuRaf = requestAnimationFrame(loop);
+}
+
+function stopMenuScene(): void {
+  if (menuRaf) cancelAnimationFrame(menuRaf);
+  menuRaf = 0;
+  menuScene?.dispose();
+  menuScene = null;
+}
+
+function ensureMusic(): MusicPlayer {
+  if (!music) {
+    music = createMusic('music/menu.ogg', Math.min(0.5, settings.volume * 0.6));
+  }
+  return music;
+}
+
 // ---- 设置页 ----
 function bindSettings(): void {
   const panel = document.getElementById('settings');
@@ -337,6 +384,8 @@ let inGameSettings = false;
 function openSettingsInGame(): void {
   inGameSettings = true;
   paused = true;
+  // 摇杆和蹲键必须让开，否则会盖住设置页的按钮
+  document.getElementById('controls')?.classList.add('hidden');
   document.getElementById('settings')?.classList.remove('hidden');
 }
 
@@ -345,6 +394,7 @@ function closeSettingsInGame(): void {
   inGameSettings = false;
   paused = false;
   document.getElementById('settings')?.classList.add('hidden');
+  document.getElementById('controls')?.classList.remove('hidden');
 }
 
 document.addEventListener('pointerup', (event) => {
@@ -355,6 +405,12 @@ document.addEventListener('pointerup', (event) => {
     event.preventDefault();
     event.stopPropagation();
     openSettingsInGame();
+    return;
+  }
+  if (target.closest('#btnCloseSettings')) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeSettingsInGame();
     return;
   }
   if (target.closest('#btnToMenu') && running) {
@@ -373,6 +429,8 @@ function quitToMenu(): void {
   document.getElementById('controls')?.classList.add('hidden');
   hud.classList.add('hidden');
   showMenuScreen('THE BACKROOMS', '继续游戏', '刚才那一层还在。');
+  startMenuScene();
+  ensureMusic().play();
 }
 
 // 用捕获阶段绑，避免被 canvas 的指针捕获吃掉
@@ -462,6 +520,9 @@ try {
   bootstrap();
   bindMenu();
   bindSettings();
+  startMenuScene();
+  // 首次点击菜单任意位置时开始播音乐（浏览器要求手势）
+  window.addEventListener('pointerdown', () => ensureMusic().play(), { once: true, capture: true });
 } catch (error) {
   showError('地图生成失败', error);
 }

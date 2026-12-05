@@ -116,7 +116,8 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     }
     setKnob(dx, dy);
     stickStrafe = dx / STICK_TRAVEL;
-    stickForward = -dy / STICK_TRAVEL; // 向上推 = 前进
+    // 按你的要求翻转：向下推 = 前进，向上推 = 后退
+    stickForward = dy / STICK_TRAVEL;
     syncFromStick();
   };
 
