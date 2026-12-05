@@ -1,0 +1,233 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CELL_SIZE_METERS,
+  type MazeGrid,
+} from './maze';
+import {
+  DEFAULT_PLAYER_CONFIG,
+  PLAYER_RADIUS,
+  bobOffset,
+  cellCenter,
+  cellRect,
+  createPlayer,
+  stepPlayer,
+  worldToCell,
+} from './player';
+import type { PlayerInput, PlayerState } from './player';
+
+/** 手制地图：solid(gx,gy) 返回 true 表示墙。越界永远算墙。 */
+function makeGrid(w: number, h: number, solid: (gx: number, gy: number) => boolean): MazeGrid {
+  const cells = new Uint8Array(w * h);
+  for (let gy = 0; gy < h; gy += 1) {
+    for (let gx = 0; gx < w; gx += 1) {
+      cells[gy * w + gx] = solid(gx, gy) ? 0 : 1;
+    }
+  }
+  return { w, h, cells, spawn: { x: 1, y: 1 }, exits: [] };
+}
+
+function input(partial: Partial<PlayerInput> = {}): PlayerInput {
+  return { forward: 0, strafe: 0, yaw: 0, sprint: false, ...partial };
+}
+
+/** 点到所有墙块的最小距离（可用于断言"没有嵌进墙里"）。 */
+function distanceToWalls(grid: MazeGrid, x: number, z: number): number {
+  let best = Infinity;
+  for (let gy = 0; gy < grid.h; gy += 1) {
+    for (let gx = 0; gx < grid.w; gx += 1) {
+      if (grid.cells[gy * grid.w + gx] === 1) continue;
+      const r = cellRect(gx, gy);
+      const nx = Math.max(r.minX, Math.min(x, r.maxX));
+      const nz = Math.max(r.minZ, Math.min(z, r.maxZ));
+      best = Math.min(best, Math.hypot(x - nx, z - nz));
+    }
+  }
+  return best;
+}
+
+function run(grid: MazeGrid, state: PlayerState, inp: PlayerInput, seconds: number, dt = 1 / 60): void {
+  const frames = Math.round(seconds / dt);
+  for (let i = 0; i < frames; i += 1) stepPlayer(grid, state, inp, dt);
+}
+
+describe('坐标系', () => {
+  it('格子与世界坐标互为逆变换', () => {
+    expect(cellRect(0, 0)).toEqual({ minX: 0, maxX: 3, minZ: 0, maxZ: 3 });
+    expect(cellRect(2, 3)).toEqual({ minX: 6, maxX: 9, minZ: 9, maxZ: 12 });
+
+    const c = cellCenter(4, 5);
+    expect(c).toEqual({ x: 13.5, z: 16.5 });
+    expect(worldToCell(c.x, c.z)).toEqual({ x: 4, y: 5 });
+  });
+
+  it('出生点位于 spawn 格子的中心', () => {
+    const grid = makeGrid(5, 5, () => false);
+    const p = createPlayer(grid);
+    expect(p).toEqual({ x: 4.5, z: 4.5, vx: 0, vz: 0, bob: 0 });
+  });
+});
+
+describe('移动', () => {
+  it('空场直线前进接近步行速度', () => {
+    const grid = makeGrid(40, 40, () => false);
+    const p = createPlayer(grid);
+    const startZ = p.z;
+    run(grid, p, input({ forward: 1 }), 1);
+
+    const travelled = p.x - 4.5;
+    expect(travelled).toBeGreaterThan(DEFAULT_PLAYER_CONFIG.walkSpeed * 0.95);
+    expect(travelled).toBeLessThan(DEFAULT_PLAYER_CONFIG.walkSpeed * 1.02);
+    expect(Math.abs(p.z - startZ)).toBeLessThan(1e-6);
+  });
+
+  it('冲刺比步行快，且不会超过 sprintSpeed', () => {
+    const grid = makeGrid(60, 10, () => false);
+
+    const walker = createPlayer(grid);
+    run(grid, walker, input({ forward: 1 }), 1.5);
+    const walkDist = walker.x - 4.5;
+
+    const runner = createPlayer(grid);
+    run(grid, runner, input({ forward: 1, sprint: true }), 1.5);
+    const runDist = runner.x - 4.5;
+
+    expect(runDist).toBeGreaterThan(walkDist * 1.3);
+    expect(runDist / 1.5).toBeLessThanOrEqual(DEFAULT_PLAYER_CONFIG.sprintSpeed + 1e-6);
+  });
+
+  it('松手后会减速停下，不会无限滑行', () => {
+    const grid = makeGrid(60, 10, () => false);
+    const p = createPlayer(grid);
+    run(grid, p, input({ forward: 1 }), 1);
+    run(grid, p, input(), 3);
+
+    expect(Math.hypot(p.vx, p.vz)).toBeLessThan(1e-3);
+  });
+
+  it('yaw 决定朝向：yaw = π/2 时前进变为 +Z', () => {
+    const grid = makeGrid(30, 30, () => false);
+    const p = createPlayer(grid);
+    const startX = p.x;
+    run(grid, p, input({ forward: 1, yaw: Math.PI / 2 }), 1);
+
+    expect(p.z - 4.5).toBeGreaterThan(2.5);
+    expect(Math.abs(p.x - startX)).toBeLessThan(1e-6);
+  });
+});
+
+describe('碰撞', () => {
+  it('正面撞墙不会穿过去，且停在半径之外', () => {
+    // 第 6 列是墙，玩家从第 1 格出发
+    const grid = makeGrid(12, 5, (gx) => gx === 6);
+    const p = createPlayer(grid);
+    run(grid, p, input({ forward: 1, sprint: true }), 2);
+
+    const wallLeftEdge = 6 * CELL_SIZE_METERS;
+    expect(p.x).toBeLessThan(wallLeftEdge);
+    expect(p.x).toBeLessThanOrEqual(wallLeftEdge - PLAYER_RADIUS + 1e-6);
+    expect(distanceToWalls(grid, p.x, p.z)).toBeGreaterThanOrEqual(PLAYER_RADIUS - 1e-6);
+  });
+
+  it('斜向撞墙会沿墙滑行，不会卡死', () => {
+    // 右侧第 6 列整面墙
+    const grid = makeGrid(12, 40, (gx) => gx === 6);
+    const p = createPlayer(grid);
+    const startZ = p.z;
+
+    // 朝右上 45° 冲 2 秒
+    run(grid, p, input({ forward: 1, strafe: 1, sprint: true }), 2);
+
+    expect(p.x).toBeLessThanOrEqual(6 * CELL_SIZE_METERS - PLAYER_RADIUS + 1e-6);
+    // 沿墙方向仍应明显前进
+    expect(p.z - startZ).toBeGreaterThan(3);
+  });
+
+  it('直角角落里不会陷进墙内，也能退出来', () => {
+    // 右上角封死：gx>=6 或 gy>=6 为墙
+    const grid = makeGrid(12, 12, (gx, gy) => gx >= 6 || gy >= 6);
+    const p = createPlayer(grid);
+
+    run(grid, p, input({ forward: 1, strafe: 1 }), 2);
+    expect(distanceToWalls(grid, p.x, p.z)).toBeGreaterThanOrEqual(PLAYER_RADIUS - 1e-6);
+
+    const cornerX = p.x;
+    const cornerZ = p.z;
+    run(grid, p, input({ forward: -1, strafe: -1 }), 1.5);
+    expect(cornerX - p.x).toBeGreaterThan(1);
+    expect(cornerZ - p.z).toBeGreaterThan(1);
+    expect(distanceToWalls(grid, p.x, p.z)).toBeGreaterThanOrEqual(PLAYER_RADIUS - 1e-6);
+  });
+
+  it('低帧率（dt = 0.25s）也不会穿墙', () => {
+    const grid = makeGrid(12, 5, (gx) => gx === 6);
+    const p = createPlayer(grid);
+
+    for (let i = 0; i < 8; i += 1) stepPlayer(grid, p, input({ forward: 1, sprint: true }), 0.25);
+
+    expect(p.x).toBeLessThanOrEqual(6 * CELL_SIZE_METERS - PLAYER_RADIUS + 1e-6);
+    expect(Number.isFinite(p.x)).toBe(true);
+    expect(Number.isFinite(p.z)).toBe(true);
+  });
+
+  it('极端 dt 下位置仍然有限且不越界', () => {
+    const grid = makeGrid(12, 12, (gx, gy) => gx === 0 || gy === 0 || gx === 11 || gy === 11);
+    const p = createPlayer(grid);
+
+    stepPlayer(grid, p, input({ forward: 1, strafe: 1 }), 5);
+    expect(Number.isFinite(p.x)).toBe(true);
+    expect(Number.isFinite(p.z)).toBe(true);
+    expect(p.x).toBeGreaterThan(0);
+    expect(p.z).toBeGreaterThan(0);
+    expect(p.x).toBeLessThan(12 * CELL_SIZE_METERS);
+    expect(p.z).toBeLessThan(12 * CELL_SIZE_METERS);
+  });
+
+  it('随机乱走 600 帧，任何时刻都不嵌进墙里', () => {
+    const grid = makeGrid(20, 20, (gx, gy) => gx % 5 === 0 || gy % 7 === 0);
+    const p = createPlayer(grid);
+
+    let state = 12345;
+    const rand = (): number => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 0x1_0000_0000;
+    };
+
+    for (let i = 0; i < 600; i += 1) {
+      const inp = input({
+        forward: rand() * 2 - 1,
+        strafe: rand() * 2 - 1,
+        yaw: rand() * Math.PI * 2,
+        sprint: rand() > 0.5,
+      });
+      stepPlayer(grid, p, inp, 1 / 60);
+      expect(distanceToWalls(grid, p.x, p.z)).toBeGreaterThanOrEqual(PLAYER_RADIUS - 1e-5);
+    }
+  });
+});
+
+describe('晃动', () => {
+  it('移动时 bob 单调增长，静止时不变', () => {
+    const grid = makeGrid(40, 10, () => false);
+    const p = createPlayer(grid);
+    const before = p.bob;
+
+    run(grid, p, input({ forward: 1 }), 1);
+    const moving = p.bob;
+    expect(moving).toBeGreaterThan(before + 5);
+
+    // 松手后还有一小段减速，减速期间 bob 继续走；停下来之后必须彻底停止
+    run(grid, p, input(), 1);
+    const settled = p.bob;
+    expect(settled).toBeGreaterThan(moving);
+
+    run(grid, p, input(), 1);
+    expect(p.bob).toBeCloseTo(settled, 6);
+  });
+
+  it('bobOffset 落在 ±amplitude 内', () => {
+    for (let i = 0; i < 20; i += 1) {
+      const state: PlayerState = { x: 0, z: 0, vx: 0, vz: 0, bob: i * 0.7 };
+      expect(Math.abs(bobOffset(state))).toBeLessThanOrEqual(0.035 + 1e-9);
+    }
+  });
+});
