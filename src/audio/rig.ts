@@ -12,6 +12,10 @@ export interface AudioState {
   stress: number;
   /** 实体状态，用于判断是否加"追击"的低频压迫音 */
   mode: string;
+  /** 是否蹲着（影响脚步间隔与音量） */
+  crouching?: boolean;
+  /** 触发一次真实录音的脚步（由采样层播放） */
+  onFootstep?: (loudness: number) => void;
 }
 
 export interface AudioRig {
@@ -169,12 +173,15 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         humGain.gain.value += (target - humGain.gain.value) * Math.min(1, dt * 3);
       }
 
-      // 脚步：速度越快越密
+      // 脚步：速度越快越密；有真实采样时交给采样层，合成音只做兜底
       if (state.speed > 0.35) {
+        const stride = state.crouching ? 2.7 : 2.1;
         stepAccumulator += state.speed * dt;
-        if (stepAccumulator > 2.2) {
+        if (stepAccumulator > stride) {
           stepAccumulator = 0;
-          noiseBurst(ctx, master, 0.095, 820 + Math.random() * 240, 1.4, 0.085);
+          const loudness = Math.min(1, 0.28 + state.speed * 0.16);
+          if (state.onFootstep) state.onFootstep(loudness);
+          else noiseBurst(ctx, master, 0.095, 820 + Math.random() * 240, 1.4, 0.085);
         }
       } else {
         stepAccumulator = Math.min(stepAccumulator, 1.4);

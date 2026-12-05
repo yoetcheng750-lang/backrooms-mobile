@@ -4,6 +4,7 @@ import { createEntity, stepEntity } from './logic/entity';
 import { CELL_SIZE_METERS, generate, type GridPoint, type MazeGrid } from './logic/maze';
 import { createPlayer, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
+import { createAmbient, type Ambient } from './audio/samples';
 import { createSfx, type Sfx } from './audio/sfx';
 import { createMenuScene, type MenuScene } from './render/menuScene';
 import { WebGLRenderer } from 'three';
@@ -94,6 +95,7 @@ let menuRaf = 0;
 let music: MusicPlayer | null = null;
 
 let sfx: Sfx | null = null;
+let ambient: Ambient | null = null;
 /** 局内打开设置时暂停主循环 */
 let paused = false;
 
@@ -193,6 +195,7 @@ async function begin(): Promise<void> {
   const propState = new Map<string, 'idle' | 'active' | 'open'>();
   let powered = false;
   let cleared = false;
+  let growlTimer = 6;
 
   const player = createPlayer(grid);
   const entity = createEntity(grid, pickEntitySpawn(grid), SEED);
@@ -312,6 +315,7 @@ async function begin(): Promise<void> {
         if (def.kind === 'exit') {
           if (!powered) return false;
           setProp(def.id, 'open');
+          amb.door();
           if (!cleared) {
             cleared = true;
             quests.complete('level0-main', 'escape');
@@ -433,6 +437,9 @@ async function begin(): Promise<void> {
     ensureMusic().play();
   }
   const input = createInput(canvas, { sensitivity: settings.sensitivity });
+  const amb = ensureAmbient();
+  amb.startWind();
+
   const audio = createAudio({ volume: settings.volume });
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
@@ -586,6 +593,22 @@ async function begin(): Promise<void> {
         }
 
         // 交互检测
+        // 实体低吼：追逐时频繁，靠近时偶尔
+        growlTimer -= dt;
+        if (growlTimer <= 0) {
+          const chasing = entity.mode === 'chase' || entity.mode === 'grab';
+          const near = Math.hypot(entity.x - player.x, entity.z - player.z) < 16;
+          if (chasing) {
+            amb.growl(1);
+            growlTimer = 2.4 + Math.random() * 1.8;
+          } else if (near) {
+            amb.growl(0.4);
+            growlTimer = 7 + Math.random() * 6;
+          } else {
+            growlTimer = 4;
+          }
+        }
+
         const target = registry.update(activeGrid, player.x, player.z, yaw, dt);
         if (interactBtn) {
           const label = target?.label ?? '交互';
@@ -604,7 +627,13 @@ async function begin(): Promise<void> {
         }
 
         world.render(player, yaw, pitch, entity, dt);
-        audio.update(dt, { speed: result.speed, stress, mode: entity.mode });
+        audio.update(dt, {
+          speed: result.speed,
+          stress,
+          mode: entity.mode,
+          crouching: player.crouching,
+          onFootstep: (loudness) => amb.step(loudness),
+        });
 
         // 被抓：先播 1.4 秒死亡镜头，再结算
         if (info.grabbed && dying === 0) {
@@ -687,6 +716,11 @@ function ensureMusic(): MusicPlayer {
 function ensureSfx(): Sfx {
   if (!sfx) sfx = createSfx(Math.max(0.6, settings.volume));
   return sfx;
+}
+
+function ensureAmbient(): Ambient {
+  if (!ambient) ambient = createAmbient(Math.max(0.7, settings.volume));
+  return ambient;
 }
 
 /** 给菜单和设置里的可点元素挂上点击/悬停音效 */

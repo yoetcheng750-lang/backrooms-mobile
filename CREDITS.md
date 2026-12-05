@@ -13,6 +13,17 @@
 
 其余所有音效（灯管嗡鸣、脚步、心跳、金属声）都是运行时用 **WebAudio 合成**，没有音频文件。
 
+### 恐怖音效库 vol.1（用户提供，`/storage/emulated/0/YOET/听觉模型/`）
+
+| 文件 | 来源 | 用途 |
+|---|---|---|
+| `public/audio/step/carpet-1~4.ogg` | Carpet Footstep (1-4) | 地毯脚步，随机轮播 |
+| `public/audio/entity/growl-1~4.ogg` | Monster Growl (1,2,3,4) | 实体低吼 |
+| `public/audio/world/door-1~2.ogg` | Creaking Door (1-2) | 出口门开启 |
+| `public/audio/world/wind-1~2.ogg` | Ambient Wind (1,6) | 环境风，循环 |
+
+全部转码为 48~56kbps Opus，总计约 560 KB。
+
 ## 贴图
 
 全部用 **Canvas 在运行时生成**，仓库里没有任何图片素材：

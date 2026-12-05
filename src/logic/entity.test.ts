@@ -60,18 +60,42 @@ describe('感知与状态机', () => {
     expect(entity.mode).toBe('chase');
   });
 
-  it('墙后有跑动声只能引来调查，不会直接 chase', () => {
+  it('墙后的跑动声会被削弱，只引来调查不会立刻锁定', () => {
     const grid = makeGrid(20, 10, (gx) => gx === 5);
     const entity = createEntity(grid, { x: 1, y: 5 }, 3);
-    // 6 格 = 18 米：在听觉范围（22 米）内，但超过视线（16 米）且被墙挡
+    // 6 格 = 18 米：在听觉范围内，但超过视线距离，且中间隔了一堵墙
     const player = cellCenter(7, 5);
 
     run(grid, entity, player, 1, 2.5);
 
-    // 警觉度会被声音拉满，但没有视线就不允许进入 chase
     expect(entity.mode).toBe('investigate');
-    expect(entity.alert).toBeGreaterThan(0.9);
+    // 隔墙后被衰减，2.5 秒内拉不满
+    expect(entity.alert).toBeGreaterThan(0.3);
+    expect(entity.alert).toBeLessThan(0.9);
     expect(entity.mode).not.toBe('chase');
+  });
+
+  it('同样距离但中间没墙时，警觉上升明显更快', () => {
+    const openGrid = makeGrid(20, 10);
+    const walledGrid = makeGrid(20, 10, (gx) => gx === 5);
+
+    const a = createEntity(openGrid, { x: 1, y: 5 }, 3);
+    run(openGrid, a, cellCenter(7, 5), 1, 2.5);
+
+    const b = createEntity(walledGrid, { x: 1, y: 5 }, 3);
+    run(walledGrid, b, cellCenter(7, 5), 1, 2.5);
+
+    expect(a.alert).toBeGreaterThan(b.alert);
+  });
+
+  it('蹲行隔着墙几乎听不见', () => {
+    // 18 米、隔一堵墙、蹲行：衰减后低于听觉阈值
+    const grid = makeGrid(20, 10, (gx) => gx === 5);
+    const entity = createEntity(grid, { x: 1, y: 5 }, 3);
+    run(grid, entity, cellCenter(7, 5), 0.12, 3);
+
+    expect(entity.alert).toBeLessThan(0.05);
+    expect(entity.mode).toBe('patrol');
   });
 
   it('玩家静止且距离超过听觉范围时警觉度保持 0', () => {

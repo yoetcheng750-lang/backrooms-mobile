@@ -1,3 +1,4 @@
+import { HEARING_THRESHOLD, hears, type SoundEvent } from './hearing';
 import { CELL_SIZE_METERS, findPath, isWalkable, type GridPoint, type MazeGrid } from './maze';
 
 export type EntityMode = 'dormant' | 'patrol' | 'investigate' | 'chase' | 'grab';
@@ -222,6 +223,8 @@ export function stepEntity(
   playerLoudness: number,
   dt: number,
   config: EntityConfig = DEFAULT_ENTITY,
+  /** 可选：额外的声音事件（开关、门、总闸等），会一并参与听觉判定 */
+  extraSounds: readonly SoundEvent[] = [],
 ): StepInfo {
   const distance = Math.hypot(player.x - state.x, player.z - state.z);
   const selfCell = entityCell(state);
@@ -231,19 +234,44 @@ export function stepEntity(
   };
 
   const sees = distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell);
-  const hears =
-    playerLoudness > 0.01 &&
-    distance <= config.hearingRadius * Math.min(1, 0.35 + playerLoudness);
+
+  // 听觉：脚步声 + 额外声源，都要经过墙体衰减
+  let heardStrength = 0;
+  let heardAt: { x: number; z: number } | null = null;
+
+  if (playerLoudness > 0.01) {
+    const result = hears(
+      grid,
+      { x: player.x, z: player.z, kind: 'step', intensity: playerLoudness },
+      state.x,
+      state.z,
+      Math.round(dt * 1000),
+    );
+    if (result.strength > HEARING_THRESHOLD && result.distance <= config.hearingRadius) {
+      heardStrength = result.strength;
+      heardAt = result.perceived;
+    }
+  }
+
+  for (const sound of extraSounds) {
+    const result = hears(grid, sound, state.x, state.z, Math.round(dt * 1000) + 7);
+    if (result.strength > heardStrength && result.distance <= config.hearingRadius) {
+      heardStrength = result.strength;
+      heardAt = result.perceived;
+    }
+  }
+
+  const hearsSomething = heardAt !== null && heardStrength > HEARING_THRESHOLD;
 
   // ---- 感知与记忆 ----
   if (sees) {
     state.alert = Math.min(1, state.alert + dt * 3.2);
     state.lastKnown = { x: player.x, z: player.z };
     state.memory = config.memoryTime;
-  } else if (hears) {
-    state.alert = Math.min(1, state.alert + dt * 1.1 * playerLoudness);
-    state.lastKnown = { x: player.x, z: player.z };
-    // 只有声音不建立长期记忆，只会引来查看，不会一路死追
+  } else if (hearsSomething && heardAt) {
+    // 声音只引来查看，不建立长期记忆；定位是模糊的
+    state.alert = Math.min(1, state.alert + dt * 1.6 * heardStrength);
+    state.lastKnown = heardAt;
   } else {
     state.alert = Math.max(0, state.alert - dt * config.alertDecay);
   }
