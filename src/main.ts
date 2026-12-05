@@ -471,8 +471,22 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     }
   }, { capture: true, signal: sig });
 
+  function refreshQuestMini(): void {
+    const box = document.getElementById('questMini');
+    if (!box) return;
+    const current = quests.currentStep('level0-main');
+    if (!current) {
+      box.textContent = '本层任务已完成';
+      return;
+    }
+    const need = current.def.need ?? 1;
+    const progress = need > 1 ? `（${current.progress}/${need}）` : '';
+    box.textContent = `${current.def.text}${progress}`;
+  }
+
   quests.onChange((event) => {
     refreshQuestUi();
+    refreshQuestMini();
     ensureSfx().play('toggle');
     if (event.type === 'step-done') {
       const step = quests.get(event.quest)?.steps.find((st) => st.def.id === event.step);
@@ -481,6 +495,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     if (event.type === 'quest-done') notify('本层任务全部完成', 'good');
   });
   refreshQuestUi();
+  refreshQuestMini();
   refreshHotbar();
   refreshTorch();
 
@@ -2207,6 +2222,12 @@ try {
     event.stopPropagation();
     toggleHudModePanel();
     ensureSfx().play('click');
+  });
+
+  document.getElementById('btnSettingsMini')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openSettingsInGame();
   });
 
   document.getElementById('hudModePanel')?.addEventListener('click', (event) => {
