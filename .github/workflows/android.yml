@@ -1,0 +1,69 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查与单元测试
+        run: |
+          npx tsc --noEmit
+          npx vitest run
+
+      - name: 构建 Web 产物
+        run: npx vite build
+
+      - name: 同步到 Android 工程
+        run: npx cap sync android
+
+      - name: 补齐 SDK 组件
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" > /dev/null 2>&1 || \
+          sdkmanager "platforms;android-37" > /dev/null 2>&1 || true
+
+      - name: 编译 Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: 收集 APK
+        run: |
+          mkdir -p out
+          find android/app/build/outputs -name '*.apk' -exec cp {} out/ \;
+          ls -lh out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backrooms-apk
+          path: out/*.apk
+          if-no-files-found: error
