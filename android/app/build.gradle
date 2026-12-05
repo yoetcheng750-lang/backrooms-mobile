@@ -10,11 +10,15 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 android {
     namespace = "com.yoet.backrooms"
     compileSdk = rootProject.ext.compileSdkVersion
+    def vCode = ((project.findProperty('versionCode') ?: System.getenv('BUILD_NUMBER') ?: '1') as String).toInteger()
+    def vName = (project.findProperty('versionName') ?: System.getenv('VERSION_NAME') ?: '2.2.0') as String
+
     defaultConfig {
         applicationId "com.yoet.backrooms"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // 版本号由 CI 的 run number 注入，保证每次都能覆盖升级
+        versionCode vCode
+        versionName vName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,8 +26,22 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        // 固定签名，仓库里带着这个 jks：保证每次构建签名一致，可以直接覆盖安装
+        fixed {
+            storeFile file('backrooms.jks')
+            storePassword 'backrooms2026'
+            keyAlias 'backrooms'
+            keyPassword 'backrooms2026'
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig signingConfigs.fixed
+        }
         release {
+            signingConfig signingConfigs.fixed
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

@@ -58,7 +58,9 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleDebug --no-daemon --stacktrace \
+            -PversionCode=${{ github.run_number }} \
+            -PversionName=2.2.${{ github.run_number }}
 
       - name: 收集 APK
         run: |
