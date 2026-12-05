@@ -533,3 +533,17 @@ input[type="range"]::-webkit-slider-thumb {
   .archive-views svg { width: 42px; height: 104px; }
   .archive-info dl { font-size: 10px; }
 }
+
+/* 手电电量 */
+.torch-gauge {
+  display: inline-block; width: 34px; height: 4px; border-radius: 2px;
+  background: rgba(232, 226, 204, .14); overflow: hidden;
+}
+.torch-gauge i {
+  display: block; height: 100%; width: 100%;
+  background: rgba(242, 193, 78, .85); transition: width .3s linear;
+}
+.torch-gauge i.low { background: #e2705a; }
+
+/* 任务面板里未解锁的步骤 */
+.hud-quest li.locked { opacity: .38; }

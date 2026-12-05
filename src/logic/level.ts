@@ -1,0 +1,262 @@
+import { CELL_SIZE_METERS, isWalkable, type MazeGrid } from './maze';
+
+/** 格子中心的世界坐标 */
+function centerOf(x: number, y: number): { x: number; z: number } {
+  return { x: (x + 0.5) * CELL_SIZE_METERS, z: (y + 0.5) * CELL_SIZE_METERS };
+}
+import type { ItemId } from './inventory';
+import type { QuestDef } from './quest';
+
+/**
+ * 关卡定义：数据驱动。
+ * Level 0 只是这份数据的一个实例，Level 1~5 复用同一套结构。
+ */
+
+export type PropKind = 'breaker' | 'mains' | 'exit' | 'locker' | 'archive';
+
+export interface PropDef {
+  readonly id: string;
+  readonly kind: PropKind;
+  /** 世界坐标（米） */
+  readonly x: number;
+  readonly z: number;
+  /** 交互半径（米） */
+  readonly radius: number;
+  /** 储物柜/档案的内容；配电箱等为 undefined */
+  readonly loot?: readonly { id: ItemId; count: number }[];
+  /** 面板上显示的名字 */
+  readonly name: string;
+}
+
+export interface LevelDef {
+  readonly id: string;
+  readonly name: string;
+  readonly quests: readonly QuestDef[];
+  readonly props: readonly PropDef[];
+  /** 出口所在位置（用于结算判定） */
+  readonly exitId: string;
+}
+
+/** Level 0 的主线任务：数据，不是硬编码逻辑 */
+export const LEVEL0_QUESTS: readonly QuestDef[] = [
+  {
+    id: 'level0-main',
+    title: '任务目标',
+    steps: [
+      { id: 'breakers', text: '寻找并开启配电箱', need: 2 },
+      { id: 'mains', text: '恢复区域供电', requires: ['breakers'] },
+      { id: 'escape', text: '找到出口并离开', requires: ['mains'] },
+    ],
+  },
+];
+
+/** 广搜：从出生点能走到的所有格子 */
+export function reachableCells(grid: MazeGrid, startX: number, startY: number): Map<string, number> {
+  const key = (x: number, y: number): string => `${x},${y}`;
+  const dist = new Map<string, number>();
+  if (!isWalkable(grid, startX, startY)) return dist;
+
+  dist.set(key(startX, startY), 0);
+  const queue: Array<[number, number]> = [[startX, startY]];
+  let head = 0;
+
+  while (head < queue.length) {
+    const [x, y] = queue[head]!;
+    head += 1;
+    const d = dist.get(key(x, y))!;
+
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!isWalkable(grid, nx, ny)) continue;
+      if (dist.has(key(nx, ny))) continue;
+      dist.set(key(nx, ny), d + 1);
+      queue.push([nx, ny]);
+    }
+  }
+
+  return dist;
+}
+
+interface Cell {
+  x: number;
+  y: number;
+  wx: number;
+  wz: number;
+  dist: number;
+}
+
+/**
+ * 把物件摆到地图上。
+ *
+ * 约束：
+ * - 必须在可达区域内（否则关卡不可能通关）
+ * - 物件之间至少隔 minGap 格，避免全挤在一起
+ * - 按距离分层：近的放柜子，远的放配电箱，最远的放出口
+ */
+export function placeLevel(
+  grid: MazeGrid,
+  spawnX: number,
+  spawnY: number,
+  seed = 1,
+): { props: PropDef[]; exitId: string } {
+  const reach = reachableCells(grid, spawnX, spawnY);
+
+  const cells: Cell[] = [];
+  for (const [key, dist] of reach) {
+    const [x, y] = key.split(',').map(Number) as [number, number];
+    const { x: wx, z: wz } = centerOf(x, y);
+    cells.push({ x, y, wx, wz, dist });
+  }
+
+  if (cells.length === 0) {
+    return { props: [], exitId: '' };
+  }
+
+  // 按距离排序
+  cells.sort((a, b) => a.dist - b.dist);
+
+  const maxDist = cells[cells.length - 1]!.dist;
+  const used: Cell[] = [];
+  const isFree = (c: Cell, gap: number): boolean =>
+    used.every((u) => Math.max(Math.abs(u.x - c.x), Math.abs(u.y - c.y)) >= gap);
+
+  const pick = (minRatio: number, maxRatio: number, gap: number): Cell | null => {
+    const lo = Math.floor(maxDist * minRatio);
+    const hi = Math.ceil(maxDist * maxRatio);
+    const pool = cells.filter((c) => c.dist >= lo && c.dist <= hi && isFree(c, gap));
+    if (pool.length === 0) return null;
+    // 用 seed 做稳定的伪随机
+    let h = seed >>> 0;
+    for (const c of pool) h = (h * 1664525 + c.x * 31 + c.y * 17) >>> 0;
+    const chosen = pool[h % pool.length]!;
+    used.push(chosen);
+    return chosen;
+  };
+
+  const props: PropDef[] = [];
+
+  const breakers: Cell[] = [];
+  for (let i = 0; i < 2; i += 1) {
+    const cell = pick(0.35 + i * 0.2, 0.65 + i * 0.2, 12);
+    if (cell) breakers.push(cell);
+  }
+
+  const mains = pick(0.7, 1.0, 12) ?? breakers[0] ?? cells[cells.length - 1]!;
+  const exit = pick(0.8, 1.0, 10) ?? cells[cells.length - 1]!;
+
+  breakers.forEach((cell, i) => {
+    props.push({
+      id: `breaker-${i + 1}`,
+      kind: 'breaker',
+      x: cell.wx,
+      z: cell.wz,
+      radius: 2.4,
+      name: '配电箱',
+    });
+  });
+
+  props.push({
+    id: 'mains',
+    kind: 'mains',
+    x: mains.wx,
+    z: mains.wz,
+    radius: 2.4,
+    name: '总闸',
+  });
+
+  props.push({
+    id: 'exit',
+    kind: 'exit',
+    x: exit.wx,
+    z: exit.wz,
+    radius: 2.8,
+    name: '出口门',
+  });
+
+  // 三个储物柜
+  for (let i = 0; i < 3; i += 1) {
+    const cell = pick(0.05, 0.5, 8);
+    if (!cell) continue;
+    props.push({
+      id: `locker-${i + 1}`,
+      kind: 'locker',
+      x: cell.wx,
+      z: cell.wz,
+      radius: 2.2,
+      name: '储物柜',
+      loot: i === 0
+        ? [{ id: 'battery', count: 1 }]
+        : i === 1
+          ? [{ id: 'almond_water', count: 1 }]
+          : [{ id: 'battery', count: 2 }],
+    });
+  }
+
+  // 两份档案
+  for (let i = 0; i < 2; i += 1) {
+    const cell = pick(0.15, 0.75, 8);
+    if (!cell) continue;
+    props.push({
+      id: `archive-${i + 1}`,
+      kind: 'archive',
+      x: cell.wx,
+      z: cell.wz,
+      radius: 2.2,
+      name: `调查档案 #${i + 1}`,
+      loot: [{ id: 'archive', count: 1 }],
+    });
+  }
+
+  return { props, exitId: 'exit' };
+}
+
+export interface LevelValidation {
+  ok: boolean;
+  problems: string[];
+}
+
+/** 验证：所有关键物件都在可达区域内，且出口可达 */
+export function validateLevel(
+  grid: MazeGrid,
+  spawnX: number,
+  spawnY: number,
+  level: Pick<LevelDef, 'props' | 'exitId'>,
+): LevelValidation {
+  const reach = reachableCells(grid, spawnX, spawnY);
+  const problems: string[] = [];
+
+  for (const prop of level.props) {
+    const cellX = Math.floor(prop.x / CELL_SIZE_METERS);
+    const cellY = Math.floor(prop.z / CELL_SIZE_METERS);
+    if (!reach.has(`${cellX},${cellY}`)) {
+      problems.push(`${prop.name}（${prop.id}）位于不可达区域`);
+    }
+  }
+
+  const exit = level.props.find((p) => p.id === level.exitId);
+  if (!exit) {
+    problems.push('缺少出口');
+  } else {
+    const cellX = Math.floor(exit.x / CELL_SIZE_METERS);
+    const cellY = Math.floor(exit.z / CELL_SIZE_METERS);
+    if (!reach.has(`${cellX},${cellY}`)) problems.push('出口不可达');
+  }
+
+  const breakers = level.props.filter((p) => p.kind === 'breaker');
+  if (breakers.length < 2) problems.push('配电箱数量不足');
+
+  return { ok: problems.length === 0, problems };
+}
+
+/** 生成一份完整的 Level 0 */
+export function createLevel0(grid: MazeGrid, spawnX: number, spawnY: number, seed = 1): LevelDef {
+  const { props, exitId } = placeLevel(grid, spawnX, spawnY, seed);
+  return {
+    id: 'level-0',
+    name: 'Level 0 · 大厅',
+    quests: LEVEL0_QUESTS,
+    props,
+    exitId,
+  };
+}

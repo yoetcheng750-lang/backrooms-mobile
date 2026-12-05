@@ -16,7 +16,9 @@ import {
 import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import type { BakedLibrary } from './bakeTextures';
+import type { PropDef } from '../logic/level';
 import { createBacteria } from './bacteria';
+import { createPropView, type PropState, type PropView } from './props';
 import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
 import { createPostFX, type PostFX } from './post';
 
@@ -52,6 +54,10 @@ export interface WorldRender {
   render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number, dying?: number): void;
   /** 手电筒开关 */
   toggleTorch?(): boolean;
+  /** 更新某个关卡物件的表现 */
+  setPropState(id: string, state: PropState): void;
+  /** 供电恢复：全部灯管拉满 */
+  setPowered(on: boolean): void;
   resize(width: number, height: number): void;
   dispose(): void;
 }
@@ -76,6 +82,8 @@ export interface WorldInit {
   context?: WebGL2RenderingContext;
   /** 烘焙好的程序化材质 */
   library?: BakedLibrary;
+  /** 关卡物件 */
+  props?: readonly PropDef[];
 }
 
 export function createWorld(init: WorldInit): WorldRender {
@@ -274,6 +282,7 @@ export function createWorld(init: WorldInit): WorldRender {
 
     lampOrder.sort((a, b) => lampDistances[a]! - lampDistances[b]!);
 
+    const powerFactor = powered ? 1 : 0.55;
     for (let i = 0; i < lights.length; i += 1) {
       const light = lights[i]!;
       const index = lampOrder[i];
@@ -283,13 +292,24 @@ export function createWorld(init: WorldInit): WorldRender {
       }
       const lamp = lamps[index]!;
       light.position.set(lamp.x, WALL_HEIGHT - 0.2, lamp.z);
-      let intensity = 16;
+      let intensity = 16 * powerFactor;
       if (lamp.flicker) {
         const pulse = Math.sin(elapsed * 9 + lamp.x * 0.7) * 0.5 + 0.5;
         intensity *= pulse > 0.62 ? 1 : 0.04;
       }
       light.intensity = intensity;
     }
+  }
+
+  // ---- 关卡物件 ----
+  const propViews = new Map<string, PropView>();
+  for (const def of init.props ?? []) {
+    const view = createPropView(def.kind);
+    view.group.position.set(def.x, 0, def.z);
+    // 面向地图中心，让箱子正面朝向走廊
+    view.group.rotation.y = Math.atan2(-def.x, -def.z);
+    scene.add(view.group);
+    propViews.set(def.id, view);
   }
 
   // ---- 实体：Bacteria（瘦长人形，会追人） ----
@@ -300,6 +320,7 @@ export function createWorld(init: WorldInit): WorldRender {
   scene.add(entityGroup);
 
   let torchOn = true;
+  let powered = false;
   let elapsed = 0;
   let flickerValue = 1;
   let nextDropout = 4 + Math.random() * 6;
@@ -374,6 +395,12 @@ export function createWorld(init: WorldInit): WorldRender {
       post.setStress(stress);
       post.render(renderer, scene, camera, dt);
     },
+    setPropState(id: string, state: PropState) {
+      propViews.get(id)?.setState(state);
+    },
+    setPowered(on: boolean) {
+      powered = on;
+    },
     toggleTorch() {
       torchOn = !torchOn;
       torch.intensity = torchOn ? 34 : 0;
@@ -403,6 +430,8 @@ export function createWorld(init: WorldInit): WorldRender {
       tubeMat.dispose();
       tubes.dispose();
       entityModel.dispose();
+      for (const view of propViews.values()) view.dispose();
+      propViews.clear();
       post.dispose();
       renderer.dispose();
     },

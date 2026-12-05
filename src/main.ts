@@ -8,6 +8,13 @@ import { createSfx, type Sfx } from './audio/sfx';
 import { createMenuScene, type MenuScene } from './render/menuScene';
 import { WebGLRenderer } from 'three';
 import { bakeLibrary, estimateTextureMemory, type BakedLibrary } from './render/bakeTextures';
+import { InteractRegistry, type Interactable } from './logic/interact';
+import {
+  addItem, createInventory, createTorch, cycleSlot,
+  ITEMS, type InventoryState, type TorchState,
+} from './logic/inventory';
+import { createLevel0, validateLevel } from './logic/level';
+import { QuestLog } from './logic/quest';
 import { createWorld, QUALITY_PRESETS, type QualityLevel, type WorldRender } from './render/world';
 
 const params = new URLSearchParams(location.search);
@@ -139,6 +146,7 @@ function labelOf(mode: string): string {
 let bakedLibrary: BakedLibrary | null = null;
 let textureMemoryMB = 0;
 let lastBakeMs = 0;
+let debugMode = false;
 let bakeSizeUsed = 0;
 
 function showLoading(stage: string, progress: number): void {
@@ -160,6 +168,7 @@ function hideLoading(): void {
 async function begin(): Promise<void> {
   if (!grid || running) return;
   running = true;
+  const activeGrid = grid;
 
   stopMenuScene();
   music?.setActive(false);
@@ -168,6 +177,22 @@ async function begin(): Promise<void> {
   credits.classList.add('hidden');
   errorBox.classList.remove('show');
   errorBox.textContent = '';
+
+  // ---- 关卡：数据驱动的物件与任务 ----
+  const level = createLevel0(grid, grid.spawn.x, grid.spawn.y, SEED);
+  const validation = validateLevel(grid, grid.spawn.x, grid.spawn.y, level);
+  if (!validation.ok) {
+    console.warn('[level] 连通性校验未通过：', validation.problems);
+  }
+
+  const quests = new QuestLog(level.quests);
+  const inventory: InventoryState = createInventory();
+  const torch: TorchState = createTorch();
+  const registry = new InteractRegistry();
+
+  const propState = new Map<string, 'idle' | 'active' | 'open'>();
+  let powered = false;
+  let cleared = false;
 
   const player = createPlayer(grid);
   const entity = createEntity(grid, pickEntitySpawn(grid), SEED);
@@ -215,6 +240,7 @@ async function begin(): Promise<void> {
       renderer,
       context: glContext,
       library: bakedLibrary,
+      props: level.props,
     });
     initializedWorld.render(player, 0, 0, entity, 0);
     hideLoading();
@@ -228,6 +254,184 @@ async function begin(): Promise<void> {
 
   const world = initializedWorld;
   void renderer;
+
+  // ---- 注册关卡交互 ----
+  const setProp = (id: string, state: 'idle' | 'active' | 'open'): void => {
+    propState.set(id, state);
+    world.setPropState(id, state);
+  };
+
+  for (const def of level.props) {
+    const item: Interactable = {
+      id: def.id,
+      x: def.x,
+      z: def.z,
+      radius: def.radius,
+      cooldown: 0.5,
+      label: () => {
+        if (propState.get(def.id) === 'open') return null;
+
+        if (def.kind === 'breaker') {
+          return propState.get(def.id) === 'active' ? null : '开启配电箱';
+        }
+        if (def.kind === 'mains') {
+          if (propState.get(def.id) === 'active') return null;
+          return quests.isStepDone('level0-main', 'breakers') ? '拉下总闸' : '总闸没有电';
+        }
+        if (def.kind === 'exit') {
+          return powered ? '推开门' : '门锁着';
+        }
+        if (def.kind === 'locker') return '打开储物柜';
+        return def.name;
+      },
+      onInteract: () => {
+        if (propState.get(def.id) === 'open') return false;
+
+        if (def.kind === 'breaker') {
+          if (propState.get(def.id) === 'active') return false;
+          setProp(def.id, 'active');
+          quests.advance('level0-main', 'breakers');
+          ensureSfx().play('toggle');
+          return true;
+        }
+
+        if (def.kind === 'mains') {
+          if (!quests.isStepDone('level0-main', 'breakers')) return false;
+          if (propState.get(def.id) === 'active') return false;
+          setProp(def.id, 'active');
+          powered = true;
+          world.setPowered(true);
+          quests.complete('level0-main', 'mains');
+          // 供电恢复会惊动实体
+          entity.mode = 'investigate';
+          entity.alert = Math.max(entity.alert, 0.6);
+          audio.impact();
+          return true;
+        }
+
+        if (def.kind === 'exit') {
+          if (!powered) return false;
+          setProp(def.id, 'open');
+          if (!cleared) {
+            cleared = true;
+            quests.complete('level0-main', 'escape');
+            window.setTimeout(() => finishLevel(), 900);
+          }
+          return true;
+        }
+
+        // 储物柜与档案：开箱取物
+        setProp(def.id, 'open');
+        let got = false;
+        for (const loot of def.loot ?? []) {
+          const added = addItem(inventory, loot.id, loot.count);
+          if (added > 0) got = true;
+        }
+        if (got) {
+          ensureSfx().play('click');
+          refreshHotbar();
+        }
+        return got;
+      },
+    };
+    registry.add(item);
+  }
+
+  // ---- HUD 刷新 ----
+  const questList = document.getElementById('questList');
+  const questCount = document.getElementById('questCount');
+  const hotbar = document.querySelector('.hud-hotbar');
+  const interactBtn = document.getElementById('btnInteract');
+  const torchMeter = document.getElementById('torchMeter');
+
+  function refreshQuestUi(): void {
+    const state = quests.get('level0-main');
+    if (!state || !questList) return;
+
+    const summary = quests.summary('level0-main');
+    if (questCount) questCount.textContent = `${summary.done}/${summary.total}`;
+
+    questList.innerHTML = state.steps
+      .map((step) => {
+        const need = step.def.need ?? 1;
+        const progress = need > 1 ? `（${step.progress}/${need}）` : '';
+        const cls = step.done ? 'done' : step.unlocked ? '' : 'locked';
+        return `<li class="${cls}"><em></em><span>${step.def.text}${progress}</span></li>`;
+      })
+      .join('');
+  }
+
+  function refreshHotbar(): void {
+    if (!hotbar) return;
+    const slots = hotbar.querySelectorAll('.slot');
+    slots.forEach((slotEl, index) => {
+      const stack = inventory.slots[index];
+      const el = slotEl as HTMLElement;
+      el.classList.toggle('active', index === inventory.selected);
+      el.classList.toggle('empty', !stack);
+      const label = el.querySelector('i');
+      if (label) label.textContent = stack ? ITEMS[stack.id].short : '';
+      const count = el.querySelector('b');
+      if (count) count.textContent = stack && stack.count > 1 ? String(stack.count) : '';
+    });
+  }
+
+  function refreshTorch(): void {
+    if (!torchMeter) return;
+    torchMeter.style.width = `${Math.round(torch.charge * 100)}%`;
+    torchMeter.classList.toggle('low', torch.charge < 0.2);
+  }
+
+  document.getElementById('btnInteract')?.addEventListener('pointerup', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const label = registry.trigger();
+    if (label) {
+      ensureSfx().play('click');
+      refreshHotbar();
+    }
+  }, true);
+
+  quests.onChange(() => {
+    refreshQuestUi();
+    ensureSfx().play('toggle');
+  });
+  refreshQuestUi();
+  refreshHotbar();
+  refreshTorch();
+
+  // 物品栏左右切换
+  document.querySelectorAll<HTMLButtonElement>('[data-hot]').forEach((button) => {
+    button.addEventListener('pointerup', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      cycleSlot(inventory, button.dataset.hot === 'next' ? 1 : -1);
+      refreshHotbar();
+      ensureSfx().play('click');
+    }, true);
+  });
+
+  // 点头切换槽位
+  hotbar?.querySelectorAll<HTMLElement>('.slot').forEach((slotEl, index) => {
+    slotEl.addEventListener('pointerup', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      inventory.selected = index;
+      refreshHotbar();
+      ensureSfx().play('click');
+    }, true);
+  });
+
+  function finishLevel(): void {
+    const seconds = Math.floor((performance.now() - startedAt) / 1000);
+    stop();
+    showMenuScreen('你离开了这一层', '再玩一次', `用时 ${seconds} 秒 · Level 0 已通关`);
+    const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
+    again.onclick = () => location.reload();
+    startMenuScene();
+    ensureMusic().setActive(true);
+    ensureMusic().play();
+  }
   const input = createInput(canvas, { sensitivity: settings.sensitivity });
   const audio = createAudio({ volume: settings.volume });
   void audio.start().catch((error: unknown) => {
@@ -247,7 +451,7 @@ async function begin(): Promise<void> {
 
   hud.classList.remove('hidden');
   const perf = document.getElementById('hudPerf');
-  perf?.classList.remove('hidden');
+  applyDebugUi();
   if (perf) {
     perf.textContent = `烘焙 ${lastBakeMs}ms · ${bakeSizeUsed}px · 贴图 ${textureMemoryMB.toFixed(0)}MB`;
   }
@@ -281,13 +485,7 @@ async function begin(): Promise<void> {
     world.toggleTorch?.();
   }, true);
 
-  // 交互键：暂时只做提示（钥匙/配电箱还没做）
-  document.getElementById('btnInteract')?.addEventListener('pointerup', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const tip = document.getElementById('hudState');
-    if (tip) tip.textContent = '这里没有可以交互的东西';
-  }, true);
+
   stopCurrent = () => {
     stop();
     hud.classList.add('hidden');
@@ -387,6 +585,24 @@ async function begin(): Promise<void> {
           return;
         }
 
+        // 交互检测
+        const target = registry.update(activeGrid, player.x, player.z, yaw, dt);
+        if (interactBtn) {
+          const label = target?.label ?? '交互';
+          if (interactBtn.textContent !== label) interactBtn.textContent = label;
+          interactBtn.classList.toggle('on', target !== null);
+        }
+
+        // 手电耗电
+        if (torch.on) {
+          torch.charge = Math.max(0, torch.charge - dt * 0.006);
+          if (torch.charge <= 0) {
+            torch.on = false;
+            world.toggleTorch?.();
+          }
+          refreshTorch();
+        }
+
         world.render(player, yaw, pitch, entity, dt);
         audio.update(dt, { speed: result.speed, stress, mode: entity.mode });
 
@@ -402,7 +618,7 @@ async function begin(): Promise<void> {
         hudFrames += 1;
         if (hudElapsed >= 0.4) {
           hudFps.textContent = `${(hudFrames / hudElapsed).toFixed(0)} fps`;
-          hudState.textContent = `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}`;
+          if (debugMode) hudState.textContent = `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}`;
           const bar = document.getElementById('staminaBar');
           if (bar) bar.style.width = `${Math.round(player.stamina * 100)}%`;
           hudElapsed = 0;
@@ -475,15 +691,14 @@ function ensureSfx(): Sfx {
 
 /** 给菜单和设置里的可点元素挂上点击/悬停音效 */
 function bindUiSounds(): void {
-  const ui = ensureSfx();
   document.addEventListener('pointerdown', (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
-    if (target.closest('button, [data-action], [data-quality]')) ui.play('click');
+    if (target.closest('button, [data-action], [data-quality]')) ensureSfx().play('click');
   }, true);
   document.addEventListener('pointerenter', (event) => {
     const target = event.target as HTMLElement | null;
-    if (target?.closest?.('#menuItems button')) ui.play('hover');
+    if (target?.closest?.('#menuItems button')) ensureSfx().play('hover');
   }, true);
 }
 
@@ -532,6 +747,16 @@ function closeArchive(): void {
 }
 
 // ---- 设置页 ----
+function applyDebugUi(): void {
+  const perf = document.getElementById('hudPerf');
+  perf?.classList.toggle('hidden', !debugMode);
+  const state = document.getElementById('hudState');
+  if (state) state.classList.toggle('hidden', !debugMode);
+  // FPS 也只在调试模式显示
+  const fps = document.getElementById('hudFps');
+  if (fps) fps.classList.toggle('hidden', !debugMode);
+}
+
 function bindSettings(): void {
   const panel = document.getElementById('settings');
   const qualityGroup = document.getElementById('qualityGroup');

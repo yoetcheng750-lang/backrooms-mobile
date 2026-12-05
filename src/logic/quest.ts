@@ -1,0 +1,164 @@
+/**
+ * 任务系统：完全数据驱动，不针对任何层级硬编码。
+ *
+ * 一个关卡提供 QuestDef[]，运行时用 QuestLog 跟踪进度。
+ * 步骤可以带 requires（前置步骤 id），用来表达「先开两个配电箱才能拉总闸」。
+ */
+
+export interface QuestStepDef {
+  readonly id: string;
+  readonly text: string;
+  /** 需要几个计数单位（默认 1） */
+  readonly need?: number;
+  /** 前置步骤：这些 id 全部完成后本步骤才会显现为「可推进」 */
+  readonly requires?: readonly string[];
+}
+
+export interface QuestDef {
+  readonly id: string;
+  readonly title: string;
+  readonly steps: readonly QuestStepDef[];
+}
+
+export interface QuestStepState {
+  readonly def: QuestStepDef;
+  progress: number;
+  done: boolean;
+  /** 前置未满足时为 false，面板上显示为暗色 */
+  unlocked: boolean;
+}
+
+export interface QuestState {
+  readonly def: QuestDef;
+  readonly steps: QuestStepState[];
+  /** 整条任务完成 */
+  done: boolean;
+}
+
+export type QuestEvent =
+  | { type: 'progress'; quest: string; step: string; progress: number; need: number }
+  | { type: 'step-done'; quest: string; step: string }
+  | { type: 'quest-done'; quest: string }
+  | { type: 'unlocked'; quest: string; step: string };
+
+export type QuestListener = (event: QuestEvent) => void;
+
+export class QuestLog {
+  private readonly states = new Map<string, QuestState>();
+  private readonly listeners = new Set<QuestListener>();
+
+  constructor(defs: readonly QuestDef[]) {
+    for (const def of defs) {
+      const steps: QuestStepState[] = def.steps.map((step) => ({
+        def: step,
+        progress: 0,
+        done: false,
+        unlocked: !step.requires || step.requires.length === 0,
+      }));
+      this.states.set(def.id, { def, steps, done: false });
+    }
+  }
+
+  onChange(listener: QuestListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  get all(): QuestState[] {
+    return [...this.states.values()];
+  }
+
+  get(id: string): QuestState | undefined {
+    return this.states.get(id);
+  }
+
+  /**
+   * 推进一步。amount 默认 1。
+   * 前置没满足、步骤已完成、任务已完成都直接返回 false。
+   */
+  advance(questId: string, stepId: string, amount = 1): boolean {
+    const state = this.states.get(questId);
+    if (!state || state.done) return false;
+
+    const step = state.steps.find((s) => s.def.id === stepId);
+    if (!step || step.done || !step.unlocked) return false;
+
+    const need = step.def.need ?? 1;
+    step.progress = Math.min(need, step.progress + amount);
+    this.emit({
+      type: 'progress',
+      quest: questId,
+      step: stepId,
+      progress: step.progress,
+      need,
+    });
+
+    if (step.progress >= need) {
+      step.done = true;
+      this.emit({ type: 'step-done', quest: questId, step: stepId });
+    }
+
+    this.refreshUnlocks(state);
+    this.checkDone(state);
+    return true;
+  }
+
+  /** 直接把某一步标记完成（用于「拉下总闸」这类一次性事件） */
+  complete(questId: string, stepId: string): boolean {
+    const state = this.states.get(questId);
+    if (!state) return false;
+    const step = state.steps.find((s) => s.def.id === stepId);
+    if (!step || step.done || !step.unlocked) return false;
+    step.progress = step.def.need ?? 1;
+    step.done = true;
+    this.emit({ type: 'step-done', quest: questId, step: stepId });
+    this.refreshUnlocks(state);
+    this.checkDone(state);
+    return true;
+  }
+
+  isStepDone(questId: string, stepId: string): boolean {
+    return this.states.get(questId)?.steps.find((s) => s.def.id === stepId)?.done ?? false;
+  }
+
+  /** 当前应该高亮的步骤（第一个未完成的） */
+  currentStep(questId: string): QuestStepState | null {
+    const state = this.states.get(questId);
+    if (!state) return null;
+    return state.steps.find((s) => !s.done) ?? null;
+  }
+
+  /** 进度摘要，面板顶部「1/3」用 */
+  summary(questId: string): { done: number; total: number } {
+    const state = this.states.get(questId);
+    if (!state) return { done: 0, total: 0 };
+    return {
+      done: state.steps.filter((s) => s.done).length,
+      total: state.steps.length,
+    };
+  }
+
+  private refreshUnlocks(state: QuestState): void {
+    for (const step of state.steps) {
+      if (step.unlocked || step.done) continue;
+      const requires = step.def.requires ?? [];
+      const ok = requires.every((id) => state.steps.find((s) => s.def.id === id)?.done === true);
+      if (ok) {
+        step.unlocked = true;
+        this.emit({ type: 'unlocked', quest: state.def.id, step: step.def.id });
+      }
+    }
+  }
+
+  private checkDone(state: QuestState): void {
+    if (state.done) return;
+    if (state.steps.every((s) => s.done)) {
+      state.done = true;
+      this.emit({ type: 'quest-done', quest: state.def.id });
+    }
+  }
+
+  private emit(event: QuestEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}

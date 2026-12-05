@@ -62,6 +62,14 @@
         <span class="value" id="volumeValue">85%</span>
       </div>
 
+      <div class="row">
+        <span class="label">开发者调试</span>
+        <div class="seg" id="debugGroup">
+          <button type="button" data-debug="off">关</button>
+          <button type="button" data-debug="on">开</button>
+        </div>
+      </div>
+
       <p class="hint" id="qualityHint">画质改动在下次进入时生效。</p>
 
       <div class="actions">
@@ -165,6 +173,7 @@
         <span id="hudFps">– fps</span>
         <span class="sig" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="bat" aria-hidden="true"></span>
+        <span class="torch-gauge" title="手电电量"><i id="torchMeter"></i></span>
       </div>
       <div id="staminaWrap"><div id="staminaBar"></div></div>
       <div class="hud-entity"><span id="hudState"></span></div>
