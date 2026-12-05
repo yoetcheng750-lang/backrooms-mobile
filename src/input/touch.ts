@@ -1,61 +1,58 @@
 import type { PlayerInput } from '../logic/player';
 
 export interface InputSource {
-  /** 读取一帧的输入；yaw 会随触摸/鼠标拖动累加 */
+  /** 读取一帧的输入；yaw 由 takeYaw 单独取 */
   readonly state: PlayerInput;
   /** 消费拖动产生的 yaw 增量（弧度），调用方取走后清零 */
   takeYaw(): number;
   dispose(): void;
 }
 
-const STICK_RADIUS = 62; // 手指移动这么多像素算满推
-const LOOK_SENSITIVITY = 0.0042; // 弧度 / 像素
-const SPRINT_THRESHOLD = 0.92;
+const LOOK_SENSITIVITY = 0.0048; // 弧度 / 像素
+const STICK_TRAVEL = 44; // 手柄可移动半径（px）
+
+interface MutableInput {
+  forward: number;
+  strafe: number;
+  yaw: number;
+  sprint: boolean;
+}
 
 /**
- * 手机操作方案：
- * - 屏幕左半边按住拖动 = 虚拟摇杆（上下前后、左右横移，推到底自动跑）
- * - 屏幕右半边拖动 = 转头
- * - 桌面调试：WASD / 方向键移动，Shift 冲刺，按住鼠标拖动转头
+ * 操作方案（横屏）：
+ * - 左下角可视摇杆：上下推前后、左右推横移；推到底自动跑
+ * - 右半屏拖动：转头（向右拖 = 向右看）
+ * - 键盘：WASD / 方向键，Shift 冲刺
  */
-export function createInput(target: HTMLElement): InputSource {
-  interface MutableInput {
-    forward: number;
-    strafe: number;
-    yaw: number;
-    sprint: boolean;
-    lastStickForward: number;
-    lastStickStrafe: number;
-  }
+export function createInput(canvas: HTMLCanvasElement): InputSource {
+  const stick = document.getElementById('stick');
+  const knob = document.getElementById('stickKnob');
 
-  const state: MutableInput = {
-    forward: 0,
-    strafe: 0,
-    yaw: 0,
-    sprint: false,
-    lastStickForward: 0,
-    lastStickStrafe: 0,
-  };
+  const state: MutableInput = { forward: 0, strafe: 0, yaw: 0, sprint: false };
 
   let stickId: number | null = null;
-  let stickOriginX = 0;
-  let stickOriginY = 0;
+  let stickCenterX = 0;
+  let stickCenterY = 0;
+  let stickForward = 0;
+  let stickStrafe = 0;
+
   let lookId: number | null = null;
   let lookLastX = 0;
   let yawDelta = 0;
 
   const keys = new Set<string>();
 
-  function update() {
+  function syncFromStick(): void {
+    const magnitude = Math.hypot(stickStrafe, stickForward);
+    state.strafe = stickStrafe;
+    state.forward = stickForward;
+    state.sprint = magnitude > 0.88;
+  }
+
+  function syncFromKeys(): void {
     let forward = 0;
     let strafe = 0;
     let sprint = false;
-
-    if (stickId !== null) {
-      forward = state.lastStickForward ?? 0;
-      strafe = state.lastStickStrafe ?? 0;
-      sprint = Math.hypot(forward, strafe) > SPRINT_THRESHOLD;
-    }
 
     if (keys.has('KeyW') || keys.has('ArrowUp')) forward = 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) forward = -1;
@@ -63,77 +60,107 @@ export function createInput(target: HTMLElement): InputSource {
     if (keys.has('KeyD') || keys.has('ArrowRight')) strafe = 1;
     if (keys.has('ShiftLeft') || keys.has('ShiftRight')) sprint = true;
 
-    state.forward = forward;
-    state.strafe = strafe;
-    state.sprint = sprint;
+    if (forward !== 0 || strafe !== 0) {
+      state.forward = forward;
+      state.strafe = strafe;
+      state.sprint = sprint;
+    } else if (stickId === null) {
+      state.forward = 0;
+      state.strafe = 0;
+      state.sprint = false;
+    }
   }
 
-  const onPointerDown = (event: PointerEvent) => {
-    if (stickId === null && event.clientX < target.clientWidth * 0.5) {
-      stickId = event.pointerId;
-      stickOriginX = event.clientX;
-      stickOriginY = event.clientY;
-      state.lastStickForward = 0;
-      state.lastStickStrafe = 0;
-      target.setPointerCapture?.(event.pointerId);
-      return;
-    }
-    if (lookId === null) {
-      lookId = event.pointerId;
-      lookLastX = event.clientX;
-      target.setPointerCapture?.(event.pointerId);
-    }
+  function setKnob(dx: number, dy: number): void {
+    if (knob) knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+  }
+
+  // ---- 摇杆 ----
+  const onStickDown = (event: PointerEvent): void => {
+    event.preventDefault();
+    if (stickId !== null || !stick) return;
+    stickId = event.pointerId;
+    const rect = stick.getBoundingClientRect();
+    stickCenterX = rect.left + rect.width / 2;
+    stickCenterY = rect.top + rect.height / 2;
+    stick.onpointermove = onStickMove;
+    stick.onpointerup = onStickUp;
+    stick.onpointercancel = onStickUp;
+    stick.setPointerCapture(event.pointerId);
+    onStickMove(event);
   };
 
-  const onPointerMove = (event: PointerEvent) => {
-    if (event.pointerId === stickId) {
-      const dx = event.clientX - stickOriginX;
-      const dy = event.clientY - stickOriginY;
-      const len = Math.hypot(dx, dy);
-      const k = len > STICK_RADIUS ? STICK_RADIUS / len : 1;
-      state.lastStickForward = (-dy / STICK_RADIUS) * k;
-      state.lastStickStrafe = (dx / STICK_RADIUS) * k;
-      update();
-      return;
+  const onStickMove = (event: PointerEvent): void => {
+    if (event.pointerId !== stickId) return;
+    event.preventDefault();
+    let dx = event.clientX - stickCenterX;
+    let dy = event.clientY - stickCenterY;
+    const distance = Math.hypot(dx, dy);
+    if (distance > STICK_TRAVEL) {
+      dx = (dx / distance) * STICK_TRAVEL;
+      dy = (dy / distance) * STICK_TRAVEL;
     }
-    if (event.pointerId === lookId) {
-      yawDelta -= (event.clientX - lookLastX) * LOOK_SENSITIVITY;
-      lookLastX = event.clientX;
-    }
+    setKnob(dx, dy);
+    stickStrafe = dx / STICK_TRAVEL;
+    stickForward = -dy / STICK_TRAVEL; // 向上推 = 前进
+    syncFromStick();
   };
 
-  const onPointerUp = (event: PointerEvent) => {
-    if (event.pointerId === stickId) {
-      stickId = null;
-      state.lastStickForward = 0;
-      state.lastStickStrafe = 0;
-      update();
-    }
+  const onStickUp = (event: PointerEvent): void => {
+    if (event.pointerId !== stickId || !stick) return;
+    stickId = null;
+    stickStrafe = 0;
+    stickForward = 0;
+    setKnob(0, 0);
+    stick.onpointermove = null;
+    stick.onpointerup = null;
+    stick.onpointercancel = null;
+    syncFromStick();
+  };
+
+  // ---- 右侧拖动转头 ----
+  const onCanvasDown = (event: PointerEvent): void => {
+    if (event.clientX < canvas.clientWidth * 0.38) return;
+    if (lookId !== null) return;
+    lookId = event.pointerId;
+    lookLastX = event.clientX;
+    canvas.setPointerCapture?.(event.pointerId);
+  };
+
+  const onCanvasMove = (event: PointerEvent): void => {
+    if (event.pointerId !== lookId) return;
+    const dx = event.clientX - lookLastX;
+    lookLastX = event.clientX;
+    // 向右拖 = 向右转头
+    yawDelta += dx * LOOK_SENSITIVITY;
+  };
+
+  const onCanvasUp = (event: PointerEvent): void => {
     if (event.pointerId === lookId) lookId = null;
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
+  // ---- 键盘 ----
+  const onKeyDown = (event: KeyboardEvent): void => {
     keys.add(event.code);
-    if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') event.preventDefault();
-    update();
+    syncFromKeys();
   };
-
-  const onKeyUp = (event: KeyboardEvent) => {
+  const onKeyUp = (event: KeyboardEvent): void => {
     keys.delete(event.code);
-    update();
+    syncFromKeys();
   };
 
-  const onContextMenu = (event: Event) => event.preventDefault();
+  const preventDefault = (event: Event): void => event.preventDefault();
 
-  target.addEventListener('pointerdown', onPointerDown);
-  target.addEventListener('pointermove', onPointerMove);
-  target.addEventListener('pointerup', onPointerUp);
-  target.addEventListener('pointercancel', onPointerUp);
-  target.addEventListener('contextmenu', onContextMenu);
+  if (stick) {
+    stick.addEventListener('pointerdown', onStickDown);
+    stick.addEventListener('contextmenu', preventDefault);
+  }
+  canvas.addEventListener('pointerdown', onCanvasDown);
+  canvas.addEventListener('pointermove', onCanvasMove);
+  canvas.addEventListener('pointerup', onCanvasUp);
+  canvas.addEventListener('pointercancel', onCanvasUp);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-
-  update();
 
   return {
     get state() {
@@ -145,11 +172,17 @@ export function createInput(target: HTMLElement): InputSource {
       return value;
     },
     dispose() {
-      target.removeEventListener('pointerdown', onPointerDown);
-      target.removeEventListener('pointermove', onPointerMove);
-      target.removeEventListener('pointerup', onPointerUp);
-      target.removeEventListener('pointercancel', onPointerUp);
-      target.removeEventListener('contextmenu', onContextMenu);
+      if (stick) {
+        stick.removeEventListener('pointerdown', onStickDown);
+        stick.removeEventListener('contextmenu', preventDefault);
+        stick.onpointermove = null;
+        stick.onpointerup = null;
+        stick.onpointercancel = null;
+      }
+      canvas.removeEventListener('pointerdown', onCanvasDown);
+      canvas.removeEventListener('pointermove', onCanvasMove);
+      canvas.removeEventListener('pointerup', onCanvasUp);
+      canvas.removeEventListener('pointercancel', onCanvasUp);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     },

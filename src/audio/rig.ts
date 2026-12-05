@@ -41,7 +41,7 @@ export function createAudio(): AudioRig {
 
   function startHum(context: AudioContext, out: GainNode): GainNode {
     const gain = context.createGain();
-    gain.gain.value = 0.035;
+    gain.gain.value = 0.014;
 
     const saw = context.createOscillator();
     saw.type = 'sawtooth';
@@ -53,7 +53,7 @@ export function createAudio(): AudioRig {
 
     const filter = context.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 260;
+    filter.frequency.value = 165;
     filter.Q.value = 0.8;
 
     saw.connect(filter);
@@ -106,7 +106,7 @@ export function createAudio(): AudioRig {
 
     const gain = context.createGain();
     gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(0.22 * strength, at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.14 * strength, at + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.26);
 
     osc.connect(gain);
@@ -131,7 +131,7 @@ export function createAudio(): AudioRig {
       noise = makeNoise(context);
 
       master = context.createGain();
-      master.gain.value = 0.9;
+      master.gain.value = 0.7;
       master.connect(context.destination);
 
       humGain = startHum(context, master);
@@ -143,16 +143,16 @@ export function createAudio(): AudioRig {
 
       // 灯管嗡鸣随压力轻微变亮
       if (humGain) {
-        const target = 0.03 + state.stress * 0.02;
+        const target = 0.012 + state.stress * 0.012;
         humGain.gain.value += (target - humGain.gain.value) * Math.min(1, dt * 3);
       }
 
       // 脚步：速度越快越密
       if (state.speed > 0.35) {
         stepAccumulator += state.speed * dt;
-        if (stepAccumulator > 1.55) {
+        if (stepAccumulator > 2.2) {
           stepAccumulator = 0;
-          noiseBurst(ctx, master, 0.11, 780 + Math.random() * 260, 1.1, 0.09);
+          noiseBurst(ctx, master, 0.09, 820 + Math.random() * 240, 1.4, 0.045);
         }
       } else {
         stepAccumulator = Math.min(stepAccumulator, 1.4);
@@ -177,10 +177,10 @@ export function createAudio(): AudioRig {
       metalTimer -= dt;
       if (metalTimer <= 0) {
         metalTimer = 11 + Math.random() * 17;
-        noiseBurst(ctx, master, 0.5, 1500 + Math.random() * 1800, 6, 0.035, 'highpass');
+        noiseBurst(ctx, master, 0.5, 1500 + Math.random() * 1800, 6, 0.016, 'highpass');
         if (Math.random() > 0.55) {
           window.setTimeout(() => {
-            if (ctx && master) noiseBurst(ctx, master, 0.4, 900 + Math.random() * 900, 5, 0.02, 'highpass');
+            if (ctx && master) noiseBurst(ctx, master, 0.4, 900 + Math.random() * 900, 5, 0.012, 'highpass');
           }, 260 + Math.random() * 380);
         }
       }

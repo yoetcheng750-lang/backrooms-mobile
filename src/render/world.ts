@@ -13,13 +13,14 @@ import {
   PlaneGeometry,
   PointLight,
   Scene,
-  SphereGeometry,
+  Sprite,
+  SpriteMaterial,
   SpotLight,
   WebGLRenderer,
 } from 'three';
 import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
-import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
+import { makeCarpetTexture, makeCeilingTexture, makeSmilerFace, makeWallTexture } from './textures';
 import { createPostFX, type PostFX } from './post';
 
 const WALL_HEIGHT = 3.0;
@@ -243,36 +244,29 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
     }
   }
 
-  // ---- 实体：Smiler（后室最标志性的那个）----
+  // ---- 实体：Smiler ----
+  // 一团几乎融进黑暗的影子，正面贴一张自己会发光的笑脸，Sprite 永远朝着你。
   const entityGroup = new Group();
-  const silhouetteMat = new MeshBasicMaterial({ color: 0x040407 });
-  const glowMat = new MeshBasicMaterial({ color: 0xfff1c2 });
+  const silhouetteMat = new MeshBasicMaterial({ color: 0x05050a });
 
-  const blobGeo = new IcosahedronGeometry(0.62, 1);
+  const blobGeo = new IcosahedronGeometry(0.7, 1);
   const blob = new Mesh(blobGeo, silhouetteMat);
-  blob.scale.set(1.15, 1.0, 0.85);
-  blob.position.y = 1.55;
+  blob.scale.set(1.05, 1.35, 0.85);
+  blob.position.y = 1.5;
 
-  const eyeGeo = new SphereGeometry(0.085, 8, 6);
-  const eyeL = new Mesh(eyeGeo, glowMat);
-  const eyeR = new Mesh(eyeGeo, glowMat);
-  eyeL.position.set(-0.2, 1.72, 0.5);
-  eyeR.position.set(0.2, 1.72, 0.5);
+  const faceTex = makeSmilerFace();
+  const faceMat = new SpriteMaterial({
+    map: faceTex,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+  });
+  const face = new Sprite(faceMat);
+  face.scale.set(1.7, 1.7, 1);
+  face.position.set(0, 1.55, 0.42);
 
-  // 咧嘴：一排小方块沿弧线排开
-  const teethGeo = new BoxGeometry(0.055, 0.16, 0.04);
-  const teeth: Mesh[] = [];
-  const TEETH = 11;
-  for (let i = 0; i < TEETH; i += 1) {
-    const t = i / (TEETH - 1);
-    const angle = -0.95 + t * 1.9;
-    const tooth = new Mesh(teethGeo, glowMat);
-    tooth.position.set(Math.sin(angle) * 0.44, 1.44 + Math.cos(angle) * 0.1, 0.5);
-    tooth.rotation.z = -angle * 0.6;
-    teeth.push(tooth);
-  }
+  entityGroup.add(blob, face);
 
-  entityGroup.add(blob, eyeL, eyeR, ...teeth);
   entityGroup.visible = false;
   scene.add(entityGroup);
 
@@ -352,10 +346,9 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
       tubeMat.dispose();
       tubes.dispose();
       blobGeo.dispose();
-      eyeGeo.dispose();
-      teethGeo.dispose();
       silhouetteMat.dispose();
-      glowMat.dispose();
+      faceTex.dispose();
+      faceMat.dispose();
       post.dispose();
       renderer.dispose();
     },

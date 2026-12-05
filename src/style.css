@@ -141,3 +141,83 @@ html, body {
   #menuItems button { padding: 5px 4px 5px 22px; font-size: 13px; }
   .tip { display: none; }
 }
+
+/* ---------- 游戏内触屏控件（这次是真的画出来了） ---------- */
+#controls { position: fixed; inset: 0; z-index: 45; pointer-events: none; }
+#controls.hidden { display: none; }
+
+#stick {
+  position: absolute; left: max(20px, env(safe-area-inset-left)); bottom: max(20px, env(safe-area-inset-bottom));
+  width: 148px; height: 148px; border-radius: 50%;
+  border: 1px solid rgba(216, 178, 74, .38);
+  background: radial-gradient(circle at 50% 50%, rgba(28, 26, 18, .55), rgba(10, 9, 6, .32));
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, .6), 0 0 18px rgba(0, 0, 0, .45);
+  pointer-events: auto; touch-action: none;
+}
+#stick::after {
+  content: ""; position: absolute; inset: 26px; border-radius: 50%;
+  border: 1px dashed rgba(216, 178, 74, .16);
+}
+#stickKnob {
+  position: absolute; left: 50%; top: 50%; width: 62px; height: 62px;
+  margin: -31px 0 0 -31px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, rgba(240, 233, 208, .34), rgba(150, 140, 100, .18));
+  border: 1px solid rgba(240, 233, 208, .55);
+  box-shadow: 0 0 14px rgba(216, 178, 74, .18);
+  transition: transform .06s linear;
+}
+
+#lookHint {
+  position: absolute; right: max(26px, env(safe-area-inset-right));
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 52px);
+  font-size: 10px; letter-spacing: 1px; color: rgba(232, 226, 204, .3);
+  pointer-events: none;
+}
+
+#btnQuit {
+  position: absolute; right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  pointer-events: auto; appearance: none;
+  padding: 9px 18px; border-radius: 2px;
+  border: 1px solid rgba(216, 178, 74, .3);
+  background: rgba(14, 12, 8, .55);
+  font: inherit; font-size: 12px; letter-spacing: 3px;
+  color: rgba(232, 226, 204, .72);
+}
+#btnQuit:active { background: rgba(40, 34, 18, .8); color: #f0e9d0; }
+
+@media (orientation: landscape) and (max-height: 420px) {
+  #stick { width: 126px; height: 126px; }
+  #stickKnob { width: 54px; height: 54px; margin: -27px 0 0 -27px; }
+  #btnQuit { padding: 7px 14px; font-size: 11px; }
+}
+
+/* ---------- 给界面加一层"老监控"质感，别是死黑 ---------- */
+.screen::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px),
+    radial-gradient(circle at 68% 22%, rgba(216, 178, 74, .07), transparent 55%);
+  mix-blend-mode: screen;
+}
+.screen > * { position: relative; z-index: 2; }
+
+@keyframes lampFlicker {
+  0%, 100% { opacity: 1; }
+  92% { opacity: 1; }
+  93% { opacity: .55; }
+  94% { opacity: 1; }
+  96% { opacity: .7; }
+  97% { opacity: 1; }
+}
+.screen h1 { animation: lampFlicker 9s infinite; }
+
+#menuItems button {
+  background: linear-gradient(90deg, rgba(216, 178, 74, .06), transparent 70%);
+  border-left: 1px solid transparent;
+}
+#menuItems button:hover,
+#menuItems button:focus-visible {
+  border-left-color: rgba(216, 178, 74, .5);
+  background: linear-gradient(90deg, rgba(216, 178, 74, .14), transparent 78%);
+}

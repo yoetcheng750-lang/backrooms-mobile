@@ -12,24 +12,31 @@ export interface EntityConfig {
   readonly investigateThreshold: number;
   readonly chaseThreshold: number;
   readonly repathInterval: number;
+  /** 失去视线后还继续追多久（秒） */
+  readonly memoryTime: number;
+  /** 多近改成直线扑过来 */
+  readonly directPursuitRange: number;
 }
 
 export const DEFAULT_ENTITY: EntityConfig = {
-  patrolSpeed: 1.15,
-  chaseSpeed: 3.35,
-  sightRadius: 16,
-  hearingRadius: 22,
-  grabRadius: 1.05,
-  alertDecay: 0.4,
+  patrolSpeed: 1.3,
+  // 玩家冲刺 5.0，它必须更快一点才追得上
+  chaseSpeed: 5.35,
+  sightRadius: 20,
+  hearingRadius: 24,
+  grabRadius: 1.5,
+  alertDecay: 0.28,
   investigateThreshold: 0.35,
-  chaseThreshold: 0.9,
-  repathInterval: 0.35,
+  chaseThreshold: 0.85,
+  repathInterval: 0.32,
+  memoryTime: 4.5,
+  directPursuitRange: 15,
 };
 
 export interface EntityState {
   x: number;
   z: number;
-  /** 朝向（弧度），渲染层用来摆放模型 */
+  /** 朝向（弧度） */
   yaw: number;
   mode: EntityMode;
   path: GridPoint[];
@@ -38,6 +45,8 @@ export interface EntityState {
   alert: number;
   /** 最后一次感知到玩家的位置 */
   lastKnown: { x: number; z: number } | null;
+  /** 还剩多少秒记得玩家 */
+  memory: number;
   repel: number;
   grabbed: boolean;
   seed: number;
@@ -69,7 +78,6 @@ function cellWorld(gx: number, gy: number): { x: number; z: number } {
 }
 
 export function createEntity(grid: MazeGrid, at?: GridPoint, seed = 1): EntityState {
-  // 没给出生格就用地图的 spawn（越界/墙体时退回 1,1）
   const fallback = isWalkable(grid, grid.spawn.x, grid.spawn.y) ? grid.spawn : { x: 1, y: 1 };
   const cell = at ?? fallback;
   const { x, z } = cellWorld(cell.x, cell.y);
@@ -82,6 +90,7 @@ export function createEntity(grid: MazeGrid, at?: GridPoint, seed = 1): EntitySt
     pathIndex: 0,
     alert: 0,
     lastKnown: null,
+    memory: 0,
     repel: 0,
     grabbed: false,
     seed: seed >>> 0,
@@ -117,7 +126,6 @@ export function hasLineOfSight(grid: MazeGrid, a: GridPoint, b: GridPoint): bool
   return false;
 }
 
-/** 从当前格向外随机挑一个可达目标格，用于闲逛。 */
 function pickPatrolTarget(grid: MazeGrid, from: GridPoint, random: () => number): GridPoint | null {
   for (let attempt = 0; attempt < 24; attempt += 1) {
     const gx = Math.floor(random() * grid.w);
@@ -166,6 +174,38 @@ function followPath(state: EntityState, speed: number, dt: number): void {
   }
 }
 
+/**
+ * 看见人之后的直线扑击：不走格子中心，直接朝玩家位置推进。
+ * 只有在目标格确实可通行时才采用，否则退回 A*。
+ */
+function pursueDirect(
+  grid: MazeGrid,
+  state: EntityState,
+  player: { x: number; z: number },
+  speed: number,
+  dt: number,
+): boolean {
+  const dx = player.x - state.x;
+  const dz = player.z - state.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return false;
+
+  const step = Math.min(speed * dt, dist);
+  const nx = state.x + (dx / dist) * step;
+  const nz = state.z + (dz / dist) * step;
+  const cell = {
+    x: Math.floor(nx / CELL_SIZE_METERS),
+    y: Math.floor(nz / CELL_SIZE_METERS),
+  };
+
+  if (!isWalkable(grid, cell.x, cell.y)) return false;
+
+  state.x = nx;
+  state.z = nz;
+  state.yaw = Math.atan2(dz, dx);
+  return true;
+}
+
 export function stepEntity(
   grid: MazeGrid,
   state: EntityState,
@@ -182,44 +222,53 @@ export function stepEntity(
     y: Math.floor(player.z / CELL_SIZE_METERS),
   };
 
-  const sees =
-    distance <= config.sightRadius &&
-    hasLineOfSight(grid, selfCell, playerCell);
-
+  const sees = distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell);
   const hears =
     playerLoudness > 0.01 &&
     distance <= config.hearingRadius * Math.min(1, 0.35 + playerLoudness);
 
-  // ---- 警觉度 ----
+  // ---- 感知与记忆 ----
   if (sees) {
-    state.alert = Math.min(1, state.alert + dt * 2.2);
+    state.alert = Math.min(1, state.alert + dt * 3.2);
     state.lastKnown = { x: player.x, z: player.z };
+    state.memory = config.memoryTime;
   } else if (hears) {
-    state.alert = Math.min(1, state.alert + dt * 0.9 * playerLoudness);
+    state.alert = Math.min(1, state.alert + dt * 1.1 * playerLoudness);
     state.lastKnown = { x: player.x, z: player.z };
+    // 只有声音不建立长期记忆，只会引来查看，不会一路死追
   } else {
     state.alert = Math.max(0, state.alert - dt * config.alertDecay);
   }
 
-  // ---- 状态机 ----
-  if (distance <= config.grabRadius && (sees || state.mode === 'chase')) {
+  if (state.memory > 0) state.memory = Math.max(0, state.memory - dt);
+
+  // ---- 抓取判定 ----
+  if (distance <= config.grabRadius) {
     state.mode = 'grab';
     state.grabbed = true;
     return { mode: state.mode, distance, grabbed: true };
   }
 
-  if (state.alert >= config.chaseThreshold && sees) state.mode = 'chase';
-  else if (state.mode !== 'chase' && state.alert >= config.investigateThreshold) {
+  // ---- 状态机 ----
+  if (state.memory > 0 || (sees && state.alert >= config.chaseThreshold)) {
+    state.mode = 'chase';
+  } else if (state.alert >= config.investigateThreshold) {
     state.mode = 'investigate';
-  } else if (state.mode === 'chase' && state.alert < config.investigateThreshold * 0.6) {
+  } else {
     state.mode = 'patrol';
-    state.lastKnown = null;
-  } else if (state.alert <= 0 && state.mode === 'investigate') {
-    state.mode = 'patrol';
-    state.lastKnown = null;
+    if (state.alert <= 0) state.lastKnown = null;
   }
 
-  // ---- 规划路径 ----
+  const speed = state.mode === 'chase' ? config.chaseSpeed : config.patrolSpeed;
+
+  // 近身且有视线：直接扑，不再绕格子中心
+  if (state.mode === 'chase' && sees && distance < config.directPursuitRange) {
+    if (pursueDirect(grid, state, player, speed, dt)) {
+      return { mode: state.mode, distance, grabbed: state.grabbed };
+    }
+  }
+
+  // ---- 路径规划 ----
   state.repel -= dt;
   const needPath = state.path.length === 0 || state.repel <= 0;
 
@@ -238,7 +287,7 @@ export function stepEntity(
         state.pathIndex = 0;
       }
     } else {
-      const random = lcg(state.seed + (state.repel | 0) * 7919);
+      const random = lcg((state.seed + state.repel * 100) | 0);
       const target = pickPatrolTarget(grid, selfCell, random);
       if (target) {
         state.path = findPath(grid, selfCell, target);
@@ -247,7 +296,6 @@ export function stepEntity(
     }
   }
 
-  const speed = state.mode === 'chase' ? config.chaseSpeed : config.patrolSpeed;
   followPath(state, speed, dt);
 
   return { mode: state.mode, distance, grabbed: state.grabbed };

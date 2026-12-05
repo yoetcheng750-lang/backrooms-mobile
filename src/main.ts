@@ -35,6 +35,7 @@ const errorBox = document.querySelector<HTMLElement>('#err')!;
 
 let grid: MazeGrid | null = null;
 let running = false;
+let stopCurrent: (() => void) | null = null;
 
 function showError(stage: string, error: unknown): void {
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
@@ -46,6 +47,7 @@ function showMenuScreen(heading: string, buttonText: string, tipText: string): v
   menu.classList.remove('hidden');
   credits.classList.add('hidden');
   hud.classList.add('hidden');
+  document.getElementById('controls')?.classList.add('hidden');
   const title = menu.querySelector('h1')!;
   const first = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
   title.textContent = heading;
@@ -112,6 +114,11 @@ function begin(): void {
   });
 
   hud.classList.remove('hidden');
+  document.getElementById('controls')?.classList.remove('hidden');
+  stopCurrent = () => {
+    stop();
+    document.getElementById('controls')?.classList.add('hidden');
+  };
 
   const startedAt = performance.now();
   let last = startedAt;
@@ -137,6 +144,7 @@ function begin(): void {
   }
 
   function stop(): void {
+    stopCurrent = null;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     window.removeEventListener('resize', resize);
@@ -179,6 +187,7 @@ function begin(): void {
 
         if (info.grabbed) {
           stop();
+          document.getElementById('controls')?.classList.add('hidden');
           const seconds = Math.floor((now - startedAt) / 1000);
           showMenuScreen('它找到你了', '再来一次', `你在这一层待了 ${seconds} 秒。`);
           const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
@@ -205,9 +214,21 @@ function begin(): void {
   window.addEventListener('resize', resize);
   document.addEventListener('visibilitychange', visibilityChanged);
   canvas.addEventListener('webglcontextlost', contextLost);
+  const wakeAudio = (): void => {
+    void audio.start().catch(() => {});
+  };
+  canvas.addEventListener('pointerdown', wakeAudio, { once: true });
   resize();
   raf = requestAnimationFrame(loop);
 }
+
+// ---- 退出按钮 ----
+document.getElementById('btnQuit')?.addEventListener('click', () => {
+  if (stopCurrent) {
+    stopCurrent();
+    showMenuScreen('后 室', '继续游戏', '刚才那一层还在。');
+  }
+});
 
 // ---- 菜单交互 ----
 function bindMenu(): void {

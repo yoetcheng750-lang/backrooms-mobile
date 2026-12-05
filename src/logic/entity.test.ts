@@ -152,7 +152,9 @@ describe('移动', () => {
     // 让另一个只巡逻：玩家放得很远且安静
     run(grid, patroller, cellCenter(200, 200), 0, 4);
 
-    expect(chaser.mode).toBe('chase');
+    // 4 秒内它应该已经从 12 米外追到玩家（chase 或直接抓住）
+    expect(['chase', 'grab']).toContain(chaser.mode);
+    expect(chaser.grabbed || Math.hypot(chaser.x - 6 * 3 - 1.5, chaser.z - 5 * 3 - 1.5) < 4).toBe(true);
     expect(patroller.mode).toBe('patrol');
     expect(DEFAULT_ENTITY.chaseSpeed).toBeGreaterThan(DEFAULT_ENTITY.patrolSpeed * 2);
   });

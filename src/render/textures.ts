@@ -147,3 +147,59 @@ export function makeCeilingTexture(size = 256): Texture {
   tex.colorSpace = SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Smiler 的脸：一张发光的嘴和两只眼睛，画在透明画布上，
+ * 贴到 Sprite 上永远正对相机 —— 就这样盯着你。
+ */
+export function makeSmilerFace(size = 512): Texture {
+  const canvas = makeCanvas(size);
+  const ctx = canvas.getContext('2d')!;
+  const c = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // 外发光
+  ctx.shadowColor = 'rgba(255, 240, 190, 0.9)';
+  ctx.shadowBlur = size * 0.06;
+  ctx.fillStyle = '#fff3c8';
+  ctx.strokeStyle = '#fff3c8';
+
+  // 两只眼：细长的、向下弯的月牙
+  const eye = (x: number, dir: number): void => {
+    ctx.beginPath();
+    ctx.moveTo(x - size * 0.075, c - size * 0.09);
+    ctx.quadraticCurveTo(x, c - size * 0.155, x + size * 0.075, c - size * 0.09);
+    ctx.quadraticCurveTo(x, c - size * 0.12, x - size * 0.075, c - size * 0.09);
+    ctx.closePath();
+    ctx.fill();
+    void dir;
+  };
+  eye(c - size * 0.135, -1);
+  eye(c + size * 0.135, 1);
+
+  // 咧嘴：一条很宽的弧
+  ctx.lineWidth = size * 0.045;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(c, c + size * 0.02, size * 0.26, Math.PI * 0.16, Math.PI * 0.84);
+  ctx.stroke();
+
+  // 牙缝：几道暗线把弧切开
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.lineWidth = size * 0.012;
+  for (let i = 1; i < 7; i += 1) {
+    const t = Math.PI * 0.16 + (Math.PI * 0.68 * i) / 7;
+    const r0 = size * 0.235;
+    const r1 = size * 0.29;
+    ctx.beginPath();
+    ctx.moveTo(c + Math.cos(t) * r0, c + size * 0.02 + Math.sin(t) * r0);
+    ctx.lineTo(c + Math.cos(t) * r1, c + size * 0.02 + Math.sin(t) * r1);
+    ctx.stroke();
+  }
+
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  return tex;
+}
