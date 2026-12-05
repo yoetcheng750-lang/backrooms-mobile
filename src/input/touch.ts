@@ -1,10 +1,15 @@
 import type { PlayerInput } from '../logic/player';
 
+export interface LookDelta {
+  yaw: number;
+  pitch: number;
+}
+
 export interface InputSource {
-  /** 读取一帧的输入；yaw 由 takeYaw 单独取 */
+  /** 读取一帧的输入；视角由 takeLook 单独取 */
   readonly state: PlayerInput;
-  /** 消费拖动产生的 yaw 增量（弧度），调用方取走后清零 */
-  takeYaw(): number;
+  /** 消费拖动产生的视角增量（弧度），调用方取走后清零 */
+  takeLook(): LookDelta;
   dispose(): void;
 }
 
@@ -45,7 +50,9 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
 
   let lookId: number | null = null;
   let lookLastX = 0;
+  let lookLastY = 0;
   let yawDelta = 0;
+  let pitchDelta = 0;
 
   const keys = new Set<string>();
 
@@ -131,15 +138,19 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     if (lookId !== null) return;
     lookId = event.pointerId;
     lookLastX = event.clientX;
+    lookLastY = event.clientY;
     canvas.setPointerCapture?.(event.pointerId);
   };
 
   const onCanvasMove = (event: PointerEvent): void => {
     if (event.pointerId !== lookId) return;
     const dx = event.clientX - lookLastX;
+    const dy = event.clientY - lookLastY;
     lookLastX = event.clientX;
-    // 向右拖 = 向右转头
+    lookLastY = event.clientY;
+    // 向右拖 = 向右转；向下拖 = 低头
     yawDelta += dx * lookSensitivity;
+    pitchDelta += dy * lookSensitivity;
   };
 
   const onCanvasUp = (event: PointerEvent): void => {
@@ -173,9 +184,10 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     get state() {
       return state;
     },
-    takeYaw() {
-      const value = yawDelta;
+    takeLook() {
+      const value = { yaw: yawDelta, pitch: pitchDelta };
       yawDelta = 0;
+      pitchDelta = 0;
       return value;
     },
     dispose() {

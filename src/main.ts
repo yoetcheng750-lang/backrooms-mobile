@@ -74,6 +74,8 @@ const errorBox = document.querySelector<HTMLElement>('#err')!;
 let grid: MazeGrid | null = null;
 let running = false;
 let stopCurrent: (() => void) | null = null;
+/** 局内打开设置时暂停主循环 */
+let paused = false;
 
 function showError(stage: string, error: unknown): void {
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
@@ -136,7 +138,7 @@ function begin(): void {
 
   try {
     initializedWorld = createWorld(canvas, grid, QUALITY_PRESETS[settings.quality]);
-    initializedWorld.render(player, 0, entity, 0);
+    initializedWorld.render(player, 0, 0, entity, 0);
   } catch (error) {
     initializedWorld?.dispose();
     running = false;
@@ -172,6 +174,7 @@ function begin(): void {
   let last = startedAt;
   let raf = 0;
   let yaw = 0;
+  let pitch = 0;
   let hudElapsed = 0;
   let hudFrames = 0;
 
@@ -213,10 +216,17 @@ function begin(): void {
     const frameTime = (now - last) / 1000;
     last = now;
 
+    if (paused) {
+      raf = requestAnimationFrame(loop);
+      return;
+    }
+
     try {
       if (frameTime > 0) {
         const dt = Math.min(frameTime, 0.1);
-        yaw += input.takeYaw();
+        const look = input.takeLook();
+        yaw += look.yaw;
+        pitch = Math.max(-1.2, Math.min(1.2, pitch + look.pitch));
         const result = stepPlayer(grid!, player, {
           forward: input.state.forward,
           strafe: input.state.strafe,
@@ -233,7 +243,7 @@ function begin(): void {
         const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
 
-        world.render(player, yaw, entity, dt);
+        world.render(player, yaw, pitch, entity, dt);
         audio.update(dt, { speed: result.speed, stress, mode: entity.mode });
 
         if (info.grabbed) {
@@ -321,7 +331,41 @@ function bindSettings(): void {
   });
 }
 
-// ---- 退出按钮 ----
+// ---- 局内设置 ----
+let inGameSettings = false;
+
+function openSettingsInGame(): void {
+  inGameSettings = true;
+  paused = true;
+  document.getElementById('settings')?.classList.remove('hidden');
+}
+
+function closeSettingsInGame(): void {
+  if (!inGameSettings) return;
+  inGameSettings = false;
+  paused = false;
+  document.getElementById('settings')?.classList.add('hidden');
+}
+
+document.addEventListener('pointerup', (event) => {
+  const target = event.target as HTMLElement | null;
+  if (!target) return;
+
+  if (target.closest('#btnSettings') && running) {
+    event.preventDefault();
+    event.stopPropagation();
+    openSettingsInGame();
+    return;
+  }
+  if (target.closest('#btnToMenu') && running) {
+    event.preventDefault();
+    event.stopPropagation();
+    inGameSettings = false;
+    quitToMenu();
+  }
+}, true);
+
+// ---- 退出到主菜单 ----
 function quitToMenu(): void {
   const stop = stopCurrent;
   stopCurrent = null;
@@ -363,6 +407,10 @@ function bindMenu(): void {
       menu.classList.add('hidden');
       document.getElementById('settings')?.classList.remove('hidden');
     } else if (action === 'back') {
+      if (inGameSettings) {
+        closeSettingsInGame();
+        return;
+      }
       credits.classList.add('hidden');
       document.getElementById('settings')?.classList.add('hidden');
       menu.classList.remove('hidden');

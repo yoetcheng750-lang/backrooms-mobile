@@ -4,30 +4,40 @@ import type { GridPoint, MazeGrid } from './maze';
 /** 玩家碰撞体半径（米）。后室走廊 3 米宽，0.3 米够过门。 */
 export const PLAYER_RADIUS = 0.3;
 
+export type MoveMode = 'idle' | 'walk' | 'jog' | 'run' | 'crouch';
+
 export interface PlayerConfig {
   readonly radius: number;
   readonly walkSpeed: number;
-  readonly sprintSpeed: number;
+  readonly jogSpeed: number;
+  readonly runSpeed: number;
   readonly crouchSpeed: number;
   readonly accel: number;
   readonly friction: number;
   readonly bobRate: number;
-  /** 每秒消耗的体力（跑动时） */
-  readonly staminaDrain: number;
-  /** 每秒恢复的体力（不跑时） */
-  readonly staminaRegen: number;
+  /** 跑动消耗 / 快走消耗 / 走路恢复 / 静止恢复 */
+  readonly staminaRun: number;
+  readonly staminaJog: number;
+  readonly staminaWalkRegen: number;
+  readonly staminaIdleRegen: number;
+  /** 体力耗尽后强制降档的秒数 */
+  readonly fatigueLock: number;
 }
 
 export const DEFAULT_PLAYER_CONFIG: PlayerConfig = {
   radius: PLAYER_RADIUS,
-  walkSpeed: 3.2,
-  sprintSpeed: 5.0,
+  walkSpeed: 2.4,
+  jogSpeed: 3.6,
+  runSpeed: 5.4,
   crouchSpeed: 1.7,
   accel: 42,
   friction: 14,
   bobRate: 2.4,
-  staminaDrain: 0.24,
-  staminaRegen: 0.16,
+  staminaRun: 0.3,
+  staminaJog: 0.06,
+  staminaWalkRegen: 0.1,
+  staminaIdleRegen: 0.28,
+  fatigueLock: 2,
 };
 
 export interface PlayerInput {
@@ -53,6 +63,10 @@ export interface PlayerState {
   stamina: number;
   /** 是否蹲着（更慢、更矮、更安静） */
   crouching: boolean;
+  /** 当前移动档位，渲染层与音效用它 */
+  mode: MoveMode;
+  /** 体力耗尽后的强制降档剩余秒数 */
+  fatigue: number;
 }
 
 export interface StepResult {
@@ -95,7 +109,7 @@ export function cellCenter(gx: number, gy: number): { x: number; z: number } {
 export function createPlayer(grid: MazeGrid, at?: GridPoint): PlayerState {
   const cell = at ?? grid.spawn;
   const { x, z } = cellCenter(cell.x, cell.y);
-  return { x, z, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false };
+  return { x, z, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false, mode: 'idle', fatigue: 0 };
 }
 
 function isSolid(grid: MazeGrid, gx: number, gy: number): boolean {
@@ -206,21 +220,51 @@ export function stepPlayer(
     wishZ = f * sin + s * cos;
   }
 
-  const wantsSprint = input.sprint && state.stamina > 0.02 && !input.crouch;
-  state.crouching = input.crouch === true && !wantsSprint;
+  // 摇杆幅度决定档位：轻推走、推满跑
+  const magnitude = Math.min(1, Math.hypot(input.forward, input.strafe));
+  const wantsRun = (input.sprint || magnitude >= 0.85) && !input.crouch;
+  const canRun = state.stamina > 0.02 && state.fatigue <= 0;
 
-  const target = state.crouching
-    ? config.crouchSpeed
-    : wantsSprint
-      ? config.sprintSpeed
-      : config.walkSpeed;
-
-  // 体力：跑动掉、停下回
-  if (wantsSprint && (state.vx * state.vx + state.vz * state.vz) > 1) {
-    state.stamina = Math.max(0, state.stamina - config.staminaDrain * dt);
+  let mode: MoveMode;
+  let target: number;
+  if (input.crouch) {
+    mode = 'crouch';
+    target = config.crouchSpeed;
+  } else if (magnitude < 0.12) {
+    mode = 'idle';
+    target = 0;
+  } else if (wantsRun && canRun) {
+    mode = 'run';
+    target = config.runSpeed;
+  } else if (magnitude >= 0.55) {
+    mode = 'jog';
+    target = config.jogSpeed;
   } else {
-    state.stamina = Math.min(1, state.stamina + config.staminaRegen * dt);
+    mode = 'walk';
+    target = config.walkSpeed;
   }
+
+  state.mode = mode;
+  state.crouching = mode === 'crouch';
+
+  // 体力：跑掉、快走微掉、走和站回；耗尽强制降档
+  state.fatigue = Math.max(0, state.fatigue - dt);
+  if (mode === 'run') {
+    state.stamina -= config.staminaRun * dt;
+    if (state.stamina <= 0) {
+      state.stamina = 0;
+      state.fatigue = config.fatigueLock;
+    }
+  } else if (mode === 'jog') {
+    state.stamina -= config.staminaJog * dt;
+  } else if (mode === 'walk') {
+    state.stamina += config.staminaWalkRegen * dt;
+  } else {
+    state.stamina += config.staminaIdleRegen * dt;
+  }
+  state.stamina = Math.max(0, Math.min(1, state.stamina));
+  // 回到 30% 才能再跑
+  if (state.fatigue > 0 && state.stamina >= 0.3) state.fatigue = 0;
 
 
   for (let i = 0; i < steps; i += 1) {

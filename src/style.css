@@ -102,7 +102,7 @@ html, body {
   position: fixed;
   top: calc(env(safe-area-inset-top) + 10px);
   left: max(16px, env(safe-area-inset-left));
-  right: max(16px, env(safe-area-inset-right));
+  right: calc(max(16px, env(safe-area-inset-right)) + 84px);
   display: flex; justify-content: space-between; gap: 12px;
   font: 11px/1.4 ui-monospace, SFMono-Regular, monospace;
   letter-spacing: .5px; color: rgba(230, 217, 163, .5);
@@ -258,11 +258,26 @@ input[type="range"]::-webkit-slider-thumb {
   font: inherit; font-size: 13px; letter-spacing: 3px; color: var(--dim); cursor: pointer;
 }
 .settings-body .back:hover { color: #f0e9d0; }
+.settings-body .actions { display: flex; gap: 26px; align-items: center; }
 
-/* ---------- 蹲下按钮 ---------- */
+/* ---------- 右上设置按钮 ---------- */
+#btnSettings {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 12px);
+  right: max(16px, env(safe-area-inset-right));
+  pointer-events: auto; appearance: none;
+  padding: 8px 15px; border-radius: 2px;
+  border: 1px solid rgba(216, 178, 74, .28);
+  background: rgba(14, 12, 8, .5);
+  font: inherit; font-size: 12px; letter-spacing: 2px;
+  color: rgba(232, 226, 204, .68);
+}
+#btnSettings:active { background: rgba(40, 34, 18, .8); color: #f0e9d0; }
+
+/* ---------- 蹲下按钮（右下角） ---------- */
 #btnCrouch {
   position: absolute; right: max(18px, env(safe-area-inset-right));
-  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 62px);
+  bottom: max(20px, env(safe-area-inset-bottom));
   width: 76px; height: 76px; border-radius: 50%;
   pointer-events: auto; appearance: none;
   border: 1px solid rgba(216, 178, 74, .35);

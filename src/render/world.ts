@@ -52,7 +52,7 @@ export interface EntityView {
 
 export interface WorldRender {
   readonly camera: PerspectiveCamera;
-  render(state: PlayerState, yaw: number, entity: EntityView, dt: number): void;
+  render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number): void;
   resize(width: number, height: number): void;
   dispose(): void;
 }
@@ -294,11 +294,11 @@ export function createWorld(
 
   return {
     camera,
-    render(state: PlayerState, yaw: number, entity: EntityView, dt: number) {
+    render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number) {
       elapsed += dt;
 
       camera.position.set(state.x, EYE_HEIGHT + bobOffset(state), state.z);
-      camera.rotation.set(0, -yaw - Math.PI / 2, 0);
+      camera.rotation.set(pitch, -yaw - Math.PI / 2, 0);
 
       placeLights(state);
 

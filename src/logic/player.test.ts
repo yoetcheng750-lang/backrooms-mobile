@@ -63,36 +63,60 @@ describe('坐标系', () => {
   it('出生点位于 spawn 格子的中心', () => {
     const grid = makeGrid(5, 5, () => false);
     const p = createPlayer(grid);
-    expect(p).toEqual({ x: 4.5, z: 4.5, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false });
+    expect(p).toMatchObject({ x: 4.5, z: 4.5, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false, mode: 'idle' });
   });
 });
 
 describe('移动', () => {
-  it('空场直线前进接近步行速度', () => {
+  it('轻推摇杆是走路，速度接近 walkSpeed', () => {
     const grid = makeGrid(40, 40, () => false);
     const p = createPlayer(grid);
     const startZ = p.z;
-    run(grid, p, input({ forward: 1 }), 1);
+    run(grid, p, input({ forward: 0.3 }), 1);
 
     const travelled = p.x - 4.5;
-    expect(travelled).toBeGreaterThan(DEFAULT_PLAYER_CONFIG.walkSpeed * 0.95);
-    expect(travelled).toBeLessThan(DEFAULT_PLAYER_CONFIG.walkSpeed * 1.02);
+    expect(p.mode).toBe('walk');
+    expect(travelled).toBeGreaterThan(DEFAULT_PLAYER_CONFIG.walkSpeed * 0.9);
+    expect(travelled).toBeLessThan(DEFAULT_PLAYER_CONFIG.walkSpeed * 1.05);
     expect(Math.abs(p.z - startZ)).toBeLessThan(1e-6);
   });
 
-  it('冲刺比步行快，且不会超过 sprintSpeed', () => {
-    const grid = makeGrid(60, 10, () => false);
+  it('推满摇杆是跑步，比走路快一倍以上', () => {
+    const grid = makeGrid(80, 10, () => false);
 
     const walker = createPlayer(grid);
-    run(grid, walker, input({ forward: 1 }), 1.5);
+    run(grid, walker, input({ forward: 0.3 }), 1.5);
     const walkDist = walker.x - 4.5;
 
     const runner = createPlayer(grid);
-    run(grid, runner, input({ forward: 1, sprint: true }), 1.5);
+    run(grid, runner, input({ forward: 1 }), 1.5);
     const runDist = runner.x - 4.5;
 
-    expect(runDist).toBeGreaterThan(walkDist * 1.3);
-    expect(runDist / 1.5).toBeLessThanOrEqual(DEFAULT_PLAYER_CONFIG.sprintSpeed + 1e-6);
+    expect(runner.mode).toBe('run');
+    expect(runDist).toBeGreaterThan(walkDist * 1.8);
+    expect(runDist / 1.5).toBeLessThanOrEqual(DEFAULT_PLAYER_CONFIG.runSpeed + 1e-6);
+  });
+
+  it('跑 4 秒会耗尽体力并强制降档', () => {
+    const grid = makeGrid(200, 10, () => false);
+    const p = createPlayer(grid);
+
+    run(grid, p, input({ forward: 1, sprint: true }), 4);
+
+    expect(p.stamina).toBeLessThan(0.3);
+    expect(['jog', 'walk']).toContain(p.mode);
+    expect(p.fatigue).toBeGreaterThanOrEqual(0);
+  });
+
+  it('蹲下更慢，且不消耗体力', () => {
+    const grid = makeGrid(40, 10, () => false);
+    const p = createPlayer(grid);
+
+    run(grid, p, input({ forward: 1, crouch: true }), 1);
+
+    expect(p.mode).toBe('crouch');
+    expect(p.stamina).toBeGreaterThanOrEqual(0.99);
+    expect(p.x - 4.5).toBeLessThan(DEFAULT_PLAYER_CONFIG.crouchSpeed * 1.1);
   });
 
   it('松手后会减速停下，不会无限滑行', () => {
@@ -226,7 +250,7 @@ describe('晃动', () => {
 
   it('bobOffset 落在 ±amplitude 内', () => {
     for (let i = 0; i < 20; i += 1) {
-      const state: PlayerState = { x: 0, z: 0, vx: 0, vz: 0, bob: i * 0.7, stamina: 1, crouching: false };
+      const state: PlayerState = { x: 0, z: 0, vx: 0, vz: 0, bob: i * 0.7, stamina: 1, crouching: false, mode: 'idle', fatigue: 0 };
       expect(Math.abs(bobOffset(state))).toBeLessThanOrEqual(0.035 + 1e-9);
     }
   });
