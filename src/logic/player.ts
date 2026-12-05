@@ -8,18 +8,26 @@ export interface PlayerConfig {
   readonly radius: number;
   readonly walkSpeed: number;
   readonly sprintSpeed: number;
+  readonly crouchSpeed: number;
   readonly accel: number;
   readonly friction: number;
   readonly bobRate: number;
+  /** 每秒消耗的体力（跑动时） */
+  readonly staminaDrain: number;
+  /** 每秒恢复的体力（不跑时） */
+  readonly staminaRegen: number;
 }
 
 export const DEFAULT_PLAYER_CONFIG: PlayerConfig = {
   radius: PLAYER_RADIUS,
   walkSpeed: 3.2,
   sprintSpeed: 5.0,
+  crouchSpeed: 1.7,
   accel: 42,
   friction: 14,
   bobRate: 2.4,
+  staminaDrain: 0.24,
+  staminaRegen: 0.16,
 };
 
 export interface PlayerInput {
@@ -30,6 +38,7 @@ export interface PlayerInput {
   /** 朝向（弧度，0 = +X，逆时针） */
   readonly yaw: number;
   readonly sprint: boolean;
+  readonly crouch?: boolean;
 }
 
 export interface PlayerState {
@@ -40,6 +49,10 @@ export interface PlayerState {
   vz: number;
   /** 头部晃动的相位（供渲染层算 bob） */
   bob: number;
+  /** 体力 0..1，跑动消耗、停下恢复 */
+  stamina: number;
+  /** 是否蹲着（更慢、更矮、更安静） */
+  crouching: boolean;
 }
 
 export interface StepResult {
@@ -82,7 +95,7 @@ export function cellCenter(gx: number, gy: number): { x: number; z: number } {
 export function createPlayer(grid: MazeGrid, at?: GridPoint): PlayerState {
   const cell = at ?? grid.spawn;
   const { x, z } = cellCenter(cell.x, cell.y);
-  return { x, z, vx: 0, vz: 0, bob: 0 };
+  return { x, z, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false };
 }
 
 function isSolid(grid: MazeGrid, gx: number, gy: number): boolean {
@@ -193,7 +206,22 @@ export function stepPlayer(
     wishZ = f * sin + s * cos;
   }
 
-  const target = input.sprint ? config.sprintSpeed : config.walkSpeed;
+  const wantsSprint = input.sprint && state.stamina > 0.02 && !input.crouch;
+  state.crouching = input.crouch === true && !wantsSprint;
+
+  const target = state.crouching
+    ? config.crouchSpeed
+    : wantsSprint
+      ? config.sprintSpeed
+      : config.walkSpeed;
+
+  // 体力：跑动掉、停下回
+  if (wantsSprint && (state.vx * state.vx + state.vz * state.vz) > 1) {
+    state.stamina = Math.max(0, state.stamina - config.staminaDrain * dt);
+  } else {
+    state.stamina = Math.min(1, state.stamina + config.staminaRegen * dt);
+  }
+
 
   for (let i = 0; i < steps; i += 1) {
     if (len > 1e-6) {

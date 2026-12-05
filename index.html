@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
   <meta name="theme-color" content="#070705" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>后室 · Backrooms</title>
+  <title>The Backrooms</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
@@ -15,12 +15,12 @@
   <div id="menu" class="screen">
     <div class="menu-left">
       <p class="eyebrow">BACKROOMS</p>
-      <h1>后 室</h1>
+      <h1>THE BACKROOMS</h1>
       <p class="level">LEVEL 0 · THE LOBBY</p>
 
       <nav id="menuItems">
         <button type="button" data-action="start">开始游戏</button>
-        <button type="button" data-action="settings" disabled>设置 <span class="soon">开发中</span></button>
+        <button type="button" data-action="settings">设置</button>
         <button type="button" data-action="credits">制作人员</button>
         <button type="button" data-action="quit">退出</button>
       </nav>
@@ -31,6 +31,38 @@
     <div class="menu-foot">
       <span id="version">v0.3.0</span>
       <span id="meta"></span>
+    </div>
+  </div>
+
+  <!-- 设置 -->
+  <div id="settings" class="screen hidden">
+    <div class="settings-body">
+      <h2>设置</h2>
+
+      <div class="row">
+        <span class="label">画质</span>
+        <div class="seg" id="qualityGroup">
+          <button type="button" data-quality="low">低</button>
+          <button type="button" data-quality="medium">中</button>
+          <button type="button" data-quality="high">高</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <span class="label">转向灵敏度</span>
+        <input id="sensitivity" type="range" min="30" max="200" step="5" />
+        <span class="value" id="sensitivityValue">100%</span>
+      </div>
+
+      <div class="row">
+        <span class="label">音量</span>
+        <input id="volume" type="range" min="0" max="100" step="5" />
+        <span class="value" id="volumeValue">85%</span>
+      </div>
+
+      <p class="hint" id="qualityHint">画质改动在下次进入时生效。</p>
+
+      <button type="button" class="back" data-action="back">返回</button>
     </div>
   </div>
 
@@ -54,11 +86,13 @@
       <div id="stickKnob"></div>
     </div>
     <div id="lookHint">右半屏拖动 · 转头</div>
+    <button id="btnCrouch" type="button">蹲</button>
     <button id="btnQuit" type="button">退出</button>
   </div>
 
   <div id="hud" class="hidden">
     <span id="hudFps">–</span>
+    <div id="staminaWrap"><div id="staminaBar"></div></div>
     <span id="hudState"></span>
   </div>
 

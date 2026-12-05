@@ -29,6 +29,7 @@ public class MainActivity extends BridgeActivity {
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
+        relaxMediaGesture();
     }
 
     @Override
@@ -36,6 +37,15 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             hideSystemBars();
+        }
+    }
+
+    /** WebView 默认要求用户手势才放行媒体，这里直接放开，避免 AudioContext 被静音 */
+    private void relaxMediaGesture() {
+        try {
+            getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+        } catch (Throwable ignored) {
+            // 某些 WebView 版本没有该设置，忽略即可
         }
     }
 

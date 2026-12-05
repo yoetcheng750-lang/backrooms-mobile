@@ -29,8 +29,8 @@ html, body {
   color: var(--faint); text-transform: uppercase;
 }
 .screen h1 {
-  margin: 0; font-weight: 200; font-size: 54px; line-height: 1;
-  letter-spacing: 22px; color: #f0e9d0;
+  margin: 0; font-weight: 200; font-size: 40px; line-height: 1.05;
+  letter-spacing: 7px; color: #f0e9d0;
   text-shadow: 0 0 40px rgba(216, 178, 74, .18);
 }
 .level {
@@ -126,7 +126,7 @@ html, body {
     padding: max(16px, env(safe-area-inset-top)) max(40px, env(safe-area-inset-right))
              max(14px, env(safe-area-inset-bottom)) max(40px, env(safe-area-inset-left));
   }
-  .screen h1 { font-size: 46px; letter-spacing: 18px; }
+  .screen h1 { font-size: 34px; letter-spacing: 6px; }
   .level { margin-top: 8px; }
   #menuItems { margin-top: 14px; }
   #menuItems button { padding: 7px 4px 7px 22px; font-size: 14px; }
@@ -221,3 +221,66 @@ html, body {
   border-left-color: rgba(216, 178, 74, .5);
   background: linear-gradient(90deg, rgba(216, 178, 74, .14), transparent 78%);
 }
+
+/* ---------- 设置页 ---------- */
+#settings { justify-content: center; }
+.settings-body { width: min(520px, 100%); }
+.settings-body h2 {
+  margin: 0 0 22px; font-weight: 200; font-size: 22px; letter-spacing: 8px; color: #f0e9d0;
+}
+.settings-body .row {
+  display: flex; align-items: center; gap: 14px; margin-bottom: 18px;
+  font-size: 13px; color: var(--dim);
+}
+.settings-body .label { flex: 0 0 6.5em; letter-spacing: 1px; color: var(--faint); }
+.settings-body .value {
+  flex: 0 0 3.2em; text-align: right; font: 11px ui-monospace, monospace; color: var(--dim);
+}
+.seg { display: flex; gap: 6px; }
+.seg button {
+  appearance: none; border: 1px solid rgba(216, 178, 74, .22); background: rgba(20, 18, 12, .5);
+  padding: 7px 16px; font: inherit; font-size: 12px; letter-spacing: 2px;
+  color: var(--dim); cursor: pointer; border-radius: 2px;
+}
+.seg button.active {
+  border-color: rgba(216, 178, 74, .75); color: #f0e9d0; background: rgba(216, 178, 74, .16);
+}
+input[type="range"] {
+  flex: 1; appearance: none; height: 2px; background: rgba(216, 178, 74, .22); outline: none;
+}
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; border-radius: 50%;
+  background: #d8b24a; box-shadow: 0 0 10px rgba(216, 178, 74, .5);
+}
+.hint { margin: 4px 0 22px; font-size: 11px; color: var(--faint); }
+.settings-body .back {
+  appearance: none; border: 0; background: none; padding: 0;
+  font: inherit; font-size: 13px; letter-spacing: 3px; color: var(--dim); cursor: pointer;
+}
+.settings-body .back:hover { color: #f0e9d0; }
+
+/* ---------- 蹲下按钮 ---------- */
+#btnCrouch {
+  position: absolute; right: max(18px, env(safe-area-inset-right));
+  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 62px);
+  width: 76px; height: 76px; border-radius: 50%;
+  pointer-events: auto; appearance: none;
+  border: 1px solid rgba(216, 178, 74, .35);
+  background: radial-gradient(circle at 50% 45%, rgba(28, 26, 18, .6), rgba(10, 9, 6, .35));
+  font: inherit; font-size: 13px; letter-spacing: 2px; color: rgba(232, 226, 204, .75);
+}
+#btnCrouch.active {
+  border-color: rgba(216, 178, 74, .85); color: #f0e9d0;
+  background: radial-gradient(circle at 50% 45%, rgba(80, 66, 28, .8), rgba(20, 16, 8, .5));
+}
+
+/* ---------- 体力条 ---------- */
+#staminaWrap {
+  flex: 0 0 120px; height: 3px; align-self: center;
+  background: rgba(232, 226, 204, .12); border-radius: 2px; overflow: hidden;
+}
+#staminaBar {
+  height: 100%; width: 100%; background: rgba(216, 178, 74, .75);
+  transition: width .1s linear;
+}
+#hud { align-items: center; }

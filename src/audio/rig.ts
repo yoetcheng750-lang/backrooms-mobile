@@ -21,7 +21,13 @@ export interface AudioRig {
   dispose(): void;
 }
 
-export function createAudio(): AudioRig {
+export interface AudioOptions {
+  /** 0..1，默认 0.85 */
+  volume?: number;
+}
+
+export function createAudio(options: AudioOptions = {}): AudioRig {
+  const volume = Math.max(0, Math.min(1, options.volume ?? 0.85));
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
   let humGain: GainNode | null = null;
@@ -41,7 +47,7 @@ export function createAudio(): AudioRig {
 
   function startHum(context: AudioContext, out: GainNode): GainNode {
     const gain = context.createGain();
-    gain.gain.value = 0.014;
+    gain.gain.value = 0.028;
 
     const saw = context.createOscillator();
     saw.type = 'sawtooth';
@@ -106,7 +112,7 @@ export function createAudio(): AudioRig {
 
     const gain = context.createGain();
     gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(0.14 * strength, at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.2 * strength, at + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.26);
 
     osc.connect(gain);
@@ -121,20 +127,34 @@ export function createAudio(): AudioRig {
     },
 
     async start() {
-      if (ctx) return;
-      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (ctx && ctx.state === 'running' && running) return;
+      const Ctor = window.AudioContext
+        ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return;
-      const context = new Ctor();
+
+      // 复用已有 context，被挂起就再 resume 一次
+      const context = ctx ?? new Ctor();
       ctx = context;
-      await context.resume();
-      if (ctx !== context) return;
-      noise = makeNoise(context);
 
-      master = context.createGain();
-      master.gain.value = 0.7;
-      master.connect(context.destination);
+      try {
+        await context.resume();
+      } catch {
+        /* 手势上下文不足时忽略，下次点击再试 */
+      }
 
-      humGain = startHum(context, master);
+      if (context.state !== 'running') return;
+
+      if (!noise) noise = makeNoise(context);
+
+      if (!master) {
+        master = context.createGain();
+        master.gain.value = volume;
+        master.connect(context.destination);
+        humGain = startHum(context, master);
+        // 进场提示音：一声低沉闷响，确认真的出声了
+        thump(context, master, context.currentTime, 0.8);
+      }
+
       running = true;
     },
 
@@ -143,7 +163,7 @@ export function createAudio(): AudioRig {
 
       // 灯管嗡鸣随压力轻微变亮
       if (humGain) {
-        const target = 0.012 + state.stress * 0.012;
+        const target = 0.026 + state.stress * 0.02;
         humGain.gain.value += (target - humGain.gain.value) * Math.min(1, dt * 3);
       }
 
@@ -152,7 +172,7 @@ export function createAudio(): AudioRig {
         stepAccumulator += state.speed * dt;
         if (stepAccumulator > 2.2) {
           stepAccumulator = 0;
-          noiseBurst(ctx, master, 0.09, 820 + Math.random() * 240, 1.4, 0.045);
+          noiseBurst(ctx, master, 0.095, 820 + Math.random() * 240, 1.4, 0.085);
         }
       } else {
         stepAccumulator = Math.min(stepAccumulator, 1.4);

@@ -3,9 +3,47 @@ import { createInput } from './input/touch';
 import { createEntity, stepEntity } from './logic/entity';
 import { CELL_SIZE_METERS, generate, type GridPoint, type MazeGrid } from './logic/maze';
 import { createPlayer, stepPlayer } from './logic/player';
-import { createWorld, type WorldRender } from './render/world';
+import { createWorld, QUALITY_PRESETS, type QualityLevel, type WorldRender } from './render/world';
 
 const params = new URLSearchParams(location.search);
+
+interface Settings {
+  quality: QualityLevel;
+  sensitivity: number; // 0.3 ~ 2.0
+  volume: number; // 0 ~ 1
+}
+
+const SETTINGS_KEY = 'backrooms.settings.v1';
+
+function loadSettings(): Settings {
+  const fallback: Settings = { quality: 'medium', sensitivity: 1, volume: 0.85 };
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<Settings>;
+    const quality: QualityLevel =
+      parsed.quality === 'low' || parsed.quality === 'high' || parsed.quality === 'medium'
+        ? parsed.quality
+        : fallback.quality;
+    return {
+      quality,
+      sensitivity: typeof parsed.sensitivity === 'number' ? parsed.sensitivity : fallback.sensitivity,
+      volume: typeof parsed.volume === 'number' ? parsed.volume : fallback.volume,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+const settings = loadSettings();
+
+function saveSettings(): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    /* 隐私模式下忽略 */
+  }
+}
 
 function readInteger(
   key: string,
@@ -97,7 +135,7 @@ function begin(): void {
   let initializedWorld: WorldRender | undefined;
 
   try {
-    initializedWorld = createWorld(canvas, grid);
+    initializedWorld = createWorld(canvas, grid, QUALITY_PRESETS[settings.quality]);
     initializedWorld.render(player, 0, entity, 0);
   } catch (error) {
     initializedWorld?.dispose();
@@ -107,14 +145,24 @@ function begin(): void {
   }
 
   const world = initializedWorld;
-  const input = createInput(canvas);
-  const audio = createAudio();
+  const input = createInput(canvas, { sensitivity: settings.sensitivity });
+  const audio = createAudio({ volume: settings.volume });
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
   });
 
   hud.classList.remove('hidden');
   document.getElementById('controls')?.classList.remove('hidden');
+
+  const crouchButton = document.getElementById('btnCrouch');
+  let crouching = false;
+  const toggleCrouch = (event: Event): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    crouching = !crouching;
+    crouchButton?.classList.toggle('active', crouching);
+  };
+  crouchButton?.addEventListener('pointerup', toggleCrouch, true);
   stopCurrent = () => {
     stop();
     document.getElementById('controls')?.classList.add('hidden');
@@ -144,7 +192,6 @@ function begin(): void {
   }
 
   function stop(): void {
-    stopCurrent = null;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     window.removeEventListener('resize', resize);
@@ -175,9 +222,13 @@ function begin(): void {
           strafe: input.state.strafe,
           yaw,
           sprint: input.state.sprint,
+          crouch: crouching,
         }, dt);
 
-        const loudness = result.speed < 0.3 ? 0 : Math.min(1, result.speed / 3.2);
+        // 蹲着几乎没声，跑动最响
+        const loudness = player.crouching
+          ? (result.speed < 0.2 ? 0 : 0.12)
+          : (result.speed < 0.3 ? 0 : Math.min(1, result.speed / 3.2));
         const info = stepEntity(grid!, entity, player, loudness, dt);
         const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
@@ -189,7 +240,7 @@ function begin(): void {
           stop();
           document.getElementById('controls')?.classList.add('hidden');
           const seconds = Math.floor((now - startedAt) / 1000);
-          showMenuScreen('它找到你了', '再来一次', `你在这一层待了 ${seconds} 秒。`);
+          showMenuScreen('它找到你了', '再来', `你在这一层待了 ${seconds} 秒。`);
           const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
           again.onclick = () => location.reload();
           return;
@@ -200,6 +251,8 @@ function begin(): void {
         if (hudElapsed >= 0.4) {
           hudFps.textContent = `${(hudFrames / hudElapsed).toFixed(0)} fps`;
           hudState.textContent = `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}`;
+          const bar = document.getElementById('staminaBar');
+          if (bar) bar.style.width = `${Math.round(player.stamina * 100)}%`;
           hudElapsed = 0;
           hudFrames = 0;
         }
@@ -217,18 +270,82 @@ function begin(): void {
   const wakeAudio = (): void => {
     void audio.start().catch(() => {});
   };
-  canvas.addEventListener('pointerdown', wakeAudio, { once: true });
+  canvas.addEventListener('pointerdown', wakeAudio);
+  window.addEventListener('pointerdown', wakeAudio);
   resize();
   raf = requestAnimationFrame(loop);
 }
 
+// ---- 设置页 ----
+function bindSettings(): void {
+  const panel = document.getElementById('settings');
+  const qualityGroup = document.getElementById('qualityGroup');
+  const sensitivity = document.getElementById('sensitivity') as HTMLInputElement | null;
+  const volumeInput = document.getElementById('volume') as HTMLInputElement | null;
+  const sensitivityValue = document.getElementById('sensitivityValue');
+  const volumeValue = document.getElementById('volumeValue');
+  const hint = document.getElementById('qualityHint');
+  if (!panel || !qualityGroup || !sensitivity || !volumeInput) return;
+
+  const paintQuality = (): void => {
+    qualityGroup.querySelectorAll<HTMLButtonElement>('button[data-quality]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.quality === settings.quality);
+    });
+  };
+
+  sensitivity.value = String(Math.round(settings.sensitivity * 100));
+  volumeInput.value = String(Math.round(settings.volume * 100));
+  if (sensitivityValue) sensitivityValue.textContent = `${sensitivity.value}%`;
+  if (volumeValue) volumeValue.textContent = `${volumeInput.value}%`;
+  paintQuality();
+
+  qualityGroup.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-quality]');
+    if (!button || !button.dataset.quality) return;
+    settings.quality = button.dataset.quality as QualityLevel;
+    paintQuality();
+    saveSettings();
+    if (hint) hint.textContent = '画质已保存，下次进入时生效。';
+  });
+
+  sensitivity.addEventListener('input', () => {
+    settings.sensitivity = Number(sensitivity.value) / 100;
+    if (sensitivityValue) sensitivityValue.textContent = `${sensitivity.value}%`;
+    saveSettings();
+  });
+
+  volumeInput.addEventListener('input', () => {
+    settings.volume = Number(volumeInput.value) / 100;
+    if (volumeValue) volumeValue.textContent = `${volumeInput.value}%`;
+    saveSettings();
+  });
+}
+
 // ---- 退出按钮 ----
-document.getElementById('btnQuit')?.addEventListener('click', () => {
-  if (stopCurrent) {
-    stopCurrent();
-    showMenuScreen('后 室', '继续游戏', '刚才那一层还在。');
-  }
-});
+function quitToMenu(): void {
+  const stop = stopCurrent;
+  stopCurrent = null;
+  if (stop) stop();
+  document.getElementById('controls')?.classList.add('hidden');
+  hud.classList.add('hidden');
+  showMenuScreen('THE BACKROOMS', '继续游戏', '刚才那一层还在。');
+}
+
+// 用捕获阶段绑，避免被 canvas 的指针捕获吃掉
+document.addEventListener('pointerup', (event) => {
+  const target = event.target as HTMLElement | null;
+  if (!target || !target.closest('#btnQuit')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  quitToMenu();
+}, true);
+
+document.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement | null;
+  if (!target || !target.closest('#btnQuit')) return;
+  event.preventDefault();
+  quitToMenu();
+}, true);
 
 // ---- 菜单交互 ----
 function bindMenu(): void {
@@ -242,8 +359,12 @@ function bindMenu(): void {
     } else if (action === 'credits') {
       menu.classList.add('hidden');
       credits.classList.remove('hidden');
+    } else if (action === 'settings') {
+      menu.classList.add('hidden');
+      document.getElementById('settings')?.classList.remove('hidden');
     } else if (action === 'back') {
       credits.classList.add('hidden');
+      document.getElementById('settings')?.classList.add('hidden');
       menu.classList.remove('hidden');
     } else if (action === 'quit') {
       const cap = (window as unknown as { Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } } }).Capacitor;
@@ -292,6 +413,7 @@ function bootstrap(): void {
 try {
   bootstrap();
   bindMenu();
+  bindSettings();
 } catch (error) {
   showError('地图生成失败', error);
 }

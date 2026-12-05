@@ -26,8 +26,22 @@ import { createPostFX, type PostFX } from './post';
 const WALL_HEIGHT = 3.0;
 const EYE_HEIGHT = 1.62;
 const LAMP_SPACING = 5;
-const ACTIVE_LIGHTS = 4;
 const STRESS_DISTANCE = 22;
+
+export interface QualityPreset {
+  readonly label: string;
+  readonly pixelRatio: number;
+  readonly lights: number;
+  readonly fogFar: number;
+}
+
+export const QUALITY_PRESETS: Record<'low' | 'medium' | 'high', QualityPreset> = {
+  low: { label: '低', pixelRatio: 1, lights: 2, fogFar: 24 },
+  medium: { label: '中', pixelRatio: 1.25, lights: 4, fogFar: 34 },
+  high: { label: '高', pixelRatio: 1.5, lights: 6, fogFar: 42 },
+};
+
+export type QualityLevel = keyof typeof QUALITY_PRESETS;
 
 export interface EntityView {
   x: number;
@@ -54,7 +68,11 @@ function isFloor(grid: MazeGrid, gx: number, gy: number): boolean {
   return grid.cells[gy * grid.w + gx] === 1;
 }
 
-export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRender {
+export function createWorld(
+  canvas: HTMLCanvasElement,
+  grid: MazeGrid,
+  quality: QualityPreset = QUALITY_PRESETS.medium,
+): WorldRender {
   const context = canvas.getContext('webgl2', {
     alpha: false,
     antialias: false,
@@ -73,7 +91,7 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
     ].filter(Boolean).join('\n');
     throw new Error(`WebGL 着色器编译失败。\n${details}`);
   };
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
   renderer.setClearColor(0x0a0805, 1);
 
   const width = canvas.clientWidth || Math.max(1, window.innerWidth) || 640;
@@ -81,7 +99,7 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
   renderer.setSize(width, height, false);
 
   const scene = new Scene();
-  scene.fog = new Fog(0x120e07, 5, 34);
+  scene.fog = new Fog(0x120e07, 5, quality.fogFar);
 
   const camera = new PerspectiveCamera(74, width / Math.max(1, height), 0.08, 64);
   camera.rotation.order = 'YXZ';
@@ -199,7 +217,7 @@ export function createWorld(canvas: HTMLCanvasElement, grid: MazeGrid): WorldRen
   scene.add(ambient);
 
   const lights: PointLight[] = [];
-  for (let i = 0; i < ACTIVE_LIGHTS; i += 1) {
+  for (let i = 0; i < quality.lights; i += 1) {
     const light = new PointLight(0xfff0c0, 0, 15, 2);
     light.position.set(0, WALL_HEIGHT - 0.15, 0);
     scene.add(light);

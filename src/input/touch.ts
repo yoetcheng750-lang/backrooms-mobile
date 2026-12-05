@@ -8,14 +8,20 @@ export interface InputSource {
   dispose(): void;
 }
 
-const LOOK_SENSITIVITY = 0.0048; // 弧度 / 像素
+const BASE_SENSITIVITY = 0.0048; // 弧度 / 像素
 const STICK_TRAVEL = 44; // 手柄可移动半径（px）
+
+export interface InputOptions {
+  /** 1.0 = 默认灵敏度 */
+  sensitivity?: number;
+}
 
 interface MutableInput {
   forward: number;
   strafe: number;
   yaw: number;
   sprint: boolean;
+  crouch: boolean;
 }
 
 /**
@@ -24,11 +30,12 @@ interface MutableInput {
  * - 右半屏拖动：转头（向右拖 = 向右看）
  * - 键盘：WASD / 方向键，Shift 冲刺
  */
-export function createInput(canvas: HTMLCanvasElement): InputSource {
+export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {}): InputSource {
+  const lookSensitivity = BASE_SENSITIVITY * (options.sensitivity ?? 1);
   const stick = document.getElementById('stick');
   const knob = document.getElementById('stickKnob');
 
-  const state: MutableInput = { forward: 0, strafe: 0, yaw: 0, sprint: false };
+  const state: MutableInput = { forward: 0, strafe: 0, yaw: 0, sprint: false, crouch: false };
 
   let stickId: number | null = null;
   let stickCenterX = 0;
@@ -132,7 +139,7 @@ export function createInput(canvas: HTMLCanvasElement): InputSource {
     const dx = event.clientX - lookLastX;
     lookLastX = event.clientX;
     // 向右拖 = 向右转头
-    yawDelta += dx * LOOK_SENSITIVITY;
+    yawDelta += dx * lookSensitivity;
   };
 
   const onCanvasUp = (event: PointerEvent): void => {

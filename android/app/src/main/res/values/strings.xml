@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">后室</string>
-    <string name="title_activity_main">后室</string>
+    <string name="app_name">The Backrooms</string>
+    <string name="title_activity_main">The Backrooms</string>
     <string name="package_name">com.yoet.backrooms</string>
     <string name="custom_url_scheme">com.yoet.backrooms</string>
 </resources>

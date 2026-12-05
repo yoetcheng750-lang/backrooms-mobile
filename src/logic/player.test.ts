@@ -63,7 +63,7 @@ describe('坐标系', () => {
   it('出生点位于 spawn 格子的中心', () => {
     const grid = makeGrid(5, 5, () => false);
     const p = createPlayer(grid);
-    expect(p).toEqual({ x: 4.5, z: 4.5, vx: 0, vz: 0, bob: 0 });
+    expect(p).toEqual({ x: 4.5, z: 4.5, vx: 0, vz: 0, bob: 0, stamina: 1, crouching: false });
   });
 });
 
@@ -226,7 +226,7 @@ describe('晃动', () => {
 
   it('bobOffset 落在 ±amplitude 内', () => {
     for (let i = 0; i < 20; i += 1) {
-      const state: PlayerState = { x: 0, z: 0, vx: 0, vz: 0, bob: i * 0.7 };
+      const state: PlayerState = { x: 0, z: 0, vx: 0, vz: 0, bob: i * 0.7, stamina: 1, crouching: false };
       expect(Math.abs(bobOffset(state))).toBeLessThanOrEqual(0.035 + 1e-9);
     }
   });
