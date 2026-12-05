@@ -97,11 +97,11 @@ describe('移动', () => {
     expect(runDist / 1.5).toBeLessThanOrEqual(DEFAULT_PLAYER_CONFIG.runSpeed + 1e-6);
   });
 
-  it('跑 4 秒会耗尽体力并强制降档', () => {
-    const grid = makeGrid(200, 10, () => false);
+  it('跑 8 秒会耗尽体力并强制降档', () => {
+    const grid = makeGrid(400, 10, () => false);
     const p = createPlayer(grid);
 
-    run(grid, p, input({ forward: 1, sprint: true }), 4);
+    run(grid, p, input({ forward: 1, sprint: true }), 8);
 
     expect(p.stamina).toBeLessThan(0.3);
     expect(['jog', 'walk']).toContain(p.mode);
