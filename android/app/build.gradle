@@ -11,11 +11,13 @@ android {
     namespace = "com.yoet.backrooms"
     compileSdk = rootProject.ext.compileSdkVersion
     def vCode = ((project.findProperty('versionCode') ?: System.getenv('BUILD_NUMBER') ?: '1') as String).toInteger()
-    def vName = (project.findProperty('versionName') ?: System.getenv('VERSION_NAME') ?: '2.2.0') as String
+    def vName = (project.findProperty('versionName') ?: System.getenv('VERSION_NAME') ?: '2.0.0') as String
 
     defaultConfig {
         applicationId "com.yoet.backrooms"
         minSdkVersion rootProject.ext.minSdkVersion
+        // 显式声明，避免 compileSdk 变化时 targetSdk 跟着漂移
+        targetSdkVersion rootProject.ext.targetSdkVersion
         // 版本号由 CI 的 run number 注入，保证每次都能覆盖升级
         versionCode vCode
         versionName vName

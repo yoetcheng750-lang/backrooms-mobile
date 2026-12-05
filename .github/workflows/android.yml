@@ -60,7 +60,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace \
             -PversionCode=${{ github.run_number }} \
-            -PversionName=2.2.${{ github.run_number }}
+            -PversionName=2.0.${{ github.run_number }}
 
       - name: 收集 APK
         run: |

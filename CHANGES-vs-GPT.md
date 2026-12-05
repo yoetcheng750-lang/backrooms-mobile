@@ -49,7 +49,7 @@ GPT 的 `hud-smoke.mjs` 在进入游戏那一步要等 `#hud` 可见，而这一
 
 ---
 
-## 三、我删除的文件
+## 三、我删除的文件（共 7 个）
 
 | 文件 | 原因 |
 |---|---|
@@ -60,6 +60,8 @@ GPT 的 `hud-smoke.mjs` 在进入游戏那一步要等 `#hud` 可见，而这一
 | `public/music/bgm-staysafe.ogg` | 同上 |
 | `src/logic/gen-check.test.ts` | 与 GPT 的 `audit-sampling.test.ts` 重复，后者样本更多（400 vs 240） |
 | `qa/diag.mjs` | 排查用的临时脚本 |
+
+> 早先版本写成「删 6 个」是笔误，实际是 **5 首 BGM + 2 个脚本 = 7 个文件**。
 
 删除前确认：`grep -rn "bgm-" src/` 结果为空。
 
@@ -95,6 +97,18 @@ GPT 的交付只包含 Web 源码，Android 工程与素材不在其中。这些
 
 ---
 
+## 五点五、版本号与 SDK 的修正（复核后）
+
+复核时发现两处不一致，已修：
+
+| 项 | 原状 | 现状 |
+|---|---|---|
+| 文件名 vs 内部版本 | 文件名 `v2.19.45`，APK 内 `versionName=2.2.32` | CI 改为 `2.0.<run_number>`，**文件名直接用内部版本号**，不再手动编号 |
+| targetSdk | `app/build.gradle` 只写了 `minSdkVersion`，targetSdk 靠继承 compileSdk（实际 37，但没显式声明） | 补上 `targetSdkVersion rootProject.ext.targetSdkVersion`，固定 37 |
+
+补充说明：复核方先说「Gradle 未明确引用 targetSdk」，后说「实际 targetSdk 已是 37」——
+两句话都对：**运行时行为正确（继承 37），但声明不够显式**。现在改成显式。
+
 ## 六、仍需注意的三件事
 
 1. **`hud-smoke.mjs` 在本机跑不了**。它验证的「6 种横屏尺寸 × 3 种 HUD 模式」我复现不了，
@@ -103,7 +117,8 @@ GPT 的交付只包含 Web 源码，Android 工程与素材不在其中。这些
    但应用 Gradle 没明确引用；签名口令写死在 `android/app/build.gradle` 里。
    这两点要在原工程维护端处理，本次没动。
 3. **旧存档迁移**。GPT 提到旧存档只有配电箱完成数量、没有物件 ID，
-   迁移时按关卡顺序补齐相同数量。实际读档时如果箱子点不亮，是迁移的已知限制。
+   迁移时**按关卡顺序补齐同样数量的箱子**。也就是说读档后可能亮的是另一只箱子，
+   但任务进度（已开几个）仍然正确，关卡仍可通关。这属于已知的有限降级，不是 bug。
 
 ---
 
