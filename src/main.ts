@@ -195,7 +195,6 @@ let activeQuality: QualityLevel | null = null;
 let applyGameShadows: ((value: ShadowQuality) => void) | null = null;
 let applyGameSharpness: ((value: ImageSharpness) => void) | null = null;
 let deathSaveId: string | null = null;
-let lastDeathCause: DeathCause = 'bacteria';
 
 function showError(stage: string, error: unknown): void {
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
@@ -1486,7 +1485,6 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     const end = document.getElementById('deathEnd');
     if (end) end.textContent = 'End of M.E.G. Tape';
     deathSaveId = currentSaveId;
-    lastDeathCause = dangerReason;
     stop(false);
     showScreen('deathTape');
     document.querySelector<HTMLButtonElement>('[data-action="tape-retry"]')?.focus({ preventScroll: true });
@@ -1949,7 +1947,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 }
 
 // ---- 自定义按键布局 ----
-const PRESET_KEY = 'backrooms.layout.presets.v1';
+// 主布局升到 v3 后，预设里存的旧坐标已经不适用，存储键一起升级
+const PRESET_KEY = 'backrooms.layout.presets.v2';
 interface Preset { name: string; layout: LayoutMap }
 
 function loadPresets(): Preset[] {
@@ -3255,7 +3254,8 @@ function bindMenu(): void {
       if (action === 'tape-retry') {
         const slot = deathSaveId ? getSave(deathSaveId) : null;
         deathSaveId = null;
-        const retry = slot ? { ...slot, snapshot: { ...slot.snapshot, sanity: lastDeathCause === 'sanity' && (slot.snapshot.sanity ?? 1) === 0 ? 0.15 : slot.snapshot.sanity,
+        // 理智现在每次进关都从满值开始，这里只需要把血量与倒计时重置
+        const retry = slot ? { ...slot, snapshot: { ...slot.snapshot,
           operation: slot.snapshot.operation ? { ...slot.snapshot.operation, health: 1, zeroElapsed: 0,
             escape: slot.snapshot.operation.escape === undefined ? undefined : DIFFICULTIES[settings.difficulty ?? 'standard'].escapeSeconds } : undefined } } : null;
         void begin(retry);
