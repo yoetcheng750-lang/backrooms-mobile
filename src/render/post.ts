@@ -111,6 +111,14 @@ void main() {
   color = mix(color, vec3(luma(color)), .16 * uAnalog.y);
   color *= (1.0 - .07 * uAnalog.y) * (1.0 - uAnalog.w) + scan * uScanline * uAnalog.y;
   color += noise * uGrain * (1.0 + jump * .25) * uAnalog.y;
+  // 蒸汽灼烧：热感从画面边缘往内压，橙红色随时间轻微跳动。
+  if (uHeat > 0.001) {
+    float burn = uHeat * (0.22 + edgeLens * 0.85);
+    float flicker = 0.86 + 0.14 * sin(uAnalog.x * 37.0);
+    vec3 ember = vec3(1.0, 0.34, 0.12) * burn * flicker;
+    color += ember;
+    color *= 1.0 - uHeat * 0.12;
+  }
   gl_FragColor = vec4(max(color,0.0), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

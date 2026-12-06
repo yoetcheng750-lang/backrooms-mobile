@@ -31,7 +31,7 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     speedScale: 0.9,
     senseScale: 0.8,
     escapeSeconds: 90,
-    steamDamagePerSecond: 0.24,
+    steamDamagePerSecond: 0.38,
     sanityDrain: 0.6,
   },
   standard: {
@@ -43,7 +43,7 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     speedScale: 1,
     senseScale: 1,
     escapeSeconds: 60,
-    steamDamagePerSecond: 0.34,
+    steamDamagePerSecond: 0.55,
     sanityDrain: 1,
   },
   nightmare: {
@@ -56,7 +56,7 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     speedScale: 1.06,
     senseScale: 1.22,
     escapeSeconds: 45,
-    steamDamagePerSecond: 0.5,
+    steamDamagePerSecond: 0.8,
     sanityDrain: 1.5,
   },
 };
