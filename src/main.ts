@@ -414,8 +414,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   //   Level 0 —— 只有细菌
   //   Level 1 —— 狗 + 细菌
   //   Level 2 —— 狗 + 梦魇（梦魇是独立的夜间遭遇，不占第二个 encounter 槽位）
+  // 实体分配（按用户设计）：
+  //   Level 0 —— 只有一个细菌
+  //   Level 1 —— 细菌 + 狗
+  //   Level 2 —— 细菌 + 梦魇（梦魇是独立遭遇，不占第二个 encounter 槽）
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
-    map.id === 'level-0' ? 'bacteria' : 'hound', tuning);
+    map.id === 'level-1' ? 'hound' : 'bacteria', tuning);
   const secondEncounter = map.id === 'level-1'
     ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'bacteria', tuning)
     : undefined;
@@ -616,15 +620,33 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     }
   }
 
+  /** 已关闭的主回路隔离阀数量（主线任务进度） */
+  function isolationClosed(): number {
+    return quests.stepProgress(questId, 'isolation');
+  }
+
   function featureLabel(def: PropDef): string | undefined {
     if (def.feature === 'light') {
       const charge = circuits.get(def.id) ?? 0;
       return charge > 0 ? '关闭区域照明' : charge < 0 ? '区域电路充电中' : '启动区域照明';
     }
-    if (def.feature === 'valve' || def.feature === 'isolation') {
-      if (propState.get(def.id) === 'active' || (valves.get(def.id) ?? 0) > 0) return '阀门已关闭';
-      if (valveWork?.def.id === def.id) return '正在拧动阀门';
-      return selectedItem(inventory)?.id === 'wrench' ? '使用管钳关闭阀门' : '需手持重型管钳';
+    if (def.feature === 'isolation') {
+      // 主线目标：必须和普通截止阀区分开，否则玩家会去关支线上的截止阀
+      const done = propState.get(def.id) === 'active';
+      const closed = isolationClosed();
+      if (done) return `主回路隔离阀 ${def.id.slice(-1)} · 已关闭（${closed}/2）`;
+      if (valveWork?.def.id === def.id) return '正在拧动主回路隔离阀';
+      return selectedItem(inventory)?.id === 'wrench'
+        ? `关闭主回路隔离阀（${closed}/2）· 任务目标`
+        : `主线阀门 ${def.id.slice(-1)} · 需手持重型管钳`;
+    }
+    if (def.feature === 'valve') {
+      const done = propState.get(def.id) === 'active' || (valves.get(def.id) ?? 0) > 0;
+      if (done) return '截止阀已关闭';
+      if (valveWork?.def.id === def.id) return '正在拧动截止阀';
+      return selectedItem(inventory)?.id === 'wrench'
+        ? '关闭截止阀（支线，不推进任务）'
+        : '支线截止阀 · 需手持重型管钳';
     }
     if (def.feature === 'pipe') return selectedItem(inventory)?.id === 'wrench' ? '敲击管道引开实体' : '需手持重型管钳';
     if (def.feature === 'alarm-car') return '搜车 · 有防盗装置';
@@ -1453,9 +1475,21 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           setProp(def.id, 'active');
           signal(def, 0.85);
           if (def.feature === 'isolation') {
-            quests.advance(questId, 'isolation');
-            if (quests.isStepDone(questId, 'isolation')) { audio.cue('alarm'); notify('紧急旁路已启动。去应急控制系统。', 'warn'); }
-          } else valves.set(def.id, 30);
+            const ok = quests.advance(questId, 'isolation');
+            const done = isolationClosed();
+            if (quests.isStepDone(questId, 'isolation')) {
+              audio.cue('alarm');
+              notify('两处主回路隔离阀已关闭。去应急控制系统装电池。', 'good');
+            } else if (ok) {
+              notify(`主回路隔离阀已关闭（${done}/2）。还有一处。`, 'good');
+            } else {
+              // 理论上不该走到这里：说明这个阀门重复交互或者步骤已锁
+              notify('这个阀门已经关过了。', 'warn');
+            }
+          } else {
+            valves.set(def.id, 30);
+            notify('截止阀已关闭。它会缓慢回弹，支线不推进主线任务。', 'info');
+          }
         }
         status = '正在关闭阀门';
       }

@@ -119,6 +119,11 @@ export class QuestLog {
     return true;
   }
 
+  /** 某步骤的当前进度（已推进的数量） */
+  stepProgress(questId: string, stepId: string): number {
+    return this.states.get(questId)?.steps.find((s) => s.def.id === stepId)?.progress ?? 0;
+  }
+
   isStepDone(questId: string, stepId: string): boolean {
     return this.states.get(questId)?.steps.find((s) => s.def.id === stepId)?.done ?? false;
   }
