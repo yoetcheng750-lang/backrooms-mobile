@@ -3386,8 +3386,35 @@ try {
     if (running && currentScreen === 'settings') askConfirm('返回主菜单？', quitToMenu, 'settings');
     else closeOverlay();
   });
-  // 主菜单一出现就尝试播放；被浏览器拦会在第一次点击时自动补上
-  playMenuMusic();
+  // 主题音乐不在这里起 —— 等启动视频播完再放
+  void playStartupThenMenu();
 } catch (error) {
   showError('地图生成失败', error);
+}
+
+/**
+ * 启动过渡：先播「佩戴耳机」提示（视频本身无音轨，可自动播放），
+ * 播完淡出，再进主菜单并起主题音乐。
+ */
+async function playStartupThenMenu(): Promise<void> {
+  const layer = document.getElementById('startup');
+  const video = document.getElementById('startupVideo') as HTMLVideoElement | null;
+  const finish = (): void => {
+    if (!layer) return;
+    layer.classList.add('is-out');
+    window.setTimeout(() => layer.classList.add('hidden'), 460);
+    playMenuMusic();
+  };
+  if (!layer || !video) {
+    playMenuMusic();
+    return;
+  }
+  try {
+    await video.play();
+    video.addEventListener('ended', finish, { once: true });
+  } catch {
+    // 自动播放被拦或解码失败：跳过过渡，直接进菜单放歌
+    layer.classList.add('hidden');
+    playMenuMusic();
+  }
 }

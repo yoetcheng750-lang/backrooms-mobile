@@ -12,6 +12,12 @@
   <canvas id="view"></canvas>
 
   <!-- 主菜单：参考《逃离后室》的极简暗色排版 -->
+  <!-- 启动过渡：佩戴耳机提示，播完才进主菜单并起主题音乐 -->
+  <div id="startup" class="startup">
+    <video id="startupVideo" class="startup__video" src="intro/startup.mp4"
+           playsinline muted preload="auto" disablepictureinpicture></video>
+  </div>
+
   <div id="menu" class="screen">
     <canvas id="menuCanvas"></canvas>
     <div class="menu-left">
