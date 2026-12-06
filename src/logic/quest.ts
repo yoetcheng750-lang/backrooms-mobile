@@ -132,7 +132,7 @@ export class QuestLog {
   currentStep(questId: string): QuestStepState | null {
     const state = this.states.get(questId);
     if (!state) return null;
-    return state.steps.find((s) => !s.done) ?? null;
+    return state.steps.find((s) => !s.done && s.unlocked) ?? null;
   }
 
   /** 进度摘要，面板顶部「1/3」用 */

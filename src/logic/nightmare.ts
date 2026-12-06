@@ -114,6 +114,7 @@ export function createNightmare(grid: MazeGrid, grace: number, high: boolean, ra
       canInteract: boolean,
       isLit: (point: WorldPosition) => boolean,
     ): NightmareStep {
+      if (!Number.isFinite(seconds) || seconds <= 0) return { presence: active };
       time += seconds;
 
       if (active) {
@@ -123,11 +124,15 @@ export function createNightmare(grid: MazeGrid, grace: number, high: boolean, ra
         const meters = Math.hypot(dx, dz);
 
         // 主动靠近到注视距离就停住
-        if (meters > STOP_DISTANCE) {
+        if (canInteract && meters > STOP_DISTANCE && countWalls(grid, observer.x, observer.z, active.x, active.z) === 0) {
           const step = Math.min(approachSpeed * seconds, meters - STOP_DISTANCE);
           if (step > 0) {
-            active.x += (dx / meters) * step;
-            active.z += (dz / meters) * step;
+            const x = active.x + (dx / meters) * step;
+            const z = active.z + (dz / meters) * step;
+            if (isWalkable(grid, Math.floor(x / CELL_SIZE_METERS), Math.floor(z / CELL_SIZE_METERS))) {
+              active.x = x;
+              active.z = z;
+            }
           }
         }
 

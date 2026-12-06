@@ -66,11 +66,12 @@ function isValidSlot(value: unknown): value is SaveSlot {
   if (!value || typeof value !== 'object') return false;
   const slot = value as Partial<SaveSlot>;
   if (typeof slot.id !== 'string' || slot.id.length === 0) return false;
-  if (typeof slot.name !== 'string') return false;
+  if (typeof slot.name !== 'string' || typeof slot.note !== 'string') return false;
+  if (![slot.playTime, slot.createdAt, slot.updatedAt].every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0)) return false;
   if (!slot.snapshot || typeof slot.snapshot !== 'object') return false;
 
   const snap = slot.snapshot as Partial<SaveSnapshot>;
-  if (!Number.isSafeInteger(snap.seed)) return false;
+  if (!Number.isSafeInteger(snap.seed) || typeof snap.levelId !== 'string') return false;
   if (!snap.player || !Number.isFinite(snap.player.x) || !Number.isFinite(snap.player.z)) {
     return false;
   }
@@ -137,17 +138,16 @@ export function updateSave(
   if (index < 0) return false;
 
   const current = slots[index]!;
-  slots[index] = {
-    ...current,
-    ...patch,
-    updatedAt: now(),
-  };
+  const next = { ...current, ...patch, updatedAt: now() };
+  if (!isValidSlot(next)) return false;
+  slots[index] = next;
   return writeAll(slots);
 }
 
 export function deleteSave(id: string): boolean {
-  const slots = readAll().filter((slot) => slot.id !== id);
-  if (!writeAll(slots)) return false;
+  const all = readAll();
+  const slots = all.filter((slot) => slot.id !== id);
+  if (all.length === slots.length || !writeAll(slots)) return false;
   if (getActiveSaveId() === id) setActiveSave(null);
   return true;
 }
@@ -189,9 +189,9 @@ export function checkSaveHealth(id: string): SaveHealth {
   }
 }
 
-/** 把毫秒格式化成 时:分:秒 */
+/** 把秒数格式化成 时:分:秒 */
 export function formatPlayTime(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds));
+  const total = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;

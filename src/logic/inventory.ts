@@ -61,11 +61,9 @@ export function createTorch(): TorchState {
 export function addItem(inv: InventoryState, id: ItemId, count = 1): number {
   // 负数或非有限数会产生负的 take，把已有堆叠减掉并返回负数；
   // 这里直接拒绝，添加操作只接受正整数。
-  if (!Number.isFinite(count) || count <= 0) return 0;
+  if (!Number.isSafeInteger(count) || count <= 0 || !Object.hasOwn(ITEMS, id)) return 0;
   const def = ITEMS[id];
-  // 实际可添加的数量按整数算；返回值也用这个值，
-  // 否则 addItem(1.5) 只塞进 1 个却返回 1.5，调用方对账会出错。
-  const wanted = Math.floor(count);
+  const wanted = count;
   let remaining = wanted;
 
   // 先叠到已有的未满堆
@@ -93,8 +91,8 @@ export function addItem(inv: InventoryState, id: ItemId, count = 1): number {
 /** 移除指定数量，返回是否全部移除成功 */
 export function removeItem(inv: InventoryState, id: ItemId, count = 1): boolean {
   // 负数会让下面的循环"减去负数"变成加物品；小数会留下 count 为小数的碎堆。
-  if (!Number.isFinite(count) || count <= 0) return false;
-  const want = Math.floor(count);
+  if (!Number.isSafeInteger(count) || count <= 0 || !Object.hasOwn(ITEMS, id)) return false;
+  const want = count;
   if (!hasItem(inv, id, want)) return false;
   let need = want;
   for (let i = 0; i < inv.slots.length; i += 1) {
@@ -128,6 +126,7 @@ export function dropSelected(inv: InventoryState): ItemStack | null {
 /** 切换快捷栏，dir = ±1 */
 export function cycleSlot(inv: InventoryState, dir: number): number {
   const total = inv.slots.length;
+  if (!total || !Number.isSafeInteger(dir)) return inv.selected;
   inv.selected = ((inv.selected + dir) % total + total) % total;
   return inv.selected;
 }

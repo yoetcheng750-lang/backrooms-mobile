@@ -58,6 +58,7 @@ let godMode = false;
 /** 已解锁的成就（跨局保留） */
 const unlockedAchievements = loadUnlocked();
 let achievementToastTimer = 0;
+let achievementHideTimer = 0;
 /** 由 begin() 注册：成就音效要用关卡内的 WebAudio 上下文 */
 let achievementCue: (() => void) | undefined;
 /** 由 begin() 注册：心跳声 */
@@ -76,9 +77,10 @@ function showAchievement(id: AchievementId): void {
   void box.offsetWidth;
   box.classList.add('show');
   window.clearTimeout(achievementToastTimer);
+  window.clearTimeout(achievementHideTimer);
   achievementToastTimer = window.setTimeout(() => {
     box.classList.remove('show');
-    window.setTimeout(() => box.classList.add('hidden'), 320);
+    achievementHideTimer = window.setTimeout(() => box.classList.add('hidden'), 320);
   }, 3200);
   achievementCue?.();
 }
@@ -325,10 +327,10 @@ const recentDefeats = new Map<string, PreviousEncounter>();
  */
 const WARMUP_SECONDS = 6;
 
-async function warmUpScene(): Promise<void> {
+async function warmUpScene(signal: AbortSignal): Promise<void> {
   const stepMs = 60;
   const total = Math.round((WARMUP_SECONDS * 1000) / stepMs);
-  for (let index = 0; index <= total; index += 1) {
+  for (let index = 0; index <= total && !signal.aborted; index += 1) {
     const progress = index / total;
     const stage = document.getElementById('loadingStage');
     const pct = document.getElementById('loadingPct');
@@ -342,8 +344,8 @@ async function warmUpScene(): Promise<void> {
 
 async function begin(slot: SaveSlot | null = null, continuingRun = false): Promise<void> {
   // 从菜单进来的才是一次新运行；通关推进下一层要保留已累计的成绩
-  if (!continuingRun) resetRunStats();
   if (running) return;
+  if (!continuingRun) resetRunStats();
 
   // 用存档里的种子重建地图，保证读档后是同一张图
   let seed = slot?.snapshot.seed ?? SEED;
@@ -409,7 +411,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   function setRollup(open: boolean): void {
     if (rollupCell) activeGrid.cells[rollupCell.y * activeGrid.w + rollupCell.x] = open ? 1 : 0;
   }
-  setRollup(!!slot?.snapshot.operation?.exitKey);
+  setRollup(false);
 
   stopMenuScene();
   music?.setActive(false);
@@ -421,6 +423,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const quests = new QuestLog(level.quests);
   const inventory = createInventory();
   const archives = new Set(Array.isArray(slot?.snapshot.archives) ? slot.snapshot.archives : []);
+  const archiveKey = (id: string) => `${map.id}:${id}`;
   const torch: TorchState = createTorch();
   const registry = new InteractRegistry();
 
@@ -476,17 +479,13 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   // 实体分配（按层）：
   //   Level 0 —— 只有细菌
   //   Level 1 —— 狗 + 细菌
-  //   Level 2 —— 狗 + 梦魇（梦魇是独立的夜间遭遇，不占第二个 encounter 槽位）
-  // 实体分配（按用户设计）：
-  //   Level 0 —— 只有一个细菌
-  //   Level 1 —— 细菌 + 狗
-  //   Level 2 —— 细菌 + 梦魇（梦魇是独立遭遇，不占第二个 encounter 槽）
+  //   Level 2 —— 细菌 + 梦魇（梦魇是独立遭遇）
   // 简单档只有细菌，不刷狗；中等以上按层分配
   const calmRun = runDifficultyId === 'calm';
   const primaryKind = map.id === 'level-1' && !calmRun ? 'hound' : 'bacteria';
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
     primaryKind, tuning);
-  const secondEncounter = map.id === 'level-1'
+  const secondEncounter = map.id === 'level-1' && !calmRun
     ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'bacteria', tuning)
     : undefined;
   let secondEntity: EntityState | undefined;
@@ -515,6 +514,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const chaseStamps: number[] = [];
   let chaseMemory = false;
   let adrenalineLeft = 0;
+  let adrenalineArmed = true;
   /** 被硬扛一下时的红色闪屏强度 0..1 */
   let hitFlash = 0;
   let heartPulseTimer = 0;
@@ -546,7 +546,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     }
 
     // 到 190 触发殊死一搏
-    if (heartRate >= 190 && adrenalineLeft <= 0) {
+    // 心率恢复后才允许再次触发，避免持续追逐时无限续期。
+    if (heartRate <= 150) adrenalineArmed = true;
+    if (heartRate >= 190 && adrenalineLeft <= 0 && adrenalineArmed) {
+      adrenalineArmed = false;
       adrenalineLeft = 10;
       unlock('last-stand');
       notify('殊死一搏 · 10 秒内不会倒下', 'good');
@@ -586,7 +589,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   entityDebugText = `出生保护 · ${Math.ceil(diff.graceSeconds)}s`;
   document.getElementById('hudLevel')!.textContent = level.name;
   let initializedWorld: WorldRender | undefined;
-  let exitTimer = 0;
+  let exitDelay = 0;
   /** 威胁隔墙数缓存与计时（音频衰减用，0.15s 刷新） */
   let threatWalls = 2;
   let threatWallTimer = 0;
@@ -667,6 +670,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     else renderer?.dispose();
     if (bakedLibrary) disposeBakedLibrary(bakedLibrary);
     hudSession.grid = null;
+    achievementCue = undefined;
+    heartCue = undefined;
     running = false;
     showError('场景启动失败', error);
     return;
@@ -728,7 +733,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     world.setPropState(id, state);
   };
 
-  const nearestControl = (name: string, circuit?: string) => level.props.find(p => p.feature === name && (!circuit || p.circuit === circuit));
+  const findControl = (name: string, circuit?: string) => level.props.find(p => p.feature === name && (!circuit || p.circuit === circuit));
   const signal = (source: { x: number; z: number }, strength: number) =>
     interactionSounds.push({ x: source.x, z: source.z, kind: 'impact', intensity: strength });
 
@@ -805,8 +810,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     if (def.feature === 'valve' || def.feature === 'isolation' || def.feature === 'pipe') {
       if (selectedItem(inventory)?.id !== 'wrench') { audio.cue('blocked'); return false; }
       if (def.feature === 'pipe') {
-        const linked = level.props.filter(p => p.feature === 'steam' && p.id !== def.id)
-          .sort((a,b) => Math.hypot(a.x - def.x, a.z - def.z) - Math.hypot(b.x - def.x, b.z - def.z))[1] ?? def;
+        const linked = level.props.filter(p => p.feature === 'steam')
+          .sort((a,b) => Math.hypot(a.x - def.x, a.z - def.z) - Math.hypot(b.x - def.x, b.z - def.z))[0] ?? def;
         audio.cue('pipe', def);
         signal(linked, 2.3);
         return true;
@@ -817,9 +822,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       audio.cue('valve', def);
       return true;
     }
-    if (def.feature === 'alarm-car' && Math.random() < (player.actualSpeed > 1 ? 0.68 : 0.22)) {
+    if (def.feature === 'alarm-car' && !usedAlarms.has(def.id) && Math.random() < (player.actualSpeed > 1 ? 0.68 : 0.22)) {
       startAlarm(def);
-      return true;
+      // 警报和搜刮是独立事件，不能反复阻断获取任务电池。
     }
     return undefined;
   }
@@ -843,7 +848,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           if (propState.get(def.id) === 'active') return null;
           if (map.id === 'level-0' && !quests.isStepDone(questId, 'breakers')) return '先开启两座配电箱';
           if (map.id === 'level-2' && !quests.isStepDone(questId, 'isolation')) return '先关闭两处隔离阀';
-          if (cells < BATTERIES_REQUIRED) return `装入任务电池（${cells}/3）`;
+          if (cells < BATTERIES_REQUIRED) return `装入任务电池（${cells}/${BATTERIES_REQUIRED}）`;
           return map.id === 'level-1' ? '启动卷帘门' : map.id === 'level-2' ? '启动应急供电' : '拉下总闸';
         }
         if (def.kind === 'exit') {
@@ -910,7 +915,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           if (!cleared) {
             cleared = true;
             quests.complete(questId, 'escape');
-            exitTimer = later(finishLevel, 900);
+            exitDelay = 0.9;
           }
           return true;
         }
@@ -949,7 +954,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         }
 
         if (gained.length) {
-          if (def.kind === 'archive') archives.add(def.id);
+          if (def.kind === 'archive') archives.add(archiveKey(def.id));
           audio.cue(def.kind === 'archive' ? 'paper' : 'locker');
           if (def.kind === 'locker') interactionSounds.push({ x: def.x, z: def.z, kind: 'door', intensity: 0.48 });
         }
@@ -1009,7 +1014,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let lastInteractLabel = '';
 
   let staminaFadeTimer = 0;
-  function refreshStamina(): void {
+  function refreshStamina(dt = 0): void {
     const bar = document.getElementById('staminaBar');
     const row = document.getElementById('staminaRow');
     const percent = Math.round(player.stamina * 100);
@@ -1018,7 +1023,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     // 平时不显示；冲刺中、或体力没满、或力竭时才淡入
     const busy = player.exhausted || player.stamina < 0.995 || player.actualSpeed > 3.6;
     if (busy) staminaFadeTimer = 1.6;
-    else staminaFadeTimer = Math.max(0, staminaFadeTimer - 1 / 60);
+    else staminaFadeTimer = Math.max(0, staminaFadeTimer - dt);
     row.classList.toggle('is-shown', staminaFadeTimer > 0 || busy);
   }
 
@@ -1030,6 +1035,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
   interactBtn?.addEventListener('click', () => {
     if (currentScreen !== 'none' || dying > 0) return;
+    if (activeHideSpot || hideTransition || cleared) return;
+    registry.update(activeGrid, player.x, player.z, yaw, 0);
     const label = registry.trigger();
     if (label) refreshHotbar();
     else if (!registry.target) audio.cue('empty');
@@ -1134,10 +1141,15 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       torch.on = snap.torch.on === true && torch.charge > 0;
     }
     // 恢复任务进度
-    for (const step of Array.isArray(snap.quest?.steps) ? snap.quest.steps : []) {
-      if (!step || typeof step.id !== 'string') continue;
-      if (step.done && (operation || step.id !== 'mains')) quests.complete(snap.quest.id, step.id);
-      else if (step.progress > 0) quests.advance(snap.quest.id, step.id, step.progress);
+    const savedSteps = Array.isArray(snap.quest?.steps) && snap.quest.id === questId ? snap.quest.steps : [];
+    // 按关卡定义的依赖顺序恢复，而不是信任存档中的数组排列。
+    for (const state of quests.get(questId)?.steps ?? []) {
+      const step = savedSteps.find(entry => entry?.id === state.def.id);
+      if (!step) continue;
+      if (step.id === 'escape') continue;
+      if (step.id === 'mains' && !operation) continue;
+      if (step.done) quests.complete(questId, step.id);
+      else if (step.progress > 0) quests.advance(questId, step.id, step.progress);
     }
     const savedBreakers = quests.get(questId)?.steps.find((step) => step.def.id === 'breakers')?.progress ?? 0;
     const breakerIds = level.props.filter((prop) => prop.kind === 'breaker').map((prop) => prop.id);
@@ -1171,7 +1183,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       if (prop.kind !== 'locker' && prop.kind !== 'archive') continue;
       if (prop.feature && !['car', 'alarm-car', 'crate'].includes(prop.feature)) continue;
       if (!operation && prop.loot?.some(item => item.id === 'power_cell' || item.id === 'wrench')) continue;
-      if (snap.propStates?.[prop.id] === 'open' || archives.has(prop.id)) {
+      if (prop.kind === 'archive' && snap.propStates?.[prop.id] === 'open') archives.add(archiveKey(prop.id));
+      if (snap.propStates?.[prop.id] === 'open' || (prop.kind === 'archive' &&
+          (archives.has(archiveKey(prop.id)) || (map.id === 'level-0' && archives.has(prop.id))))) {
         setProp(prop.id, 'open');
         continue;
       }
@@ -1189,11 +1203,11 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }
 
   /** 把当前状态写回存档 */
-  let savedThrough = performance.now();
+  // 只统计实际模拟时间，不包含加载、设置、后台挂起。
+  let savedThrough = 0;
   function writeCurrentSave(): boolean {
     if (!currentSaveId) return false;
-    const now = performance.now();
-    const delta = Math.floor((now - savedThrough) / 1000);
+    const delta = Math.floor(Math.max(0, worldAge - savedThrough));
     const prev = getSave(currentSaveId);
     const saved = updateSave(currentSaveId, {
       playTime: (prev?.playTime ?? 0) + delta,
@@ -1217,13 +1231,13 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         remainingLoot: Object.fromEntries(remainingLoot),
       },
     });
-    if (saved) savedThrough += delta * 1000;
+    if (saved) savedThrough += delta;
     return saved;
   }
 
   // 每 25 秒自动存一次；退出时再存一次
   const autoSaveTimer = window.setInterval(() => {
-    if (!running || dying > 0 || !writeCurrentSave()) return;
+    if (!running || !sessionReady || document.hidden || currentScreen !== 'none' || dying > 0 || cleared || !writeCurrentSave()) return;
     // 右上角短暂提示保存成功
     const tip = document.getElementById('saveTip');
     if (tip) {
@@ -1274,8 +1288,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     signals.escapedLevel = true;
     tickAchievements(1);
     // 累加本层用时后按整次运行结算
-  runStats.elapsedMs += performance.now() - startedAt;
-  const seconds = Math.floor(runStats.elapsedMs / 1000);
+    const levelElapsedMs = worldAge * 1000;
+    const seconds = Math.floor((runStats.elapsedMs + levelElapsedMs) / 1000);
     const next = map.id === 'level-0' ? 'level-1' : map.id === 'level-1' ? 'level-2' : undefined;
     const saveId = currentSaveId;
     const active = saveId ? getSave(saveId) : null;
@@ -1283,18 +1297,19 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       const nextMap = getLevel(next);
       if (nextMap?.status === 'open') {
         const nextInventory = inventory.slots.map(stack => stack && stack.id !== 'power_cell' ? { ...stack } : null);
-        const advanced = updateSave(active.id, { playTime: active.playTime + Math.floor((performance.now() - savedThrough) / 1000),
+        const advanced = updateSave(active.id, { playTime: active.playTime + Math.floor(Math.max(0, worldAge - savedThrough)),
           snapshot: { seed, levelId: next, sanity, player: { x: 0, z: 0, yaw: 0, pitch: 0 },
             inventory: { slots: nextInventory, selected: inventory.selected }, torch: { ...torch },
             quest: { id: questIdFor(nextMap), steps: [] }, archives: [...archives] } });
-        if (advanced) { stop(false); void begin(getSave(active.id), true); return; }
+        if (advanced) { runStats.elapsedMs += levelElapsedMs; stop(false); void begin(getSave(active.id), true); return; }
         notify('无法写入存档，已保留关卡进度。请再次推门。', 'warn');
         cleared = false;
-        exitTimer = 0;
+        exitDelay = 0;
         if (exitKey) setProp(exitKey, 'idle');
         return;
       }
     }
+    runStats.elapsedMs += levelElapsedMs;
     stop();
     // 顺序很重要：showMenuScreen 内部会把结算卡片隐藏（防止从其它入口回菜单时
     // 带着上一局成绩），所以必须先切菜单、再填卡片，否则刚写好的内容立刻被藏起来。
@@ -1391,7 +1406,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       updateCrouchButton();
       return;
     }
-    const spot = level.hideSpots.find((candidate) => canEnterHideSpot(player, yaw, candidate));
+    const spot = level.hideSpots.find((candidate) => canEnterHideSpot(player, yaw, candidate) &&
+      countWalls(activeGrid, player.x, player.z, candidate.entryX, candidate.entryZ) === 0);
     if (spot) {
       if ((hideCooldowns.get(spot.id) ?? 0) > 0) {
         notify('这个洞口还未冷却', 'warn');
@@ -1497,7 +1513,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     if (hideTransition) return;
     // 不看朝向，直接挑最近的可用洞口 —— 按钮出现的前提就是站在洞边
     const nearest = level.hideSpots
-      .filter((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 1.35)
+      .filter((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 1.35 &&
+        (hideCooldowns.get(spot.id) ?? 0) <= 0 && countWalls(activeGrid, player.x, player.z, spot.entryX, spot.entryZ) === 0)
       .sort((a, b) => Math.hypot(player.x - a.entryX, player.z - a.entryZ) - Math.hypot(player.x - b.entryX, player.z - b.entryZ))[0];
     if (!nearest) {
       notify('附近没有可以进入的洞口', 'warn');
@@ -1556,6 +1573,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }, { signal: sig });
 
   exitCurrent = () => {
+    if (cleared) { notify('正在离开当前层级', 'info'); return false; }
     if (currentSaveId && !writeCurrentSave()) {
       notify('存档失败，已保留当前对局', 'warn');
       return false;
@@ -1564,9 +1582,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     return true;
   };
 
-  const startedAt = performance.now();
-  let last = startedAt;
+  let last = performance.now();
   let raf = 0;
+  let sessionReady = false;
   const facing = spawnYaw(activeGrid);
   const savedYaw = restoredPosition ? slot?.snapshot.player.yaw ?? facing : facing;
   const savedPitch = restoredPosition ? slot?.snapshot.player.pitch ?? 0 : 0;
@@ -1589,10 +1607,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     if (document.hidden) {
       sanityOverlay.hide();
       input.reset();
+      flyLift = 0;
       pauseGameAudio?.(true);
+      if (dying === 0 && !cleared) writeCurrentSave();
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
-    } else if (raf === 0) {
+    } else if (raf === 0 && sessionReady && !sig.aborted) {
       pauseGameAudio?.(currentScreen !== 'none' && currentScreen !== 'cutscene');
       last = performance.now();
       raf = requestAnimationFrame(loop);
@@ -1601,7 +1621,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
   function stop(save = true): void {
     if (sig.aborted) return;
-    if (save) writeCurrentSave();
+    if (save && dying === 0) writeCurrentSave();
     // 1) 先断开这一局的所有 DOM 监听，避免下次进入时重复注册
     session.abort();
     // 2) 停掉动画帧与输入
@@ -1624,6 +1644,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     applyGameQuality = null;
     // 这两个回调闭包持有这一局的 activeHideSpot / toggleCrouchOrHide，
     // 不清掉的话，从菜单改上帝模式会去操作一个已经结束的会话。
+    achievementCue = undefined;
+    heartCue = undefined;
     refreshCrouchUi = undefined;
     exitHidingForFlight = undefined;
     // 升降输入也要归零：死亡时 HUD 隐藏，pointerup 不一定触发，
@@ -1639,9 +1661,13 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     hudSession.selectSlot = () => {};
     hudSession.useSupply = () => null;
     hudSession.canUseWater = () => false;
+    hudSession.discardSupply = () => false;
+    hudSession.visibleExit = () => undefined;
+    hudSession.getSanity = () => 1;
     sanityOverlay.hide();
     survivalStatus.hidden = true;
     canvas.style.filter = '';
+    if (soundDirection) soundDirection.style.display = 'none';
     canvas.dataset.encounter = 'idle';
     hudSession.getTorchCharge = () => 0;
     document.getElementById('levelCard')?.classList.add('hidden');
@@ -1650,7 +1676,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }
 
   function beginDeath(cause: DeathCause): void {
-    if (dying > 0 || exitTimer) return;
+    if (dying > 0 || cleared) return;
     runStats.deathCount += 1;
     dangerReason = cause;
     dying = 0.0001;
@@ -1658,7 +1684,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     audio.impact(cause === 'bacteria' ? 'bacteria' : undefined);
   }
 
-  function showDeathTape(_duration: number): void {
+  function showDeathTape(): void {
     // 全屏蓝屏：不再播录像带，也不再画电视机外壳。
     // 只保留死亡原因、存活时长与两个操作按钮。
     const reason = document.getElementById('deathReason');
@@ -1666,6 +1692,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     const end = document.getElementById('deathEnd');
     if (end) end.textContent = 'End of M.E.G. Tape';
     deathSaveId = currentSaveId;
+    runStats.elapsedMs += worldAge * 1000;
     stop(false);
     showScreen('deathTape');
     document.querySelector<HTMLButtonElement>('[data-action="tape-retry"]')?.focus({ preventScroll: true });
@@ -1679,8 +1706,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const steamSources = level.props.filter((prop): prop is PropDef & { wall: NonNullable<PropDef['wall']> } =>
     prop.feature === 'steam' && !!prop.wall);
   const steamVisuals = new Map<string, number>();
-  const steamCutoffs = steamSources.map(source => nearestControl('valve', source.circuit));
-  const anomaly = nearestControl('anomaly');
+  const steamCutoffs = steamSources.map(source => findControl('valve', source.circuit));
+  const anomaly = findControl('anomaly');
   const alarmCars = level.props.filter(p => p.feature === 'alarm-car');
   const parkingCars = level.props.filter(p => p.feature === 'car' || p.feature === 'alarm-car');
   let nextAlarmSound = 0;
@@ -1811,6 +1838,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
   function loop(now: number): void {
     raf = 0;
+    if (sig.aborted || document.hidden) return;
 
     // 帧率上限：不到间隔就跳过这一帧（仍保留 RAF 回调节奏）
     const minInterval = 1000 / Math.max(30, settings.fpsCap || 120);
@@ -1831,6 +1859,13 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     try {
       if (frameTime > 0) {
         const dt = Math.min(frameTime, 0.1);
+        if (cleared) {
+          exitDelay -= dt;
+          if (exitDelay <= 0) {
+            finishLevel();
+            if (sig.aborted) return;
+          }
+        }
         if (dying > 0) {
           dying += dt;
           const creature = dangerReason === 'bacteria' || dangerReason === 'hound' || dangerReason === 'skinstealer' || dangerReason === 'wanderer';
@@ -1842,7 +1877,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           world.render(player, yaw, pitch, subject, dt, dying);
           // 死亡界面改成全屏蓝屏后不再播录像带，这里也就不需要每帧抓帧了
           if (dying >= GRAB_DURATION) {
-            showDeathTape(now - startedAt);
+            showDeathTape();
             return;
           }
           raf = requestAnimationFrame(loop);
@@ -1909,7 +1944,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           const nx = -car.wall!.dx; const nz = -car.wall!.dz;
           const x = car.x + nx*.58; const z = car.z + nz*.58;
           const px = player.x - x; const pz = player.z - z;
-          if (!hiding && Math.abs(px*nx+pz*nz) < .72 && Math.abs(px*nz-pz*nx) < 1.31) {
+          if (!hiding && !godMode && Math.abs(px*nx+pz*nz) < .72 && Math.abs(px*nz-pz*nx) < 1.31) {
             if (car.feature === 'alarm-car' && speed > 3.6 && Math.random() < .48) startAlarm(car);
             player.x = before.x; player.z = before.z;
             player.vx = player.vz = player.actualSpeed = speed = 0;
@@ -1921,7 +1956,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           ? (speed < 0.2 ? 0 : 0.12)
           : (speed < 0.3 ? 0 : Math.min(1, speed / DEFAULT_PLAYER_CONFIG.runSpeed));
         const lights = world.getAudioLights(player.x, player.z);
-        const delta = Math.min(frameTime, 0.5);
+        const delta = dt;
         const lit = world.isNightmareLit(player.x, player.z, player, yaw, pitch);
         sanity = stepSanity(sanity, delta, diff.sanityDrain);
         // 被实体追逐时理智急速下降：每秒 6%。
@@ -1946,8 +1981,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         const protectedExit = worldAge <= lastHideUntil ? lastHideExit : undefined;
         const observer = lastHideExit && hiding ? lastHideExit : player;
         if (!sanityLost) {
-          entity = encounter.advance(frameTime, observer, yaw, protectedExit);
-          secondEntity = secondEncounter?.advance(frameTime, observer, yaw, protectedExit);
+          entity = encounter.advance(delta, observer, yaw, protectedExit);
+          secondEntity = secondEncounter?.advance(delta, observer, yaw, protectedExit);
           if (entity || secondEntity) canvas.dataset.encounter = 'active';
         }
         const concealed = hiding && !isWalkable(activeGrid, Math.floor(player.x / CELL_SIZE_METERS), Math.floor(player.z / CELL_SIZE_METERS));
@@ -1975,7 +2010,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           // 上帝模式：抓取判定整条跳过。否则站在地面上开上帝模式照样被抓死
           // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
           if (active.mode === 'chase') signals.chasedByEntity = true;
-          if (event.grabbed && !exitTimer && !godMode && adrenalineLeft > 0) {
+          if (event.grabbed && !nightmareOnStage && !cleared && !godMode && adrenalineLeft > 0) {
             // 殊死一搏：这一下不算死，把实体推开并给一次重击反馈
             const dx = active.x - player.x;
             const dz = active.z - player.z;
@@ -1991,7 +2026,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
             notify('硬扛了一下 · 再来一次就撑不住了', 'warn');
             continue;
           }
-          if (event.grabbed && !exitTimer && !godMode) {
+          if (event.grabbed && !nightmareOnStage && !cleared && !godMode) {
             const start = (active === secondEntity ? secondEncounter : encounter)?.spawn;
             if (start) recentDefeats.set(encounterKey, { spawnedAt: start, caughtAt: { x: player.x, z: player.z } });
             beginDeath(active.kind);
@@ -2036,11 +2071,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           } else soundDirection.style.display = 'none';
         }
 
-        // 藏密按钮：附近有可进的洞口就显示，进洞后隐藏
+        // 躲藏按钮：附近有可进的洞口就显示，进洞后隐藏
         if (hideBtn) {
           // 贴近洞口约 1 米才出现（原来 2.4 米，走远一点也亮着，容易误以为是常驻按钮）
           const usableSpot = !activeHideSpot && !hideTransition && !godMode &&
-            level.hideSpots.some((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 1.15);
+            level.hideSpots.some((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 1.15 &&
+              (hideCooldowns.get(spot.id) ?? 0) <= 0 && countWalls(activeGrid, player.x, player.z, spot.entryX, spot.entryZ) === 0);
           hideBtn.classList.toggle('hidden', !usableSpot);
         }
         interactTick += 1;
@@ -2076,16 +2112,17 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           }
         }
 
-        refreshStamina();
+        refreshStamina(dt);
 
         // 梦魇只在「玩家不能操作」的状态下暂停：
-        // 之前还加了 chaseMix < 0.1 和 !exitTimer，等于有实体在追、或拉闸之后
+        // 之前还加了 chaseMix < 0.1 和 !cleared，等于有实体在追、或拉闸之后
         // 整段时间都刷不出来，Level 2 几乎见不到它。
         // 互斥规则：实体正在追你的时候不刷梦魇（用上一帧的实体状态判断）
         const entityChasing = entity?.mode === 'chase' || secondEntity?.mode === 'chase';
-        const canSpawnNightmare = !sanityLost && !hiding && !godMode && dying === 0 && !entityChasing;
+        const canInteractNightmare = !sanityLost && !hiding && !godMode && dying === 0 && !cleared;
+        const canSpawnNightmare = canInteractNightmare && !entityChasing;
         const apparition = nightmare?.advance(delta, { x: player.x, z: player.z, yaw, pitch, eyeY: EYE_HEIGHT },
-          canSpawnNightmare, canSpawnNightmare, isNightmareLit);
+          canSpawnNightmare, canInteractNightmare, isNightmareLit);
         const presence = apparition?.presence;
         if (apparition?.spawned) {
           audio.cue('dream', { x: presence?.x ?? player.x, z: presence?.z ?? player.z });
@@ -2169,10 +2206,13 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   window.addEventListener('pointerdown', wakeAudio, { signal: sig });
   // 预热阶段：场景与角色已经在内存里，这里给玩家一个明确的 6 秒加载窗口，
   // 避免「秒进」的突兀感，也让首帧的烘焙/上传有时间完成。
-  await warmUpScene();
+  await warmUpScene(sig);
+  if (sig.aborted) return;
+  sessionReady = true;
   showScreen('none');
   resize();
-  raf = requestAnimationFrame(loop);
+  last = performance.now();
+  if (!document.hidden && !raf) raf = requestAnimationFrame(loop);
 }
 
 // ---- 自定义按键布局 ----
@@ -2484,7 +2524,8 @@ function openHudPanel(kind: HudPanel): void {
     }
     body.innerHTML = `<div class="map-grid" role="img" aria-label="玩家周围的 21 × 21 格地图" style="grid-template-columns:repeat(${radius * 2 + 1},1fr)">${cells.join('')}</div><div class="map-legend"><span><i class="objective-breaker"></i>配电箱</span><span><i class="objective-mains"></i>总闸</span><span><i class="objective-exit"></i>出口</span></div>`;
   } else {
-    const recovered = props.filter((prop) => prop.kind === 'archive' && archives.has(prop.id));
+    const recovered = props.filter((prop) => prop.kind === 'archive' &&
+      (archives.has(`${level.id}:${prop.id}`) || (level.id === 'level-0' && archives.has(prop.id))));
     const notes: Record<string, string> = {
       'archive-1': '走廊里有两个配电箱。指示灯都亮起来以后，再去找总闸。',
       'archive-2': '它会循声靠近。听见脚步逼近时，停下奔跑，找掩护并蹲下。',
@@ -2609,11 +2650,10 @@ type ScreenName = (typeof ALL_SCREENS)[number] | 'none' | 'cutscene';
 let currentScreen: ScreenName = 'menu';
 
 function showScreen(id: ScreenName): void {
-  if (currentScreen === 'deathTape' && id !== 'deathTape') {
-  }
   if (id !== 'none') {
     document.querySelector<HTMLCanvasElement>('#sanityOverlay')!.hidden = true;
     resetGameInput?.();
+    flyLift = 0;
     setHudPopovers(null);
   }
   for (const screen of ALL_SCREENS) {
@@ -2684,7 +2724,7 @@ function renderSaveList(): void {
       const broken = health !== 'ok' ? ' broken' : '';
       const active = slot.id === selectedSaveId ? ' active' : '';
       const badNote = health === 'corrupt' ? ' · 数据异常' : '';
-      return `<button type="button" class="save-item${active}${broken}" data-save="${slot.id}">
+      return `<button type="button" class="save-item${active}${broken}" data-save="${escapeHtml(slot.id)}">
         <b>${escapeHtml(slot.name)}</b>
         <small>${level?.code ?? 'LEVEL ?'} · ${formatPlayTime(slot.playTime)}${badNote}</small>
       </button>`;
@@ -2740,9 +2780,10 @@ function selectSave(id: string | null): void {
 
   const progress = document.getElementById('saveProgress');
   if (progress) {
-    const steps = slot.snapshot.quest?.steps ?? [];
-    const done = steps.filter((step) => step.done).length;
-    progress.textContent = `${done}/${steps.length || 3}`;
+    const steps = Array.isArray(slot.snapshot.quest?.steps) ? slot.snapshot.quest.steps : [];
+    const done = steps.filter((step) => step?.done === true).length;
+    const total = slot.snapshot.levelId === 'level-1' ? 3 : 4;
+    progress.textContent = `${Math.min(done, total)}/${total}`;
   }
 
   renderSaveList2();
@@ -3487,7 +3528,7 @@ function bindMenu(): void {
         const retry = slot ? { ...slot, snapshot: { ...slot.snapshot,
           operation: slot.snapshot.operation ? { ...slot.snapshot.operation, health: 1, zeroElapsed: 0,
             escape: slot.snapshot.operation.escape === undefined ? undefined : DIFFICULTIES[settings.difficulty ?? 'standard'].escapeSeconds } : undefined } } : null;
-        void begin(retry);
+        void begin(retry, true);
       } else {
         deathSaveId = null;
         showMenuScreen('THE BACKROOMS', '继续游戏', '选择探索档案继续。');

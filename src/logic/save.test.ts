@@ -97,6 +97,14 @@ describe('存档系统', () => {
     expect(saves[0]!.id).toBe('ok');
   });
 
+  it('拒绝非法更新并保留原始存档', () => {
+    const slot = createSave({ name: 'A', note: '', seed: 1, levelId: 'level-0', snapshot: snapshot(1) })!;
+    expect(updateSave(slot.id, { snapshot: snapshot(NaN) })).toBe(false);
+    expect(updateSave(slot.id, { playTime: -1 })).toBe(false);
+    expect(getSave(slot.id)?.snapshot.seed).toBe(1);
+    expect(deleteSave('不存在')).toBe(false);
+  });
+
   it('游玩时长格式化', () => {
     expect(formatPlayTime(0)).toBe('00:00');
     expect(formatPlayTime(65)).toBe('01:05');
