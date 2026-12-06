@@ -305,6 +305,8 @@ export function stepEntity(
   hideExit?: { x: number; z: number },
   /** 玩家离地高度（上帝模式飞行）：非 0 时实体够不到，也听不清 */
   playerLift = 0,
+  /** 玩家是否蹲着：蹲下压低身体，远处不容易被看见 */
+  playerCrouching = false,
 ): StepInfo {
   // grabbed 是「这一帧抓到了」的单帧事件，不是持久状态。
   // 必须放在函数最开头复位：贴洞搜寻分支会提前 return，
@@ -353,7 +355,15 @@ export function stepEntity(
     return { mode: state.mode, distance, grabbed: false };
   }
   state.searchTime = 0;
-  const sees = lift < 2.5 && !concealed && distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell) &&
+  // 朝向视锥：实体面朝的半平面（180°）内才算「看见」。
+  // 之前只要在半径内、有视线就会追，等于背后长眼睛。
+  const facingDot = Math.cos(state.yaw) * (player.x - state.x) + Math.sin(state.yaw) * (player.z - state.z);
+  // 蹲下会把自己压进家具高度，远处不容易被注意到
+  const crouchHide = playerCrouching && distance > 9;
+  // 贴脸距离下朝向没有意义（点积在 0 附近），此时直接算看见
+  const pointBlank = distance <= 2;
+  const sees = lift < 2.5 && !concealed && !crouchHide && distance <= config.sightRadius &&
+    (pointBlank || facingDot > 0) && hasLineOfSight(grid, selfCell, playerCell) &&
     worldLineClear(grid, state.x, state.z, player.x, player.z);
   const previousMode = state.mode;
   const spawnProtected = state.spawnProtection > 0;
@@ -365,7 +375,14 @@ export function stepEntity(
   const onFloor = (point: { x: number; z: number }): boolean =>
     isWalkable(grid, Math.floor(point.x / CELL_SIZE_METERS), Math.floor(point.z / CELL_SIZE_METERS));
 
-  if (!spawnProtected && !concealed && lift < 2.5 && playerLoudness > 0.01) {
+  // 硬规则：玩家在跑步（响度接近 1）且距离 5 米以内 —— 必定被听见，
+  // 不受墙体衰减影响。这是「跑动暴露位置」的核心反馈。
+  if (!spawnProtected && !concealed && lift < 2.5 && playerLoudness >= 0.85 && distance <= 5) {
+    heardStrength = 1;
+    heardAt = { x: player.x, z: player.z };
+  }
+
+  if (!spawnProtected && !concealed && lift < 2.5 && playerLoudness > 0.01 && heardStrength === 0) {
     const result = hears(
       grid,
       { x: player.x, z: player.z, kind: 'step', intensity: playerLoudness },

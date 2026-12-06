@@ -178,7 +178,8 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
     const offset = clip?.offset ?? 0;
     const wallGain = Math.max(chasing ? 0.48 : 0.13, 0.69 ** threat.walls);
     const distance = grabbing ? 0 : threat.distance;
-    const level = (grabbing ? 0.56 : chasing ? 0.62 : 0.31) * wallGain / (1 + distance * (chasing ? 0.022 : 0.052));
+    // 追逐时拉到 0.82：10 米外仍有约 0.3 的可用电平，不会被环境底噪盖掉
+    const level = (grabbing ? 0.72 : chasing ? 0.82 : 0.38) * wallGain / (1 + distance * (chasing ? 0.018 : 0.048));
     const duration = Math.min(chasing ? 2.05 : 1.72, buffer.duration - offset);
     const baseCutoff = threat.walls ? (chasing ? 1250 : 720) : 3650;
     const cutoff = threat.behind ? Math.min(baseCutoff, 1450) : baseCutoff;
@@ -201,7 +202,8 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
     oscillator.frequency.exponentialRampToValueAtTime(entityStepPhase ? 41 : 36, now + duration);
     entityStepPhase = !entityStepPhase;
     const mix = ctx.createGain();
-    mix.gain.value = 0.42;
+    // 危险声层总线：原来 0.42 偏小，追逐时听不清方向
+    mix.gain.value = 0.66;
     const envelope = ctx.createGain();
     envelope.gain.setValueAtTime(0.0001, now);
     envelope.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), now + 0.009);

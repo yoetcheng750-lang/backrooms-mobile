@@ -175,8 +175,9 @@ html, body {
   align-items: center;
   justify-content: center;
   gap: 0;
-  padding: 0 8vw 96px;
+  padding: 0 8vw;
   min-height: 0;
+  overflow: hidden;
 }
 
 .death-screen__eject {
@@ -206,7 +207,7 @@ html, body {
   font-size: clamp(14px, 2vh, 18px);
   letter-spacing: .05em;
   color: rgba(205, 216, 242, .62);
-  margin: 0 0 48px;
+  margin: 0 0 42px;
   min-height: 1.4em;
   max-width: 92%;
   /* 噪点上要看得清，加一层暗底 */
@@ -236,13 +237,12 @@ html, body {
   border-color: rgba(190, 214, 255, .6);
 }
 
+/* 署名是内容流的最后一项，靠 margin-top:auto 推到最底下，
+   不会和上面的死亡原因有任何重叠可能 */
 .death-screen__credit {
-  z-index: 2;
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  margin: 0;
+  flex: 0 0 auto;
+  margin: auto 0 0;
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
   font-size: 12px;
   letter-spacing: .34em;
   text-align: center;
@@ -1353,6 +1353,43 @@ input[type="range"]::-webkit-slider-thumb {
 .hud-modes button.active b { display: block; }
 
 /* 交互 */
+/* 藏密：贴近墙洞时出现在交互键左上方，点一下直接进洞 */
+.hud-hide {
+  position: absolute;
+  right: 24%;
+  bottom: 30%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 64px;
+  height: 64px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(140, 220, 255, .5);
+  background: rgba(12, 32, 44, .62);
+  color: #c8ecff;
+  font-size: 11px;
+  z-index: 7;
+  animation: hide-pop .18s ease-out;
+}
+
+.hud-hide svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.hud-hide:active {
+  background: rgba(80, 190, 255, .3);
+}
+
+@keyframes hide-pop {
+  from { transform: scale(.72); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
 .hud-interact {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   border-radius: 50%;

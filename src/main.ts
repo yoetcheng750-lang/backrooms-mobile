@@ -857,12 +857,14 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const questCount = document.getElementById('questCount');
   const hotbar = hud.querySelector('.hud-hotbar');
   const interactBtn = document.getElementById('btnInteract');
+  const hideBtn = document.getElementById('btnHide');
   const reticle = document.getElementById('reticle');
   const interactLabel = document.getElementById('interactLabel');
   if (interactLabel) interactLabel.textContent = '交互';
   interactBtn?.classList.remove('on');
   interactBtn?.setAttribute('aria-label', '交互');
   reticle?.classList.remove('is-active');
+  hideBtn?.classList.add('hidden');
   const torchMeter = document.getElementById('torchMeter');
 
   function refreshQuestUi(): void {
@@ -1335,6 +1337,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     }
   }
 
+  hideBtn?.addEventListener('click', () => {
+    if (currentScreen !== 'none' || dying > 0) return;
+    if (activeHideSpot || hideTransition || godMode) return;
+    toggleCrouchOrHide();
+  }, { signal: sig });
+
   crouchButton?.classList.remove('on');
   function setTorchOn(on: boolean): void {
     if (torch.on !== on) world.toggleTorch?.();
@@ -1779,7 +1787,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
             active.alert = Math.min(active.alert, 0.5);
           }
           const event = stepEntity(activeGrid, active, player, loudness, dt, entityConfig(active.kind, lit, diff),
-            interactionSounds, concealed, concealed ? lastHideExit : undefined, player.flyY ?? 0);
+            interactionSounds, concealed, concealed ? lastHideExit : undefined, player.flyY ?? 0, crouching);
           // 上帝模式：抓取判定整条跳过。否则站在地面上开上帝模式照样被抓死
           // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
           if (event.grabbed && !exitTimer && !godMode) {
@@ -1827,6 +1835,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           } else soundDirection.style.display = 'none';
         }
 
+        // 藏密按钮：附近有可进的洞口就显示，进洞后隐藏
+        if (hideBtn) {
+          const usableSpot = !activeHideSpot && !hideTransition && !godMode &&
+            level.hideSpots.some((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 2.4);
+          hideBtn.classList.toggle('hidden', !usableSpot);
+        }
         interactTick += 1;
         if (interactTick % 2 === 0) {
           const target = registry.update(activeGrid, player.x, player.z, yaw, dt * 2);

@@ -406,6 +406,11 @@
     </div>
 
     <!-- 右侧中部：交互 -->
+    <!-- 藏密：靠近墙洞时自动出现，比蹲键更省事 -->
+    <button type="button" id="btnHide" class="hud-hide hidden" aria-label="藏密">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l8-5 8 5v11h-5v-6H9v6z"/></svg>
+      <span>藏密</span>
+    </button>
     <button type="button" id="btnInteract" aria-label="交互" class="hud-interact" data-drag="interact">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 013 0v6h1V4a1.5 1.5 0 013 0v7h1V6a1.5 1.5 0 013 0v9a6 6 0 01-6 6h-1a6 6 0 01-6-6v-3a1.5 1.5 0 013 0z"/></svg>
       <span id="interactLabel">交互</span>
@@ -499,8 +504,8 @@
         <button type="button" data-action="tape-retry">重活一次</button>
         <button type="button" data-action="tape-menu">返回主菜单</button>
       </div>
+      <p class="death-screen__credit">YOET 出品</p>
     </div>
-    <p class="death-screen__credit">YOET 出品</p>
   </section>
   <pre id="err" aria-live="polite"></pre>
 
