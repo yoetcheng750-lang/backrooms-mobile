@@ -11,7 +11,9 @@ export type AudioCue =
   /** 拧动阀门：金属摩擦 + 阻尼感的吱呀 */
   | 'valve'
   /** 卷帘门启动：链条拉动 + 帘片卷起的连续哗啦 */
-  | 'shutter';
+  | 'shutter'
+  /** 梦魇刷出：短促的追逐 stinger */
+  | 'dream';
 
 export interface AudioLampSource {
   readonly x: number;
@@ -490,6 +492,39 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           noiseBurst(ctx, normalMix, 0.095, 2420, 1.7, 0.095);
           thump(ctx, normalMix, now + 0.08, 0.18);
           break;
+        case 'dream': {
+          // 梦魇刷出：先一记低频压迫，再叠三层上行嘶鸣，制造「被盯上」的瞬间
+          thump(ctx, normalMix, now, 0.62);
+          for (let index = 0; index < 3; index += 1) {
+            const context = ctx;
+            window.setTimeout(() => {
+              if (ctx !== context || !normalMix || paused) return;
+              const osc = context.createOscillator();
+              const gain = context.createGain();
+              let pan: PannerNode | undefined;
+              if (position) {
+                pan = context.createPanner();
+                pan.positionX.value = position.x;
+                pan.positionY.value = position.y;
+                pan.positionZ.value = position.z;
+                pan.refDistance = 5;
+                pan.panningModel = 'HRTF';
+                gain.connect(pan).connect(normalMix!);
+              } else gain.connect(normalMix!);
+              const start = context.currentTime;
+              osc.type = 'sawtooth';
+              osc.frequency.setValueAtTime(88 + index * 34, start);
+              osc.frequency.exponentialRampToValueAtTime(230 + index * 90, start + 0.5);
+              osc.connect(gain);
+              gain.gain.setValueAtTime(0.0001, start);
+              gain.gain.exponentialRampToValueAtTime(0.16 / (index + 1), start + 0.04);
+              gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.85);
+              osc.start(start); osc.stop(start + 0.9);
+              osc.onended = () => { osc.disconnect(); gain.disconnect(); pan?.disconnect(); };
+            }, 150 * index);
+          }
+          break;
+        }
         case 'valve': {
           // 手轮转动：低频摩擦打底，叠三段逐渐升高的金属吱呀
           noiseBurst(ctx, normalMix, 0.55, 420, 2.6, 0.10, 'bandpass', 0, position);

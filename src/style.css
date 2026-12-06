@@ -1046,6 +1046,19 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 11px; color: var(--text-sub);
 }
 .hud-statrow .nm { flex: 0 0 2.2em; letter-spacing: 1px; }
+/* 体力条平时隐形，冲刺或力竭时才淡入，减少常驻信息 */
+.hud-statrow--flare {
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity .28s ease, transform .28s ease;
+  pointer-events: none;
+}
+
+.hud-statrow--flare.is-shown {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .hud-bar {
   flex: 1; height: 7px; border-radius: 4px; overflow: hidden;
   background: rgba(0,0,0,.42);
@@ -1439,6 +1452,77 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 4px 8px; font-size: 10px; color: var(--gold); background: rgba(12, 13, 10, .8);
 }
 .save-tip.show { opacity: 1; }
+
+/* 背包：左物品右大脑，理智从 HUD 挪到这里 */
+.bag-layout {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.bag-items {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bag-brain {
+  flex: 0 0 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(0, 0, 0, .34);
+}
+
+.bag-brain__cap {
+  font-size: 11px;
+  letter-spacing: .18em;
+  color: rgba(243, 234, 216, .5);
+}
+
+.bag-brain__art {
+  width: 62px;
+  height: 62px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  /* 用刻度填充表达剩余理智：从底部往上 */
+  background: conic-gradient(from 180deg,
+    var(--brain, #7ec8e3) 0deg,
+    var(--brain, #7ec8e3) calc(var(--fill, 100%) * 3.6deg),
+    rgba(255, 255, 255, .08) calc(var(--fill, 100%) * 3.6deg));
+}
+
+.bag-brain__art svg {
+  width: 42px;
+  height: 42px;
+  fill: rgba(10, 12, 14, .62);
+  stroke: rgba(255, 255, 255, .34);
+  stroke-width: 1.1;
+}
+
+.bag-brain__pct {
+  font-size: 17px;
+  font-weight: 600;
+  color: #fff2cc;
+  letter-spacing: .04em;
+}
+
+.bag-brain__hint {
+  font-size: 10.5px;
+  color: rgba(243, 234, 216, .46);
+  text-align: center;
+}
+
+.bag-brain--good { --brain: #6fd6a8; }
+.bag-brain--warn { --brain: #e8c169; }
+.bag-brain--bad  { --brain: #e0796b; }
 
 .bag-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;

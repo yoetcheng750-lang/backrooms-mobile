@@ -251,6 +251,8 @@ const hudSession: {
   useSupply: () => 'battery' | 'almond_water' | 'chocolate' | null;
   canUseWater: () => boolean;
   getTorchCharge: () => number;
+  /** 当前理智 0..1，背包右侧的大脑面板用 */
+  getSanity: () => number;
 } = {
   inventory: { slots: [null, null, null, null, null], selected: 0 },
   player: { x: 0, z: 0 },
@@ -260,6 +262,7 @@ const hudSession: {
   selectSlot: () => {},
   useSupply: () => null,
   canUseWater: () => false,
+  getSanity: () => 1,
   getTorchCharge: () => 0,
 };
 let bakeSizeUsed = 0;
@@ -432,8 +435,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let nightmareStatus = '';
   const sanityCanvas = document.querySelector<HTMLCanvasElement>('#sanityOverlay')!;
   const sanityOverlay = createSanityOverlay(sanityCanvas);
-  const sanityBar = document.getElementById('sanityBar')!;
+  // HUD 上的理智条已经移除，理智改到背包右侧的大脑面板。
+  // 这里保留空引用是为了兼容旧存档里的 UI 引用，取不到就跳过。
+  const sanityBar = document.getElementById('sanityBar');
   let sanity = loadSanity(slot?.snapshot.sanity);
+  // 背包右侧的大脑面板读这个
+  hudSession.getSanity = () => sanity;
   let wasLost = false;
   let sanityPercent = -1;
 
@@ -442,8 +449,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     const percent = Math.ceil(sanity * 100);
     if (percent === sanityPercent) return;
     sanityPercent = percent;
-    sanityBar.style.width = `${percent}%`;
-    sanityBar.parentElement?.setAttribute('aria-valuenow', String(percent));
+    if (sanityBar) {
+      sanityBar.style.width = `${percent}%`;
+      sanityBar.parentElement?.setAttribute('aria-valuenow', String(percent));
+    }
   }
   refreshSanity();
   let entity: EntityState | undefined;
@@ -866,9 +875,18 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let lastTorchStep = -1;
   let lastInteractLabel = '';
 
+  let staminaFadeTimer = 0;
   function refreshStamina(): void {
     const bar = document.getElementById('staminaBar');
-    if (bar) bar.style.width = `${Math.round(player.stamina * 100)}%`;
+    const row = document.getElementById('staminaRow');
+    const percent = Math.round(player.stamina * 100);
+    if (bar) bar.style.width = `${percent}%`;
+    if (!row) return;
+    // 平时不显示；冲刺中、或体力没满、或力竭时才淡入
+    const busy = player.exhausted || player.stamina < 0.995 || player.actualSpeed > 3.6;
+    if (busy) staminaFadeTimer = 1.6;
+    else staminaFadeTimer = Math.max(0, staminaFadeTimer - 1 / 60);
+    row.classList.toggle('is-shown', staminaFadeTimer > 0 || busy);
   }
 
   function refreshTorch(): void {
@@ -1796,10 +1814,16 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
         refreshStamina();
 
-        const canFaceNightmare = !sanityLost && !hiding && !exitTimer && !godMode && dying === 0;
+        // 梦魇只在「玩家不能操作」的状态下暂停：
+        // 之前还加了 chaseMix < 0.1 和 !exitTimer，等于有实体在追、或拉闸之后
+        // 整段时间都刷不出来，Level 2 几乎见不到它。
+        const canSpawnNightmare = !sanityLost && !hiding && !godMode && dying === 0;
         const apparition = nightmare?.advance(delta, { x: player.x, z: player.z, yaw, pitch, eyeY: EYE_HEIGHT },
-          canFaceNightmare && chaseMix < 0.1, canFaceNightmare, isNightmareLit);
+          canSpawnNightmare, canSpawnNightmare, isNightmareLit);
         const presence = apparition?.presence;
+        if (apparition?.spawned) {
+          audio.cue('dream', { x: presence?.x ?? player.x, z: presence?.z ?? player.z });
+        }
         nightmareStatus = presence && apparition?.watching
           ? `梦魇 · 注视 ${Math.floor(presence.gazeSeconds)}/${NIGHTMARE_GAZE_SECONDS} 秒 · 别靠近` : '';
         world.setNightmare(presence);
@@ -2133,7 +2157,24 @@ function openHudPanel(kind: HudPanel): void {
       ? `<button type="button" class="ui-btn" data-use-water ${hudSession.canUseWater() ? '' : 'disabled'}>喝杏仁水</button>`
       : selected === 'chocolate' ? `<button type="button" class="ui-btn" data-use-chocolate>吃巧克力棒</button>`
       : `<button type="button" class="ui-btn" data-use-battery ${selected === 'battery' && hudSession.getTorchCharge() < 1 ? '' : 'disabled'}>使用电池</button>`;
-    body.innerHTML = rows + `<footer class="bag-footer"><span>手电电量 ${Math.round(hudSession.getTorchCharge() * 100)}%</span>${itemAction}${selected && !['power_cell', 'wrench', 'archive'].includes(selected) ?
+    // 右侧大脑面板：理智从 HUD 挪到这里，和《逃离后室》的背包一致
+    const sanityValue = Math.max(0, Math.min(1, hudSession.getSanity()));
+    const sanityPct = Math.round(sanityValue * 100);
+    const brainTone = sanityValue > 0.6 ? 'good' : sanityValue > 0.3 ? 'warn' : 'bad';
+    body.innerHTML = `<div class="bag-layout">
+      <div class="bag-items">${rows}</div>
+      <aside class="bag-brain bag-brain--${brainTone}" aria-label="理智 ${sanityPct}%">
+        <div class="bag-brain__cap">理智</div>
+        <div class="bag-brain__art" style="--fill:${sanityPct}%">
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M26 8c-7 0-12 5-12 11 0 2 .5 4 1.5 5.5C12 26 10 29 10 33c0 4 2 7 5 8.5-.5 1.5-.5 3 0 4.5 1.5 4 6 6 10 4.5 1.5 3 5 5 8 4V10c-2-1.5-5-2-7-2z"/>
+            <path d="M38 8c7 0 12 5 12 11 0 2-.5 4-1.5 5.5 3.5 1.5 5.5 4.5 5.5 8.5 0 4-2 7-5 8.5.5 1.5.5 3 0 4.5-1.5 4-6 6-10 4.5-1.5 3-5 5-8 4V10c2-1.5 5-2 7-2z"/>
+          </svg>
+        </div>
+        <div class="bag-brain__pct">${sanityPct}%</div>
+        <div class="bag-brain__hint">${sanityPct >= 100 ? '清醒' : sanityPct > 60 ? '尚可' : sanityPct > 30 ? '开始恍惚' : '濒临失控'}</div>
+      </aside>
+    </div><footer class="bag-footer"><span>手电电量 ${Math.round(hudSession.getTorchCharge() * 100)}%</span>${itemAction}${selected && !['power_cell', 'wrench', 'archive'].includes(selected) ?
       '<button type="button" class="ui-btn" data-discard-supply>丢弃整格</button>' : ''}</footer>`;
   } else if (kind === 'map') {
     const radius = 10;

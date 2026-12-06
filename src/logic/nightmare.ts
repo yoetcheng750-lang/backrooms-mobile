@@ -3,15 +3,27 @@ import type { WorldPosition } from './encounter';
 import { countWalls } from './hearing';
 import { CELL_SIZE_METERS, isWalkable, type MazeGrid } from './maze';
 
-const MIN_DISTANCE = 7;
-const MAX_DISTANCE = 16;
+/** 刷出后在玩家前方的距离范围 */
+const MIN_DISTANCE = 8;
+const MAX_DISTANCE = 15;
 const SEARCH_CELLS = Math.ceil(MAX_DISTANCE / CELL_SIZE_METERS);
+/** 注视判定的角度余量：约 ±12° */
 const GAZE_COS = Math.cos(12 * Math.PI / 180);
+/** 进入这个距离直接死亡 */
 const KILL_DISTANCE = 1.6;
 export const NIGHTMARE_HEIGHT = 1.66;
+/** 盯住多久驱散 */
 export const NIGHTMARE_GAZE_SECONDS = 5;
+/** 灯变暗持续多久刷出 */
+export const NIGHTMARE_DARK_SECONDS = 2;
+/** 脱离距离：离太远直接放弃 */
+const ESCAPE_DISTANCE = 27;
+/** 靠近到这个距离就停下注视，不会贴脸；玩家自己走过去才会触发死亡 */
+const STOP_DISTANCE = 3.5;
 
-interface NightmarePresence extends WorldPosition {
+interface NightmarePresence {
+  x: number;
+  z: number;
   gazeSeconds: number;
 }
 
@@ -25,7 +37,6 @@ interface NightmareObserver extends WorldPosition {
  * 梦魇（笑魇）的出现条件：
  *   简单档 —— 不出现
  *   中等 / 困难 —— Level 2 出现
- * 其它关卡一律不出现。
  */
 export function nightmareEnabled(level: string, difficulty: DifficultyId): boolean {
   return level === 'level-2' && difficulty !== 'calm';
@@ -39,55 +50,119 @@ function facing(observer: NightmareObserver, point: WorldPosition): number {
     Math.sin(observer.pitch) * dy) / Math.max(0.01, Math.hypot(dx, dy, dz));
 }
 
+export interface NightmareStep {
+  presence?: NightmarePresence;
+  watching?: boolean;
+  killed?: boolean;
+  /** 这一帧刚刷出来 —— 用来触发追逐音效 */
+  spawned?: boolean;
+  /** 被盯着看够了，消失 */
+  banished?: boolean;
+}
+
+/**
+ * 梦魇遭遇。
+ *
+ * 规则（按设计文档）：
+ *   1. 刷新条件：玩家所在的灯变暗约 2 秒 → 刷出
+ *   2. 刷出后永久存在，不因为灯重新亮起而消失
+ *   3. 它会持续朝玩家靠近并注视
+ *   4. 盯住它 5 秒 → 自行消失
+ *   5. 靠近到 1.6 米 → 死亡
+ */
 export function createNightmare(grid: MazeGrid, grace: number, high: boolean, random = Math.random) {
   let time = 0;
-  let nextAttempt = grace + 16;
+  /** 灯已经暗了多久（连续变暗才计数） */
+  let darkSeconds = 0;
   let active: NightmarePresence | undefined;
+  /** 困难档靠得更快 */
+  const approachSpeed = high ? 1.75 : 1.15;
 
   function clear(): void {
     active = undefined;
-    nextAttempt = time + (high ? 62 : 90) + random() * 18;
+    darkSeconds = 0;
+  }
+
+  /** 在玩家前方找一个可站、无遮挡的格子 */
+  function pickSpawn(observer: NightmareObserver): WorldPosition | undefined {
+    const gx = Math.floor(observer.x / CELL_SIZE_METERS);
+    const gz = Math.floor(observer.z / CELL_SIZE_METERS);
+    const candidates: WorldPosition[] = [];
+    for (let y = gz - SEARCH_CELLS; y <= gz + SEARCH_CELLS; y += 1) {
+      for (let x = gx - SEARCH_CELLS; x <= gx + SEARCH_CELLS; x += 1) {
+        if (!isWalkable(grid, x, y)) continue;
+        const point = { x: (x + 0.5) * CELL_SIZE_METERS, z: (y + 0.5) * CELL_SIZE_METERS };
+        const meters = Math.hypot(point.x - observer.x, point.z - observer.z);
+        if (meters < MIN_DISTANCE || meters > MAX_DISTANCE) continue;
+        // 放在前方约 ±57° 内；没有别的筛选，保证一定挑得出来
+        if (facing(observer, point) < 0.55) continue;
+        if (countWalls(grid, observer.x, observer.z, point.x, point.z)) continue;
+        candidates.push(point);
+      }
+    }
+    return candidates[Math.floor(random() * candidates.length)];
   }
 
   return {
-    advance(seconds: number, observer: NightmareObserver, canSpawn: boolean, canInteract: boolean,
-      isLit: (point: WorldPosition) => boolean): { presence?: NightmarePresence; watching?: boolean; killed?: boolean } {
+    /** 当前是否已经刷出 */
+    get active(): NightmarePresence | undefined { return active; },
+
+    advance(
+      seconds: number,
+      observer: NightmareObserver,
+      canSpawn: boolean,
+      canInteract: boolean,
+      isLit: (point: WorldPosition) => boolean,
+    ): NightmareStep {
       time += seconds;
+
       if (active) {
-        const meters = Math.hypot(active.x - observer.x, active.z - observer.z);
-        if (meters > 27) {
+        // ---- 已刷出：永远不因为光照消失 ----
+        const dx = observer.x - active.x;
+        const dz = observer.z - active.z;
+        const meters = Math.hypot(dx, dz);
+
+        // 主动靠近到注视距离就停住
+        if (meters > STOP_DISTANCE) {
+          const step = Math.min(approachSpeed * seconds, meters - STOP_DISTANCE);
+          if (step > 0) {
+            active.x += (dx / meters) * step;
+            active.z += (dz / meters) * step;
+          }
+        }
+
+        if (meters > ESCAPE_DISTANCE) {
           clear();
           return {};
         }
+
         const visible = canInteract && countWalls(grid, observer.x, observer.z, active.x, active.z) === 0;
         if (visible && meters <= KILL_DISTANCE) return { presence: active, killed: true };
+
         const watching = visible && facing(observer, active) >= GAZE_COS;
         active.gazeSeconds = watching ? active.gazeSeconds + seconds : 0;
         if (active.gazeSeconds + 1e-8 >= NIGHTMARE_GAZE_SECONDS) {
           clear();
-          return {};
+          return { banished: true };
         }
         return { presence: active, watching };
       }
-      if (!canSpawn || time < nextAttempt) return {};
-      nextAttempt = time + 6 + random() * 4;
-      const gx = Math.floor(observer.x / CELL_SIZE_METERS);
-      const gz = Math.floor(observer.z / CELL_SIZE_METERS);
-      const candidates: WorldPosition[] = [];
-      for (let y = gz - SEARCH_CELLS; y <= gz + SEARCH_CELLS; y += 1) {
-        for (let x = gx - SEARCH_CELLS; x <= gx + SEARCH_CELLS; x += 1) {
-          if (!isWalkable(grid, x, y)) continue;
-          const point = { x: (x + 0.5) * CELL_SIZE_METERS, z: (y + 0.5) * CELL_SIZE_METERS };
-          const meters = Math.hypot(point.x - observer.x, point.z - observer.z);
-          // 0.88 ≈ 正前方 28° 内，草丛外的位置全被判掉，实际很难刷出。放宽到 0.55 ≈ 57°。
-          if (meters < MIN_DISTANCE || meters > MAX_DISTANCE || facing(observer, point) < 0.55) continue;
-          if (countWalls(grid, observer.x, observer.z, point.x, point.z) || isLit(point)) continue;
-          candidates.push(point);
-        }
+
+      // ---- 未刷出：等灯变暗 ----
+      if (!canSpawn || time < grace) {
+        darkSeconds = 0;
+        return {};
       }
-      const point = candidates[Math.floor(random() * candidates.length)];
-      if (point) active = { ...point, gazeSeconds: 0 };
-      return { presence: active, watching: !!active && facing(observer, active) >= GAZE_COS };
+
+      const darkNow = !isLit({ x: observer.x, z: observer.z });
+      darkSeconds = darkNow ? darkSeconds + seconds : 0;
+      if (darkSeconds + 1e-8 < NIGHTMARE_DARK_SECONDS) return {};
+
+      darkSeconds = 0;
+      const point = pickSpawn(observer);
+      if (!point) return {};
+      active = { ...point, gazeSeconds: 0 };
+      return { presence: active, watching: facing(observer, active) >= GAZE_COS, spawned: true };
     },
   };
 }

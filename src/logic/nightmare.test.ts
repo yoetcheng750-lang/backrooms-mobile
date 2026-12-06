@@ -19,26 +19,42 @@ it('梦魇仅限 Level 2 的中高难度', () => {
   expect(nightmareEnabled('level-2', 'nightmare')).toBe(true);
 });
 
-it('保护期、灯光和墙壁阻止出现，冷却期显著延长', () => {
+it('保护期内不出现，灯亮着不出现，灯暗满两秒才刷出', () => {
   const nightmare = createNightmare(corridor(), 60, false, () => 0);
-  expect(nightmare.advance(75, player, true, true, dark).presence).toBeUndefined();
-  expect(nightmare.advance(1, player, true, true, () => true).presence).toBeUndefined();
-  expect(nightmare.advance(6, player, true, true, dark).presence).toMatchObject({ x: 25.5, z: 16.5 });
-  nightmare.advance(5, player, true, true, dark);
-  expect(nightmare.advance(89, player, true, true, dark).presence).toBeUndefined();
-  expect(nightmare.advance(1, player, true, true, dark).presence).toBeDefined();
-  const blocked = corridor();
-  blocked.cells[5 * blocked.w + 7] = 0;
-  expect(createNightmare(blocked, 60, false).advance(100, player, true, true, dark).presence).toBeUndefined();
+  // 保护期（60s）内无论多暗都不刷
+  expect(nightmare.advance(59, player, true, true, dark).presence).toBeUndefined();
+  // 保护期过了，但灯一直亮着 —— 不刷
+  expect(nightmare.advance(5, player, true, true, () => true).presence).toBeUndefined();
+  // 灯开始变暗 1.9 秒 —— 还差一点
+  expect(nightmare.advance(1.9, player, true, true, dark).presence).toBeUndefined();
+  // 满 2 秒 —— 刷出
+  expect(nightmare.advance(0.2, player, true, true, dark).presence).toBeDefined();
 });
 
-it('出现后手电无法赶走梦魇；视线离开后重新累计连续五秒', () => {
-  const nightmare = createNightmare(corridor(), 60, false, () => 0);
-  nightmare.advance(76, player, true, true, dark);
+it('刷出后不会因为灯重新亮起而消失', () => {
+  const nightmare = createNightmare(corridor(), 0, false, () => 0);
+  // 分两步走：先跨过 2 秒暗期刷出，避免一次调用把注视计时也一起推满
+  expect(nightmare.advance(2.1, player, true, true, dark).presence).toBeDefined();
+  // 灯全亮、手电全开，梦魇仍然在
+  expect(nightmare.advance(1, player, true, true, () => true).presence).toBeDefined();
+  expect(nightmare.advance(1, player, true, true, () => true).presence).toBeDefined();
+});
+
+it('被墙体挡住时刷不出来', () => {
+  const blocked = corridor();
+  blocked.cells[5 * blocked.w + 7] = 0;
+  expect(createNightmare(blocked, 0, false).advance(100, player, true, true, dark).presence).toBeUndefined();
+});
+
+it('盯着它满五秒就消失，中途移开视线要重新计', () => {
+  const nightmare = createNightmare(corridor(), 0, false, () => 0);
+  nightmare.advance(2.1, player, true, true, dark);
   expect(nightmare.advance(4, player, true, true, () => true).presence?.gazeSeconds).toBe(4);
+  // 低头看地板 —— 视线断了，计数归零
   expect(nightmare.advance(0.1, { ...player, pitch: 0.7 }, true, true, dark).presence?.gazeSeconds).toBe(0);
-  expect(nightmare.advance(4.9, player, false, true, dark).presence).toBeDefined();
-  expect(nightmare.advance(0.1, player, false, true, dark).presence).toBeUndefined();
+  // 重新盯满 5 秒，消失
+  expect(nightmare.advance(4.9, player, true, true, () => true).presence).toBeDefined();
+  expect(nightmare.advance(0.2, player, true, true, () => true).presence).toBeUndefined();
 });
 
 it('接近梦魇会触发死亡，藏匿期间隔墙安全', () => {

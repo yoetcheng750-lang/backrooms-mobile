@@ -338,15 +338,11 @@
       <!-- 左上：层级与状态 -->
       <div class="hud-status">
         <div class="hud-level" id="hudLevel">LEVEL 0 · 大厅</div>
-        <div class="hud-statrow">
+        <!-- 体力条只在冲刺/力竭时短暂出现，平时不占视野 -->
+        <div class="hud-statrow hud-statrow--flare" id="staminaRow">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M13 3l-1 8h5l-6 10 1-8H7z"/></svg>
           <span class="nm">体力</span>
           <div class="hud-bar"><i id="staminaBar"></i></div>
-        </div>
-        <div class="hud-statrow">
-          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 3a6 6 0 00-3 11v4h6v-4a6 6 0 00-3-11z"/></svg>
-          <span class="nm">理智</span>
-          <div class="hud-bar hud-bar--sanity" role="meter" aria-label="理智" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="sanityBar"></i></div>
         </div>
         <div class="hud-debug" id="hudTop">
           <span id="hudFps">– fps</span>
