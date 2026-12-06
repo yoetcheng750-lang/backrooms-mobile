@@ -53,7 +53,7 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
   const markerCoolMat = track(new MeshBasicMaterial({ color: 0x72dbe6, toneMapped: false }));
   /** 主线隔离阀专用：青色更亮，和支线截止阀的橙牌拉开距离 */
   const markerObjectiveMat = track(new MeshBasicMaterial({ color: 0x5ce1ff, toneMapped: false }));
-  const doorMat = track(new MeshStandardMaterial({ color: DOOR, roughness: 0.9, metalness: 0.1 }));
+  const doorMat = track(new MeshStandardMaterial({ color: feature === 'portal-red' ? 0x792e29 : DOOR, roughness: 0.9, metalness: 0.1 }));
   const paperMat = track(new MeshStandardMaterial({ color: PAPER, roughness: 0.95, metalness: 0 }));
 
   const group = new Group();
@@ -275,7 +275,7 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
         group.add(effectModel);
       }
     } else lever = block(.065,.22,.08,0,box.position.y-.09,.215,bodyMat);
-  } else if (kind === 'exit') {
+  } else if (kind === 'exit' || feature === 'portal' || feature === 'portal-red') {
     if (dynamic) block(1.08,2.35,.032,0,1.19,-.058,bodyMat);
     const frameW = DOOR_FRAME_WIDTH;
     const frameH = DOOR_FRAME_HEIGHT;
@@ -318,6 +318,14 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     lamp.name = 'objective-status';
     lamp.position.set(0, frameH - headerHeight / 2, 0.12);
     group.add(lamp);
+  } else if (feature === 'camp') {
+    const fabric = track(new MeshStandardMaterial({ color: 0x646b53, roughness: .95 }));
+    block(1.8,.12,.78,0,.36,0,trimMat);
+    block(1.72,.12,.72,0,.48,0,fabric);
+    block(.36,.11,.62,-.61,.57,0,paperMat);
+    for (const x of [-.75,.75]) for (const z of [-.3,.3]) block(.06,.36,.06,x,.18,z,bodyMat);
+    block(.35,.34,.33,.94,.17,-.64,bodyMat);
+    block(.13,.26,.13,.94,.48,-.64,markerMat);
   } else if (kind === 'locker') {
     // 真实结构：中空柜体（5 块板）+ 内部搁板 + 侧挂合页门
     const W = 0.72;

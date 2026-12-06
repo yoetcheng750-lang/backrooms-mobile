@@ -3,7 +3,7 @@ import type { WallMount } from './level';
 import { CELL_SIZE_METERS } from './maze';
 import { PLAYER_RADIUS } from './player';
 
-export type Operation = 'car' | 'alarm-car' | 'crate' | 'light' | 'valve' | 'isolation' | 'pipe' | 'shutter' | 'rollup' | 'steam' | 'anomaly';
+export type Operation = 'car' | 'alarm-car' | 'crate' | 'light' | 'valve' | 'isolation' | 'pipe' | 'shutter' | 'rollup' | 'steam' | 'anomaly' | 'portal' | 'portal-red' | 'camp';
 export type DeathCause = 'bacteria' | 'hound' | 'skinstealer' | 'wanderer' | 'sanity' | 'steam' | 'anomaly' | 'nightmare';
 export const CAUSE_LABELS: Record<DeathCause, string> = {
   bacteria: 'Killed by Bacteria · 遭到细菌袭击',
@@ -73,3 +73,14 @@ export function steamExposure(source: Position & { wall: WallMount }, from: Posi
   return clip(-dx * fx - dz * fz, -dx * vx - dz * vz, -inset, CELL_SIZE_METERS - inset) &&
     clip(dz * fx - dx * fz, dz * vx - dx * vz, -width, width) ? leave - enter : 0;
 }
+
+export const DEATH_ADVICE: Record<DeathCause, string> = {
+  bacteria: '细菌循声和视线追踪；减少冲刺，利用转角或洞口脱离视线。',
+  hound: '避免在猎犬附近制造响动，尽早寻找掩体。',
+  skinstealer: '与可疑人影保持距离，利用地形逃离。',
+  wanderer: '保持距离，减少噪声，观察实体移动方向。',
+  sanity: '及时使用杏仁水，理智下降时避免长时间探索。',
+  steam: '观察蒸汽预警，等冷却阶段再通过，或关闭截止阀。',
+  anomaly: '不要跨越已知危险异常区域，寻找可通行路线。',
+  nightmare: '仅中等及以上难度：远距离持续注视梦魇 5 秒，不要靠近。',
+};

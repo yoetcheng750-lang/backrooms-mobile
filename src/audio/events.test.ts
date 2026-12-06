@@ -6,7 +6,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('分开触发追逐、细菌处决与归零嗡鸣，重复更新不会叠播', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1]))));
   const active: Array<{ loop: boolean; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> = [];
-  const gain = { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), cancelAndHoldAtTime: vi.fn() };
+  const gain = { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), cancelAndHoldAtTime: vi.fn(), setTargetAtTime: vi.fn() };
   const context = {
     currentTime: 0,
     decodeAudioData: vi.fn(async () => ({ duration: 1 })),
@@ -35,6 +35,8 @@ it('分开触发追逐、细菌处决与归零嗡鸣，重复更新不会叠播'
   audio.setChase(true);
   expect(active).toHaveLength(3);
   expect(active[2]?.loop).toBe(true);
+  audio.profile(1, 1, 0, true);
+  expect(gain.setTargetAtTime).toHaveBeenCalledWith(1.35, 0, 0.12);
   audio.setChase(false);
   expect(active[2]?.stop).toHaveBeenCalledOnce();
   audio.setChase(true);

@@ -3,7 +3,7 @@ import {
   achievementById, evaluateAchievements, loadUnlocked, saveUnlocked,
   type AchievementId, type AchievementSignals,
 } from './logic/achievements';
-import { BATTERIES_REQUIRED, CAUSE_LABELS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
+import { BATTERIES_REQUIRED, CAUSE_LABELS, DEATH_ADVICE, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
 import { restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
 import { createAudio } from './audio/rig';
@@ -42,6 +42,7 @@ import { canEnterHideSpot, hideTransitionPose, hideViewYaw, NICHE_EYE_HEIGHT, ty
 import { GRAB_DURATION } from './render/grab';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
+import { addExploration, anomalyDestination, BehaviourLog, createResolutionController, createScareClock, parseSeed, pocketAt, RADIO_MESSAGES, randomSeed, seededRandom, surfaceAt, type Position } from './logic/exploration';
 
 const params = new URLSearchParams(location.search);
 
@@ -120,6 +121,11 @@ interface Settings {
   sensitivity: number; // 30–200 percent
   volume: number; // 0 ~ 1
   musicVolume: number; // 0 ~ 1
+  stepVolume?: number;
+  entityVolume?: number;
+  environmentVolume?: number;
+  adaptiveResolution?: boolean;
+  vibration?: boolean;
   sharpness: ImageSharpness;
   soundDirection: boolean;
   motionBlur: number;
@@ -160,6 +166,11 @@ function loadSettings(): Settings {
       sensitivity: boundedSetting(parsed.sensitivity, fallback.sensitivity, 30, 200),
       volume: boundedSetting(parsed.volume, fallback.volume, 0, 1),
       musicVolume: boundedSetting(parsed.musicVolume, fallback.musicVolume, 0, 1),
+      stepVolume: boundedSetting(parsed.stepVolume, 1, 0, 1),
+      entityVolume: boundedSetting(parsed.entityVolume, 1, 0, 1),
+      environmentVolume: boundedSetting(parsed.environmentVolume, 1, 0, 1),
+      adaptiveResolution: parsed.adaptiveResolution !== false,
+      vibration: parsed.vibration !== false,
       sharpness: parsed.sharpness === 'sharp' || parsed.sharpness === 'standard' || parsed.sharpness === 'soft' ? parsed.sharpness : fallback.sharpness,
       soundDirection: typeof parsed.soundDirection === 'boolean' ? parsed.soundDirection : fallback.soundDirection,
       motionBlur: boundedSetting(parsed.motionBlur, .35, 0, 1),
@@ -232,6 +243,13 @@ let ambient: Ambient | null = null;
 let resetGameInput: (() => void) | null = null;
 let updateGameSensitivity: ((sensitivity: number) => void) | null = null;
 let updateGameVolume: ((volume: number) => void) | null = null;
+let updateGameMix: (() => void) | null = null;
+let entityLogText = () => "暂无实体状态变化";
+let activeSeed: number | undefined;
+function vibrate(pattern: number | number[]): void {
+  if (settings.vibration === false || document.hidden) return;
+  try { navigator.vibrate?.(pattern); } catch { /* unsupported WebView */ }
+}
 let applyGameQuality: ((quality: QualityLevel) => Promise<void>) | null = null;
 let activeQuality: QualityLevel | null = null;
 let applyGameShadows: ((value: ShadowQuality) => void) | null = null;
@@ -239,6 +257,9 @@ let applyGameSharpness: ((value: ImageSharpness) => void) | null = null;
 let deathSaveId: string | null = null;
 
 function showError(stage: string, error: unknown): void {
+
+  // 出错时必须把加载页收掉，否则它盖在菜单上面，用户看不到错误信息
+  document.getElementById('loading')?.classList.add('hidden');
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
   errorBox.textContent = error instanceof Error ? error.message : String(error);
   errorBox.classList.add('show');
@@ -249,7 +270,14 @@ function showMenuScreen(heading: string, buttonText: string, tipText: string): v
   // begin() 一进来就把菜单音乐关了（setActive(false) + halt）。
   // 如果之后场景启动失败走 showError 回菜单，没有任何地方把音乐放回来，
   // 表现为「主菜单永久静音」。这里兜一下：只要不在局内，就确保菜单曲在放。
-  if (!running) playMenuMusic();
+  // 音乐初始化失败不能影响调用方 —— showError 依赖这个函数把错误写出来。
+  if (!running) {
+    try {
+      playMenuMusic();
+    } catch (error) {
+      console.warn('菜单音乐启动失败', error);
+    }
+  }
   // 只有通关结算会重新填这块；其它入口（启动、返回菜单）先清掉，避免残留上一局成绩
   document.getElementById('runSummary')?.classList.add('hidden');
   const title = menu.querySelector('h1')!;
@@ -284,6 +312,8 @@ const hudSession: {
   props: LevelDef['props'];
   archives: ReadonlySet<string>;
   grid: MazeGrid | null;
+  radioMessages?: readonly string[];
+  mapInterference?: () => Position | undefined;
   selectSlot: (index: number) => void;
   visibleExit?: () => string | undefined;
   discardSupply?: () => boolean;
@@ -402,6 +432,21 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }
 
 
+  const expanded = addExploration(grid, level, seed);
+  grid = expanded.grid; level = expanded.level;
+  const pockets = expanded.pockets;
+  const scareRandom = seededRandom(seed ^ 0x1138a);
+  const scareClock = createScareClock(scareRandom);
+  const resolution = createResolutionController();
+  const behaviour = new BehaviourLog();
+  entityLogText = () => behaviour.text();
+  activeSeed = seed;
+  const radioMessages: string[] = Array.isArray(slot?.snapshot.radioMessages) ? slot.snapshot.radioMessages.filter(message => RADIO_MESSAGES.some(known => known === message)).slice(-16) : [];
+  let radioLeft = 18 + scareRandom() * 20;
+  const visitedCells = new Set<string>(); let previousCell = ''; let backtracking = false;
+  let hiddenPortal: string | undefined;
+  let scareLeft = 0; let scareType = ""; let interferenceLeft = 0; let stalePosition: Position | undefined;
+  let resolutionScale = 1;
   running = true;
   currentSaveId = slot?.id ?? null;
   setActiveSave(currentSaveId);
@@ -431,6 +476,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   hudSession.archives = archives;
   hudSession.props = level.props;
   hudSession.grid = activeGrid;
+  hudSession.radioMessages = radioMessages;
+  hudSession.mapInterference = () => interferenceLeft > 0 ? stalePosition : undefined;
 
   hudSession.getTorchCharge = () => torch.charge;
 
@@ -510,6 +557,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   // 正常 120，被追时上升；一分钟内被追两次会加速上升。
   // 到 190 触发「殊死一搏」：10 秒无敌 + 实体需要两次攻击。
   let heartRate = 120;
+  const heartRow = document.getElementById('heartRow')!;
+  const heartBpm = document.getElementById('heartBpm')!;
+  const heartIcon = heartRow.querySelector<SVGElement>('.hud-heart__icon')!;
+  heartBpm.textContent = '120';
+  heartRow.dataset.zone = 'normal';
+  heartIcon.style.transform = '';
   /** 最近两次被追的时间戳（世界时间） */
   const chaseStamps: number[] = [];
   let chaseMemory = false;
@@ -520,7 +573,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let heartPulseTimer = 0;
 
   function tickHeart(delta: number): void {
-    const chasingNow = entity?.mode === 'chase' || secondEntity?.mode === 'chase';
+    const chasingNow = !pocketAt(pockets, player) && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
     // 记录每一次「开始被追」
     if (chasingNow && !chaseMemory) {
       chaseStamps.push(worldAge);
@@ -533,16 +586,13 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     const rise = chasingNow ? (recent ? 26 : 12) : -7;
     heartRate = Math.max(120, Math.min(200, heartRate + rise * delta));
 
-    // 超过 150 开始有心跳声
-    if (heartRate > 150) {
-      heartPulseTimer -= delta;
-      const interval = 60 / heartRate;
-      if (heartPulseTimer <= 0) {
-        heartPulseTimer = interval;
-        heartCue?.();
-      }
-    } else {
-      heartPulseTimer = 0;
+    // 静息时也显示脉搏；超过 150 BPM 才播放与 HUD 同步的心跳声。
+    const interval = 60 / heartRate;
+    heartPulseTimer -= delta;
+    if (heartPulseTimer <= 0) {
+      heartPulseTimer += interval;
+      if (heartPulseTimer <= 0) heartPulseTimer = interval;
+      if (heartRate > 150) { heartCue?.(); if (heartRate >= 175 && dying === 0) vibrate(20); }
     }
 
     // 到 190 触发殊死一搏
@@ -555,6 +605,13 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       notify('殊死一搏 · 10 秒内不会倒下', 'good');
     }
     if (adrenalineLeft > 0) adrenalineLeft = Math.max(0, adrenalineLeft - delta);
+    const bpm = String(Math.round(heartRate));
+    if (heartBpm.textContent !== bpm) heartBpm.textContent = bpm;
+    const zone = adrenalineLeft > 0 ? 'adrenaline' : heartRate >= 190 ? 'critical' : heartRate > 150 ? 'elevated' : 'normal';
+    if (heartRow.dataset.zone !== zone) heartRow.dataset.zone = zone;
+    const phase = Math.max(0, Math.min(1, 1 - heartPulseTimer / interval));
+    const pulse = Math.max(0, 1 - Math.abs(phase - 0.12) / 0.12);
+    heartIcon.style.transform = `scale(${1 + 0.22 * pulse})`;
   }
 
   // ---- 成就信号 ----
@@ -593,6 +650,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   /** 威胁隔墙数缓存与计时（音频衰减用，0.15s 刷新） */
   let threatWalls = 2;
   let threatWallTimer = 0;
+  let lastAudioThreat: EntityState | undefined;
   const timers = new Set<number>();
   function later(action: () => void, delay: number): number {
     const timer = window.setTimeout(() => {
@@ -665,14 +723,23 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     initializedWorld.render(player, 0, 0, entity, 0);
     activeQuality = initialQuality;
   } catch (error) {
-    session.abort();
-    if (initializedWorld) initializedWorld.dispose();
-    else renderer?.dispose();
-    if (bakedLibrary) disposeBakedLibrary(bakedLibrary);
-    hudSession.grid = null;
-    achievementCue = undefined;
-    heartCue = undefined;
+    // 清理过程中的任何异常都不能盖住原始错误：这里整段包一层，
+    // 保证 showError 一定会执行，玩家至少能看到失败原因。
+    try {
+      session.abort();
+      if (initializedWorld) initializedWorld.dispose();
+      else renderer?.dispose();
+      if (bakedLibrary) disposeBakedLibrary(bakedLibrary);
+      hudSession.grid = null;
+      hudSession.radioMessages = undefined; hudSession.mapInterference = undefined;
+      activeSeed = undefined; entityLogText = () => "暂无实体状态变化";
+      achievementCue = undefined;
+      heartCue = undefined;
+    } catch (cleanupError) {
+      console.warn('清理失败', cleanupError);
+    }
     running = false;
+
     showError('场景启动失败', error);
     return;
   }
@@ -769,6 +836,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }
 
   function featureLabel(def: PropDef): string | undefined {
+    if (def.feature === 'portal' || def.feature === 'portal-red') return def.name;
+    if (def.feature === 'camp') return '检查营地并休息';
     if (def.feature === 'light') {
       const charge = circuits.get(def.id) ?? 0;
       return charge > 0 ? '关闭区域照明' : charge < 0 ? '区域电路充电中' : '启动区域照明';
@@ -839,7 +908,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       radius: def.radius,
       cooldown: 0.5,
       label: () => {
-        if (propState.get(def.id) === 'open') return null;
+        if (propState.get(def.id) === 'open' || def.id === hiddenPortal) return null;
 
         if (def.kind === 'breaker') {
           return propState.get(def.id) === 'active' ? null : '开启配电箱';
@@ -858,7 +927,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         return def.name;
       },
       onInteract: () => {
-        if (propState.get(def.id) === 'open') return false;
+        if (propState.get(def.id) === 'open' || def.id === hiddenPortal) return false;
 
         if (def.kind === 'breaker') {
           if (propState.get(def.id) === 'active') return false;
@@ -920,6 +989,32 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           return true;
         }
 
+        if (def.feature === 'portal' || def.feature === 'portal-red') {
+          const pocket = pockets.find(p => def.id === `explore-${p.id}-entry` || def.id === `explore-${p.id}-exit`);
+          if (!pocket || godMode || activeHideSpot || hideTransition || dying > 0 || cleared) return false;
+          const leaving = def.id.endsWith('-exit');
+          if (!leaving && (escape !== undefined || shutter > 0 || nightmare?.active || entity?.mode === 'chase' || secondEntity?.mode === 'chase')) {
+            notify('危险尚未解除，暂时无法穿过异常门', 'warn'); return false;
+          }
+          const destination = leaving ? pocket.entry : pocket.inside;
+          player.x = destination.x; player.z = destination.z;
+          player.vx = player.vz = player.actualSpeed = 0; player.mode = 'idle';
+          input.reset(); audio.stopFootsteps(); currentTarget = null;
+          scareLeft = 0; interferenceLeft = 0; world.setScareLight(1); world.setScareShadow();
+          if (hiddenPortal) { world.setPropVisible(hiddenPortal, true); hiddenPortal = undefined; }
+          audio.cue('door');
+          notify(leaving ? '已返回原层级' : pocket.id === 'shelter' ? '发现幸存者营地 · 注意检查安全性' : '发现隐藏子层级 · 失落隔间', 'info');
+          document.getElementById('hudLevel')!.textContent = leaving ? level.name : pocket.id === 'shelter' ? '幸存者营地' : '隐藏子层级 · 失落隔间';
+          writeCurrentSave(); return true;
+        }
+        if (def.feature === 'camp') {
+          const pocket = pocketAt(pockets, player);
+          if (!pocket || pocket.id !== 'shelter') return false;
+          setProp(def.id, 'open');
+          if (pocket.safe) { sanity = Math.min(1, sanity + .25); player.stamina = 1; player.exhausted = false; refreshSanity(); notify('短暂休息 · 理智恢复 25%，体力恢复', 'good'); }
+          else { sanity = Math.max(.01, sanity - .08); refreshSanity(); audio.cue('radio-static'); notify('这里有被翻动的痕迹。营地并不可靠，理智下降 8%。', 'warn'); }
+          writeCurrentSave(); return true;
+        }
         const performed = operateFeature(def);
         if (performed !== undefined) return performed;
         const loot = remainingLoot.get(def.id) ?? def.loot ?? [];
@@ -1128,12 +1223,14 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       player.x = snap.player.x;
       player.z = snap.player.z;
       restoredPosition = true;
+      const restoredPocket = pocketAt(pockets, player);
+      if (restoredPocket) document.getElementById('hudLevel')!.textContent = restoredPocket.id === 'shelter' ? '幸存者营地' : '隐藏子层级 · 失落隔间';
     }
     // 恢复背包与手电
     for (let i = 0; i < inventory.slots.length; i += 1) {
       const slotData = snap.inventory?.slots?.[i] ?? null;
       inventory.slots[i] = slotData && Object.hasOwn(ITEMS, slotData.id) &&
-        Number.isSafeInteger(slotData.count) && slotData.count > 0 ? { ...slotData } : null;
+        Number.isSafeInteger(slotData.count) && slotData.count > 0 ? { ...slotData, count: Math.min(slotData.count, ITEMS[slotData.id].stack) } : null;
     }
     selectSlot(inventory, snap.inventory?.selected ?? 0);
     if (snap.torch && Number.isFinite(snap.torch.charge)) {
@@ -1181,7 +1278,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     world.setPropCells('mains', cells);
     for (const prop of level.props) {
       if (prop.kind !== 'locker' && prop.kind !== 'archive') continue;
-      if (prop.feature && !['car', 'alarm-car', 'crate'].includes(prop.feature)) continue;
+      if (prop.feature && !['car', 'alarm-car', 'crate', 'camp'].includes(prop.feature)) continue;
       if (!operation && prop.loot?.some(item => item.id === 'power_cell' || item.id === 'wrench')) continue;
       if (prop.kind === 'archive' && snap.propStates?.[prop.id] === 'open') archives.add(archiveKey(prop.id));
       if (snap.propStates?.[prop.id] === 'open' || (prop.kind === 'archive' &&
@@ -1227,6 +1324,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           })),
         },
         archives: [...archives],
+        radioMessages: [...radioMessages],
         propStates: Object.fromEntries(propState),
         remainingLoot: Object.fromEntries(remainingLoot),
       },
@@ -1332,6 +1430,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
   const audio = createAudio({ volume: settings.volume });
   updateGameVolume = audio.setVolume;
+  updateGameMix = () => { audio.setMix(settings.stepVolume ?? 1, settings.entityVolume ?? 1, settings.environmentVolume ?? 1); amb.setVolume(settings.volume * (settings.environmentVolume ?? 1)); };
+  updateGameMix();
   pauseGameAudio = (paused) => {
     audio.setPaused(paused);
     if (map.id === 'level-0') {
@@ -1605,12 +1705,14 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
   function visibilityChanged(): void {
     if (document.hidden) {
+      try { navigator.vibrate?.(0); } catch { /* unsupported */ }
       sanityOverlay.hide();
       input.reset();
       flyLift = 0;
       pauseGameAudio?.(true);
       if (dying === 0 && !cleared) writeCurrentSave();
       if (raf) cancelAnimationFrame(raf);
+      hudElapsed = 0; hudFrames = 0;
       raf = 0;
     } else if (raf === 0 && sessionReady && !sig.aborted) {
       pauseGameAudio?.(currentScreen !== 'none' && currentScreen !== 'cutscene');
@@ -1641,6 +1743,11 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     resetGameInput = null;
     updateGameSensitivity = null;
     updateGameVolume = null;
+    updateGameMix = null;
+    entityLogText = () => "暂无实体状态变化";
+    activeSeed = undefined;
+    hudSession.radioMessages = undefined; hudSession.mapInterference = undefined;
+    try { navigator.vibrate?.(0); } catch { /* unsupported */ }
     applyGameQuality = null;
     // 这两个回调闭包持有这一局的 activeHideSpot / toggleCrouchOrHide，
     // 不清掉的话，从菜单改上帝模式会去操作一个已经结束的会话。
@@ -1677,8 +1784,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
   function beginDeath(cause: DeathCause): void {
     if (dying > 0 || cleared) return;
+    scareLeft = 0; world.setScareShadow(); world.setScareLight(1);
     runStats.deathCount += 1;
     dangerReason = cause;
+    vibrate([100, 60, 130]);
     dying = 0.0001;
     showScreen('cutscene');
     audio.impact(cause === 'bacteria' ? 'bacteria' : undefined);
@@ -1689,6 +1798,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     // 只保留死亡原因、存活时长与两个操作按钮。
     const reason = document.getElementById('deathReason');
     if (reason) reason.textContent = CAUSE_LABELS[dangerReason];
+    const advice = document.getElementById('deathAdvice');
+    if (advice) advice.textContent = `${DEATH_ADVICE[dangerReason]} · 本层存活 ${Math.floor(worldAge)} 秒`;
     const end = document.getElementById('deathEnd');
     if (end) end.textContent = 'End of M.E.G. Tape';
     deathSaveId = currentSaveId;
@@ -1712,6 +1823,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const parkingCars = level.props.filter(p => p.feature === 'car' || p.feature === 'alarm-car');
   let nextAlarmSound = 0;
   let nextSteamSound = 0;
+  let nextSteamVibration = 0;
   let nextGateSound = 0;
   let lastStatus = '';
   function updateOperations(dt: number, delta: number, speed: number, hiding: boolean, before: { x: number; z: number }): void {
@@ -1810,6 +1922,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       if (!hiding && !godMode && phase === 'jet' && near < GAME_CONFIG.operations.steamReach) {
         const exposure = steamExposure(source, before, player);
         if (exposure > 0) {
+          if (worldAge >= nextSteamVibration) { vibrate(65); nextSteamVibration = worldAge + .7; }
           health = Math.max(0, health - delta * exposure * diff.steamDamagePerSecond);
           if (!status) status = '高压蒸汽 · 立即离开喷射区';
         }
@@ -1852,6 +1965,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     last = now;
 
     if (currentScreen !== 'none' && currentScreen !== 'cutscene') {
+      hudElapsed = 0; hudFrames = 0;
       raf = requestAnimationFrame(loop);
       return;
     }
@@ -1927,6 +2041,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         if (hiding && player.chocolate) player.chocolate = Math.max(0, player.chocolate - dt);
         // 成就：累计水平位移
         signals.travelled += Math.hypot(player.x - before.x, player.z - before.z);
+        const inPocket = pocketAt(pockets, player);
         tickHeart(dt);
         tickAchievements(dt);
 
@@ -1958,10 +2073,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         const lights = world.getAudioLights(player.x, player.z);
         const delta = dt;
         const lit = world.isNightmareLit(player.x, player.z, player, yaw, pitch);
-        sanity = stepSanity(sanity, delta, diff.sanityDrain);
+        sanity = stepSanity(sanity, delta, inPocket?.safe ? diff.sanityDrain * .25 : diff.sanityDrain);
         // 被实体追逐时理智急速下降：每秒 6%。
         // 用上一帧的实体状态判断（此时本帧的 stepEntity 还没跑），差一帧无所谓。
-        const chasedNow = !godMode && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
+        const chasedNow = !inPocket && !godMode && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
         if (chasedNow) {
           sanity = Math.max(0, sanity - delta * GAME_CONFIG.chaseSanityDrainPerSecond);
         }
@@ -1980,7 +2095,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         if (spot) { lastHideExit = { x: spot.entryX, z: spot.entryZ }; lastHideUntil = worldAge + 22; }
         const protectedExit = worldAge <= lastHideUntil ? lastHideExit : undefined;
         const observer = lastHideExit && hiding ? lastHideExit : player;
-        if (!sanityLost) {
+        if (!sanityLost && !inPocket) {
           entity = encounter.advance(delta, observer, yaw, protectedExit);
           secondEntity = secondEncounter?.advance(delta, observer, yaw, protectedExit);
           if (entity || secondEntity) canvas.dataset.encounter = 'active';
@@ -1989,8 +2104,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         updateOperations(dt, delta, speed, concealed, before);
         // 每帧执行：实体最多两个，直接顺序处理，避免 filter/map/some 产生临时数组和闭包。
         const sanityLostNow = sanityLost;
-        const passOne = sanityLostNow ? undefined : entity;
-        const passTwo = sanityLostNow ? undefined : secondEntity;
+        const passOne = sanityLostNow || inPocket ? undefined : entity;
+        const passTwo = sanityLostNow || inPocket ? undefined : secondEntity;
         // 用 nightmare 自身记录的 active 状态（本帧的 advance 还没跑）
         const nightmareOnStage = !!nightmare?.active;
         for (const active of [passOne, passTwo]) {
@@ -2009,6 +2124,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
             interactionSounds, concealed, concealed ? lastHideExit : undefined, player.flyY ?? 0, crouching);
           // 上帝模式：抓取判定整条跳过。否则站在地面上开上帝模式照样被抓死
           // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
+          behaviour.observe(active === secondEntity ? `${active.kind}-2` : active.kind, active.mode, worldAge, Math.hypot(active.x - player.x, active.z - player.z));
           if (active.mode === 'chase') signals.chasedByEntity = true;
           if (event.grabbed && !nightmareOnStage && !cleared && !godMode && adrenalineLeft > 0) {
             // 殊死一搏：这一下不算死，把实体推开并给一次重击反馈
@@ -2023,6 +2139,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
             active.pathIndex = 0;
             adrenalineLeft = Math.max(0, adrenalineLeft - 5);
             hitFlash = 1;
+            vibrate([70, 30, 45]);
             notify('硬扛了一下 · 再来一次就撑不住了', 'warn');
             continue;
           }
@@ -2036,25 +2153,35 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         let visibleEntity: EntityState | undefined;
         let nearestSq = Infinity;
         let chaseMix = 0;
+        let chasingEntity: EntityState | undefined;
+        let chasingSq = Infinity;
+        let bacteriaChase = false;
         for (const active of [passOne, passTwo]) {
           if (!active) continue;
           const dx = active.x - player.x;
           const dz = active.z - player.z;
           const distanceSq = dx * dx + dz * dz;
           if (distanceSq < nearestSq) { nearestSq = distanceSq; visibleEntity = active; }
-          if (active.mode === 'chase') chaseMix = 1;
+          if (active.mode === 'chase') {
+            chaseMix = 1;
+            if (active.kind === 'bacteria') bacteriaChase = true;
+            if (distanceSq < chasingSq) { chasingSq = distanceSq; chasingEntity = active; }
+          }
           else if (chaseMix < 1 && active.mode === 'search') {
             chaseMix = Math.max(chaseMix, 1 - (active.searchTime ?? 0) / 9);
           }
         }
         interactionSounds.length = 0;
         const dist = visibleEntity ? Math.sqrt(nearestSq) : Infinity;
-        // threatWalls：隔墙数缓存，0.15 秒刷新一次
+        const audioThreat = chasingEntity ?? visibleEntity;
+        const audioDist = chasingEntity ? Math.sqrt(chasingSq) : dist;
+        // threatWalls：隔墙数缓存，0.15 秒刷新一次；更换目标立即刷新。
         threatWallTimer -= dt;
-        if (threatWallTimer <= 0 || !visibleEntity) {
+        if (threatWallTimer <= 0 || audioThreat !== lastAudioThreat) {
+          lastAudioThreat = audioThreat;
           threatWallTimer = 0.15;
-          threatWalls = visibleEntity && dist <= 40
-            ? countWalls(activeGrid, player.x, player.z, visibleEntity.x, visibleEntity.z)
+          threatWalls = audioThreat && audioDist <= 40
+            ? countWalls(activeGrid, player.x, player.z, audioThreat.x, audioThreat.z)
             : 2;
         }
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
@@ -2119,11 +2246,11 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         // 整段时间都刷不出来，Level 2 几乎见不到它。
         // 互斥规则：实体正在追你的时候不刷梦魇（用上一帧的实体状态判断）
         const entityChasing = entity?.mode === 'chase' || secondEntity?.mode === 'chase';
-        const canInteractNightmare = !sanityLost && !hiding && !godMode && dying === 0 && !cleared;
+        const canInteractNightmare = !inPocket && !sanityLost && !hiding && !godMode && dying === 0 && !cleared;
         const canSpawnNightmare = canInteractNightmare && !entityChasing;
         const apparition = nightmare?.advance(delta, { x: player.x, z: player.z, yaw, pitch, eyeY: EYE_HEIGHT },
           canSpawnNightmare, canInteractNightmare, isNightmareLit);
-        const presence = apparition?.presence;
+        const presence = inPocket ? undefined : apparition?.presence;
         if (apparition?.spawned) {
           audio.cue('dream', { x: presence?.x ?? player.x, z: presence?.z ?? player.z });
         }
@@ -2131,37 +2258,87 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           ? `梦魇 · 注视 ${Math.floor(presence.gazeSeconds)}/${NIGHTMARE_GAZE_SECONDS} 秒 · 别靠近` : '';
         world.setNightmare(presence);
         if (apparition?.banished) signals.banishedNightmare = true;
-        if (apparition?.killed) beginDeath('nightmare');
+        if (!inPocket && apparition?.killed) beginDeath('nightmare');
         hitFlash = Math.max(0, hitFlash - dt * 1.6);
         // 殊死一搏期间画面边缘泛红；被硬扛那一下更强
         world.setHeat?.(Math.max(adrenalineLeft > 0 ? 0.32 : 0, hitFlash));
         canvas.style.filter = zeroElapsed > 0 ? `brightness(${Math.max(.17, 1 - zeroElapsed / SANITY_COUNTDOWN * .83)})` : '';
+        // Optional scares use gameplay time and never spawn an attacking entity.
+        interferenceLeft = Math.max(0, interferenceLeft - dt);
+        if (interferenceLeft <= 0 && hiddenPortal) { world.setPropVisible(hiddenPortal, true); hiddenPortal = undefined; }
+        const cell = `${Math.floor(player.x / CELL_SIZE_METERS)},${Math.floor(player.z / CELL_SIZE_METERS)}`;
+        if (!godMode && cell !== previousCell) { backtracking = visitedCells.has(cell); visitedCells.add(cell); previousCell = cell; }
+        if (!inPocket && !sanityLost && !cleared && dying === 0 && !entityChasing && !nightmare?.active && escape === undefined) {
+          radioLeft -= dt;
+          if (radioLeft <= 0) {
+            radioLeft = 40 + scareRandom() * 35;
+            radioMessages.push(RADIO_MESSAGES[Math.floor(scareRandom() * RADIO_MESSAGES.length)]!);
+            if (radioMessages.length > 16) radioMessages.shift();
+            audio.cue('radio-static'); if (!entityChasing && !nightmare?.active && escape === undefined) notify('无线电收到未知频率信号', 'info');
+          }
+        }
+        scareLeft = Math.max(0, scareLeft - dt);
+        const eligible = !inPocket && !entityChasing && !nightmare?.active && !hiding && !godMode && !sanityLost && !powered && dying === 0 && !cleared && escape === undefined && !valveWork;
+        if (!eligible) scareLeft = 0;
+        const scare = scareClock.advance(dt, eligible && scareLeft === 0);
+        if (scare) {
+          scareType = scare;
+          if (scare === 'radio') {
+            radioMessages.push(RADIO_MESSAGES[Math.floor(scareRandom() * RADIO_MESSAGES.length)]!);
+            if (radioMessages.length > 16) radioMessages.shift();
+            audio.cue('radio-static'); notify('无线电收到未知频率信号', 'info');
+          } else if (scare === 'footsteps') {
+            audio.cue('phantom-step', { x: player.x - Math.cos(yaw) * 4, z: player.z - Math.sin(yaw) * 4 });
+          } else if (scare === 'blackout') { scareLeft = 2.2; audio.cue('radio-static'); }
+          else if (scare === 'shadow') {
+            const x = player.x + Math.cos(yaw) * 7, z = player.z + Math.sin(yaw) * 7;
+            if (isWalkable(activeGrid, Math.floor(x / CELL_SIZE_METERS), Math.floor(z / CELL_SIZE_METERS)) && countWalls(activeGrid, player.x, player.z, x, z) === 0) {
+              world.setScareShadow({ x, z }); scareLeft = .7;
+            } else audio.cue('phantom-step', { x, z });
+          } else if (scare === 'shift') {
+            const dest = anomalyDestination(activeGrid, player, level.props, scareRandom);
+            const distant = (e: EntityState | undefined) => !e || Math.hypot(e.x - player.x, e.z - player.z) > 22;
+            if (dest && backtracking && distant(entity) && distant(secondEntity)) {
+              stalePosition = { x: player.x, z: player.z }; interferenceLeft = 9;
+              player.x = dest.x; player.z = dest.z; player.vx = player.vz = player.actualSpeed = speed = 0; player.mode = 'idle';
+              currentTarget = null; registry.update(activeGrid, player.x, player.z, yaw, 0); audio.stopFootsteps();
+              scareLeft = .6; audio.cue('radio-static'); notify('空间信号失真 · 地图暂时不可信', 'warn');
+              const nearbyPortal = pockets.find(p => Math.hypot(p.entry.x - player.x, p.entry.z - player.z) < 15);
+              if (nearbyPortal) { hiddenPortal = `explore-${nearbyPortal.id}-entry`; world.setPropVisible(hiddenPortal, false); }
+            } else { scareLeft = .8; scareType = 'blackout'; audio.cue('radio-static'); }
+          }
+        }
+        world.setScareLight(scareLeft > 0 && (scareType === 'blackout' || scareType === 'shift') ? .15 + .45 * Math.abs(Math.sin(scareLeft * 12)) : 1);
+        if (scareLeft <= 0 || scareType !== 'shadow') world.setScareShadow();
         world.setSubject(undefined);
         world.setMotionBlur(settings.motionBlur);
         world.setSecondary(visibleEntity === passOne ? passTwo : passOne);
         world.render(player, yaw, pitch, visibleEntity, dt, 0, hideBlend);
         sanityOverlay.render(sanity, dt, zeroElapsed / SANITY_COUNTDOWN);
         // 被追逐时把环境蜂鸣压到 50%，避免和嘶吼、心跳抢注意力
-        const beingChased = entity?.mode === 'chase' || secondEntity?.mode === 'chase';
+        const beingChased = !inPocket && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
         amb.setDucked(beingChased || sanityLost);
         audio.update(dt, {
           speed: speed,
           stress,
-          mode: visibleEntity?.mode ?? 'dormant',
+          mode: audioThreat?.mode ?? 'dormant',
           sanityLost,
           sanity,
           chaseMix,
+          bacteriaChase,
           powered,
           movement: player.mode,
+          surface: surfaceAt(map.style, player.x, player.z),
           exhausted: player.exhausted,
           hidden: hiding,
           listener: { x: player.x, y: 1.62 + hideBlend * (NICHE_EYE_HEIGHT - 1.62), z: player.z, yaw, pitch },
           lights,
-          threat: visibleEntity ? {
-            distance: dist,
-            x: visibleEntity.x, y: 1.22, z: visibleEntity.z,
-            behind: Math.cos(Math.atan2(visibleEntity.z - player.z, visibleEntity.x - player.x) - yaw) < 0,
-            pan: Math.sin(Math.atan2(visibleEntity.z - player.z, visibleEntity.x - player.x) - yaw),
+          threat: audioThreat ? {
+            kind: audioThreat.kind,
+            distance: audioDist,
+            x: audioThreat.x, y: 1.22, z: audioThreat.z,
+            behind: Math.cos(Math.atan2(audioThreat.z - player.z, audioThreat.x - player.x) - yaw) < 0,
+            pan: Math.sin(Math.atan2(audioThreat.z - player.z, audioThreat.x - player.x) - yaw),
             // 隔墙数只用于音频衰减，不需要帧级精度；每 0.15 秒重算一次
             walls: threatWalls,
           } : undefined,
@@ -2172,6 +2349,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         if (hudElapsed >= 0.4) {
           fpsSample = hudFrames / hudElapsed;
           frameTimeMs = 1000 / Math.max(1, fpsSample);
+          const nextScale = resolution.sample(fpsSample, settings.fpsCap, hudElapsed, settings.adaptiveResolution !== false);
+          if (nextScale !== resolutionScale) { resolutionScale = nextScale; world.setResolutionScale(nextScale); updatePerformanceLabel(); }
           hudFps.textContent = `${fpsSample.toFixed(0)} fps`;
           // 没刷新时显示「还有多久会出现」，刷新后显示实体自己的出生保护
           const graceLeft = Math.ceil(encounter.graceLeft);
@@ -2208,6 +2387,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   // 避免「秒进」的突兀感，也让首帧的烘焙/上传有时间完成。
   await warmUpScene(sig);
   if (sig.aborted) return;
+  if (!running) return;
   sessionReady = true;
   showScreen('none');
   resize();
@@ -2451,7 +2631,7 @@ function setHudPopovers(open: 'tools' | 'modes' | null): void {
   document.getElementById('btnHudMode')?.setAttribute('aria-expanded', String(open === 'modes'));
 }
 
-type HudPanel = 'bag' | 'map' | 'archive';
+type HudPanel = 'bag' | 'map' | 'archive' | 'radio';
 
 function openHudPanel(kind: HudPanel): void {
   const title = document.getElementById('hudPanelTitle')!;
@@ -2459,7 +2639,7 @@ function openHudPanel(kind: HudPanel): void {
   const { inventory, player, props, grid, archives } = hudSession;
   if (!grid || !running) return;
 
-  title.textContent = { bag: '背包', map: '附近地图', archive: '调查档案' }[kind];
+  title.textContent = { bag: '背包', map: '附近地图', archive: '调查档案', radio: '无线电' }[kind];
   if (kind === 'bag') {
     // 分格布局：每格一个方块，左上角是序号，中间是物品简写，右下角是数量。
     // 格子按物品类型着色，一眼能分出补给 / 工具 / 任务品。
@@ -2502,10 +2682,13 @@ function openHudPanel(kind: HudPanel): void {
       </aside>
     </div><footer class="bag-footer"><span>手电电量 ${Math.round(hudSession.getTorchCharge() * 100)}%</span>${itemAction}${selected && !['power_cell', 'wrench', 'archive'].includes(selected) ?
       '<button type="button" class="ui-btn" data-discard-supply>丢弃整格</button>' : ''}</footer>`;
+  } else if (kind === 'radio') {
+    body.innerHTML = '<p class="ui-row__note">接收未知频率信号。来讯可能是伪造的，切勿盲从。</p>' + (hudSession.radioMessages?.length ? [...hudSession.radioMessages].reverse().map(message => `<article class="archive-entry"><p>${escapeHtml(message)}</p></article>`).join('') : '<p>等待信号……</p>');
   } else if (kind === 'map') {
     const radius = 10;
-    const cellX = Math.floor(player.x / CELL_SIZE_METERS);
-    const cellY = Math.floor(player.z / CELL_SIZE_METERS);
+    const stale = hudSession.mapInterference?.();
+    const cellX = Math.floor((stale?.x ?? player.x) / CELL_SIZE_METERS);
+    const cellY = Math.floor((stale?.z ?? player.z) / CELL_SIZE_METERS);
     const propCells = new Map<string, string>();
     for (const prop of props) {
       if (prop.kind === 'exit' && prop.id !== hudSession.visibleExit?.()) continue;
@@ -2522,12 +2705,14 @@ function openHudPanel(kind: HudPanel): void {
         cells.push(`<i class="${cls.join(' ')}"></i>`);
       }
     }
-    body.innerHTML = `<div class="map-grid" role="img" aria-label="玩家周围的 21 × 21 格地图" style="grid-template-columns:repeat(${radius * 2 + 1},1fr)">${cells.join('')}</div><div class="map-legend"><span><i class="objective-breaker"></i>配电箱</span><span><i class="objective-mains"></i>总闸</span><span><i class="objective-exit"></i>出口</span></div>`;
+    body.innerHTML = `${stale ? '<p class="ui-row__note">信号异常 · 最后一次定位（非实时）</p>' : ''}<p class="ui-row__note">地图种子：${activeSeed ?? "—"}</p><div class="map-grid" role="img" aria-label="玩家周围的 21 × 21 格地图" style="grid-template-columns:repeat(${radius * 2 + 1},1fr)">${cells.join('')}</div><div class="map-legend"><span><i class="objective-breaker"></i>配电箱</span><span><i class="objective-mains"></i>总闸</span><span><i class="objective-exit"></i>出口</span></div>`;
   } else {
     const recovered = props.filter((prop) => prop.kind === 'archive' &&
       (archives.has(`${level.id}:${prop.id}`) || (level.id === 'level-0' && archives.has(prop.id))));
     const notes: Record<string, string> = {
       'archive-1': '走廊里有两个配电箱。指示灯都亮起来以后，再去找总闸。',
+      'explore-shelter-note': '营地的补给有限。并不是所有无编号的门后都安全。',
+      'explore-sublevel-note': '隔间与原层级不连通。通过来时的门才能返回。',
       'archive-2': '它会循声靠近。听见脚步逼近时，停下奔跑，找掩护并蹲下。',
     };
     body.innerHTML = `<article class="archive-entry"><h3>实体 · Bacteria</h3>
@@ -2576,7 +2761,7 @@ function bindHudControls(): void {
     else if (button.id === 'btnSettings') showScreen('settings');
     else {
       const panel = button.dataset.panel;
-      if (panel === 'bag' || panel === 'map' || panel === 'archive') openHudPanel(panel);
+      if (panel === 'bag' || panel === 'map' || panel === 'archive' || panel === 'radio') openHudPanel(panel);
     }
   });
 
@@ -2844,6 +3029,15 @@ function openSaveForm(editId: string | null): void {
   const note = document.getElementById('saveNote') as HTMLInputElement | null;
   if (note) note.value = slot?.note ?? '';
 
+  // 种子输入框在新版面板里可能不存在；缺了就跳过，
+  // 否则 null.value 会抛错，把 showScreen('saveForm') 一起中断，表单打不开。
+  const seedInput = document.getElementById('saveSeed') as HTMLInputElement | null;
+  if (seedInput) {
+    seedInput.value = String(slot?.snapshot.seed ?? randomSeed());
+    seedInput.disabled = !!slot;
+  }
+  const randomSeedBtn = document.getElementById('btnRandomSeed') as HTMLButtonElement | null;
+  if (randomSeedBtn) randomSeedBtn.disabled = !!slot;
   const level = slot?.snapshot.levelId ?? 'level-0';
   pendingLevelId = level;
   renderLevelCards('formLevels', level, !slot);
@@ -2954,12 +3148,16 @@ function ensureSfx(): Sfx {
 }
 
 function ensureAmbient(): Ambient {
-  if (!ambient) ambient = createAmbient(settings.volume);
+  if (!ambient) ambient = createAmbient(settings.volume * (settings.environmentVolume ?? 1));
   return ambient;
 }
 
 /** 给菜单和设置里的可点元素挂上点击/悬停音效 */
 function bindSaveScreens(): void {
+  document.getElementById('btnRandomSeed')?.addEventListener('click', () => {
+    const field = document.getElementById('saveSeed') as HTMLInputElement | null;
+    if (field) field.value = String(randomSeed());
+  });
   // 统一的「返回 / 取消 / ✕」
   document.querySelectorAll('[data-overlay-close]').forEach((button) => {
     button.addEventListener('click', (event) => {
@@ -3041,7 +3239,10 @@ function bindSaveScreens(): void {
       return;
     }
 
-    const seed = (Date.now() ^ (Math.random() * 0x7fffffff)) >>> 0;
+    // 种子输入框可能不存在，缺了就用随机种子
+    const seedField = document.getElementById('saveSeed') as HTMLInputElement | null;
+    const seed = parseSeed(seedField ? seedField.value : String(randomSeed()));
+    if (seed === undefined) { if (hint) hint.textContent = '请输入 0–4294967295 之间的整数种子'; return; }
     const slot = createSave({
       name,
       note,
@@ -3144,7 +3345,7 @@ function refreshDebugReadout(): void {
     `烘焙      ${lastBakeMs}ms\n` +
     `HUD 模式  ${hudMode}\n` +
     `实体      ${entityDebugText}\n` +
-    `—— 最近错误 ——\n${formatErrors(5)}`;
+    `地图种子  ${activeSeed ?? "—"}\n—— 实体状态日志 ——\n${entityLogText()}\n—— 最近错误 ——\n${formatErrors(5)}`;
 }
 
 function updatePerformanceLabel(): void {
@@ -3201,7 +3402,8 @@ function syncSettingsUi(): void {
     button.classList.toggle('active', Number(button.dataset.fps) === settings.fpsCap);
   });
 
-  (document.getElementById('motionBlur') as HTMLSelectElement).value = String(settings.motionBlur);
+  const blurSelect = document.getElementById('motionBlur') as HTMLSelectElement | null;
+  if (blurSelect) blurSelect.value = String(settings.motionBlur);
   const sensitivity = document.getElementById('sensitivity') as HTMLInputElement | null;
   const volumeInput = document.getElementById('volume') as HTMLInputElement | null;
   const musicInput = document.getElementById('musicVolume') as HTMLInputElement | null;
@@ -3212,6 +3414,21 @@ function syncSettingsUi(): void {
     button.setAttribute('aria-pressed', String(selected));
   });
   if (directionToggle) directionToggle.checked = settings.soundDirection;
+  // 这些控件在新版面板里可能不存在；缺了就跳过，
+  // 之前直接访问 .value / .checked 会抛 TypeError，把 bindSettings 整个中断，
+  // 连带后面的分类切换都绑不上。
+  for (const key of ['stepVolume', 'entityVolume', 'environmentVolume'] as const) {
+    const input = document.getElementById(key) as HTMLInputElement | null;
+    if (!input) continue;
+    const value = Math.round((settings[key] ?? 1) * 100);
+    input.value = String(value);
+    const label = document.getElementById(`${key}Value`);
+    if (label) label.textContent = `${value}%`;
+  }
+  const adaptive = document.getElementById('adaptiveResolution') as HTMLInputElement | null;
+  if (adaptive) adaptive.checked = settings.adaptiveResolution !== false;
+  const vibration = document.getElementById('vibration') as HTMLInputElement | null;
+  if (vibration) vibration.checked = settings.vibration !== false;
 
   if (sensitivity) sensitivity.value = String(Math.round(settings.sensitivity));
   if (volumeInput) volumeInput.value = String(Math.round(settings.volume * 100));
@@ -3242,6 +3459,19 @@ function bindSettings(): void {
 
   syncSettingsUi();
 
+  for (const key of ['stepVolume', 'entityVolume', 'environmentVolume'] as const) {
+    // 这三个输入框在 HTML 里可能不存在（不同版本的面板会增减控件）。
+    // 之前直接 input.addEventListener，元素缺失时抛 TypeError，把后面所有
+    // 绑定（包括下面的分类切换）全部中断 —— 表现就是设置里的 tab 点不动。
+    const input = document.getElementById(key) as HTMLInputElement | null;
+    if (!input) continue;
+    input.addEventListener('input', () => { settings[key] = boundedSetting(Number(input.value) / 100, 1, 0, 1); updateGameMix?.(); syncSettingsUi(); markSettingsChanged(); });
+  }
+  for (const key of ['adaptiveResolution', 'vibration'] as const) {
+    const input = document.getElementById(key) as HTMLInputElement | null;
+    if (!input) continue;
+    input.addEventListener('change', () => { settings[key] = input.checked; if (key === 'vibration' && !input.checked) { try { navigator.vibrate?.(0); } catch { /* unsupported */ } } markSettingsChanged(); });
+  }
   // 分类切换
   document.getElementById('settingsNav')?.addEventListener('click', (event) => {
     const tab = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-tab]');
@@ -3310,7 +3540,7 @@ function bindSettings(): void {
     settings.volume = (Number(volumeInput.value) || 0) / 100;
     updateGameVolume?.(settings.volume);
     sfx?.setVolume(settings.volume);
-    ambient?.setVolume(settings.volume);
+    ambient?.setVolume(settings.volume * (settings.environmentVolume ?? 1));
     syncSettingsUi();
     markSettingsChanged();
   });
@@ -3486,6 +3716,9 @@ function bindSettings(): void {
     settings.sensitivity = 100;
     settings.volume = 0.85;
     settings.musicVolume = 1;
+    settings.stepVolume = settings.entityVolume = settings.environmentVolume = 1;
+    settings.adaptiveResolution = settings.vibration = true;
+    updateGameMix?.();
     settings.fpsCap = 120;
     settings.sharpness = 'soft';
     settings.soundDirection = false;
@@ -3497,7 +3730,7 @@ function bindSettings(): void {
     updateGameSensitivity?.(settings.sensitivity / 100);
     updateGameVolume?.(settings.volume);
     sfx?.setVolume(settings.volume);
-    ambient?.setVolume(settings.volume);
+    ambient?.setVolume(settings.volume * (settings.environmentVolume ?? 1));
     music?.setVolume(settings.musicVolume);
     levelMusic?.setVolume(settings.musicVolume);
     syncSettingsUi();
@@ -3641,6 +3874,8 @@ try {
   void playStartupThenMenu();
 } catch (error) {
   showError('地图生成失败', error);
+  // 初始化失败也要把启动覆盖层收掉，否则它盖在最上面，用户点不动任何东西
+  void playStartupThenMenu();
 }
 
 /**
@@ -3650,22 +3885,32 @@ try {
 async function playStartupThenMenu(): Promise<void> {
   const layer = document.getElementById('startup');
   const video = document.getElementById('startupVideo') as HTMLVideoElement | null;
+  let done = false;
   const finish = (): void => {
-    if (!layer) return;
-    layer.classList.add('is-out');
-    window.setTimeout(() => layer.classList.add('hidden'), 460);
+    if (done) return;
+    done = true;
+    window.clearTimeout(watchdog);
+    layer?.removeEventListener('pointerdown', finish);
+    if (layer) {
+      layer.classList.add('is-out');
+      window.setTimeout(() => {
+        layer.classList.add('hidden');
+        // 彻底从布局里移除，避免残留节点拦截指针
+        layer.remove();
+      }, 460);
+    }
     playMenuMusic();
   };
   if (!layer || !video) {
     playMenuMusic();
     return;
   }
-  try {
-    await video.play();
-    video.addEventListener('ended', finish, { once: true });
-  } catch {
-    // 自动播放被拦或解码失败：跳过过渡，直接进菜单放歌
-    layer.classList.add('hidden');
-    playMenuMusic();
-  }
+  // 兜底：视频加载失败、解码不了、或者被策略挂起时，最多等 4 秒就放行。
+  // 没有这个看门狗，覆盖层会一直盖在界面上，用户点不动任何东西。
+  const watchdog = window.setTimeout(finish, 4000);
+  // 点任意位置也能跳过
+  layer.addEventListener('pointerdown', finish, { once: true });
+  video.addEventListener('ended', finish, { once: true });
+  video.addEventListener('error', finish, { once: true });
+  void video.play().catch(finish);
 }

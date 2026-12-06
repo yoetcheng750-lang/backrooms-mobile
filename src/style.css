@@ -1290,6 +1290,60 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 12px; letter-spacing: 2px; color: var(--text);
   text-shadow: 0 1px 5px rgba(0,0,0,.9);
 }
+/* 心率：常驻在关卡名下方 */
+.hud-heart {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(0, 0, 0, .34);
+  color: rgba(243, 234, 216, .62);
+  font-size: 11px;
+  letter-spacing: .04em;
+}
+
+.hud-heart__icon {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+  transform-origin: center;
+}
+
+.hud-heart b {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f3ead8;
+}
+
+.hud-heart[data-zone="warn"] {
+  border-color: rgba(232, 193, 105, .45);
+  color: #e8c169;
+}
+
+.hud-heart[data-zone="warn"] b { color: #ffd88a; }
+
+.hud-heart[data-zone="danger"] {
+  border-color: rgba(224, 121, 107, .55);
+  color: #e0796b;
+}
+
+.hud-heart[data-zone="danger"] b { color: #ff9b8a; }
+
+/* 危险区让心形跟着心跳脉动 */
+.hud-heart[data-zone="danger"] .hud-heart__icon {
+  animation: heart-beat .5s ease-in-out infinite;
+}
+
+@keyframes heart-beat {
+  0%, 100% { transform: scale(1); }
+  18%      { transform: scale(1.32); }
+  36%      { transform: scale(1); }
+}
+
 .hud-statrow {
   display: flex; align-items: center; gap: 7px;
   font-size: 11px; color: var(--text-sub);

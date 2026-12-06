@@ -349,6 +349,11 @@
       <!-- 左上：层级与状态 -->
       <div class="hud-status">
         <div class="hud-level" id="hudLevel">LEVEL 0 · 大厅</div>
+        <!-- 心率：关卡名下常驻，被追时上升 -->
+        <div class="hud-heart" id="heartRow" data-zone="normal" aria-live="off">
+          <svg class="hud-heart__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-4.6-7-10a4 4 0 017-2.6A4 4 0 0119 11c0 5.4-7 10-7 10z"/></svg>
+          <b id="heartBpm">120</b><span>BPM</span>
+        </div>
         <!-- 体力条只在冲刺/力竭时短暂出现，平时不占视野 -->
         <div class="hud-statrow hud-statrow--flare" id="staminaRow">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M13 3l-1 8h5l-6 10 1-8H7z"/></svg>

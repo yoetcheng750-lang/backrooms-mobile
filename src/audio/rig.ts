@@ -1,3 +1,4 @@
+import type { Surface } from '../logic/exploration';
 import type { MoveMode } from '../logic/player';
 import { createEventAudio } from './events';
 import type { EntityKind } from '../logic/entity';
@@ -17,7 +18,7 @@ export type AudioCue =
   /** 成就解锁：两声上扬的清脆电子音，模仿 Steam 成就提示 */
   | 'achievement'
   /** 心跳：一记闷响的「咚」 */
-  | 'heart';
+  | 'heart' | 'phantom-step' | 'radio-static';
 
 export interface AudioLampSource {
   readonly x: number;
@@ -54,12 +55,15 @@ export interface AudioState {
   sanityLost?: boolean;
   sanity?: number;
   chaseMix?: number;
+  bacteriaChase?: boolean;
+  surface?: Surface;
 }
 
 export interface AudioRig {
   readonly running: boolean;
   start(): Promise<void>;
   setVolume(value: number): void;
+  setMix(steps: number, entities: number, environment: number): void;
   setPaused(value: boolean): void;
   stopFootsteps(): void;
   cue(name: AudioCue, point?: { x: number; z: number }): void;
@@ -79,6 +83,9 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
   let normalMix: GainNode | null = null;
+  let footstepMix: GainNode | null = null;
+  let dangerMix: GainNode | null = null;
+  let stepVolume = 1, entityVolume = 1, environmentVolume = 1;
   let events: ReturnType<typeof createEventAudio> | null = null;
   let sanityLost = false;
   let hum: ReturnType<typeof startHum> | null = null;
@@ -90,7 +97,6 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
 
   let footsteps: ReturnType<typeof createFootsteps> | null = null;
   let danger: ReturnType<typeof createDangerAudio> | null = null;
-  let beatTimer = 0;
   let metalTimer = 12;
   let previousLampOutput = 1;
   let lastLampKey = '';
@@ -351,6 +357,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     gain.connect(out);
     osc.start(at);
     osc.stop(at + 0.3);
+    osc.onended = () => { osc.disconnect(); gain.disconnect(); };
   }
 
   return {
@@ -389,10 +396,17 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         limiter.release.value = 0.12;
         master.connect(limiter).connect(context.destination);
         normalMix = context.createGain();
+        normalMix.gain.value = environmentVolume;
         normalMix.connect(master);
-        events = createEventAudio(context, master);
-        footsteps = createFootsteps(context, normalMix, noise);
-        danger = createDangerAudio(context, normalMix, noise);
+        footstepMix = context.createGain();
+        footstepMix.gain.value = stepVolume * (sanityLost ? 0.65 : 1);
+        footstepMix.connect(master);
+        footsteps = createFootsteps(context, footstepMix, noise);
+        dangerMix = context.createGain();
+        dangerMix.gain.value = entityVolume;
+        dangerMix.connect(master);
+        events = createEventAudio(context, master, dangerMix);
+        danger = createDangerAudio(context, dangerMix, noise);
         hum = startHum(context, normalMix);
         startLayers(context, normalMix);
         // 进场提示音：一声低沉闷响，确认真的出声了
@@ -407,6 +421,13 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       if (master && ctx && !paused) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.035);
     },
 
+    setMix(steps, entities, environment) {
+      stepVolume = steps; entityVolume = entities; environmentVolume = environment;
+      if (!ctx) return;
+      footstepMix?.gain.setTargetAtTime(stepVolume * (sanityLost ? .65 : 1), ctx.currentTime, .035);
+      dangerMix?.gain.setTargetAtTime(entityVolume * (sanityLost ? .16 : 1), ctx.currentTime, .035);
+      normalMix?.gain.setTargetAtTime(environmentVolume * (sanityLost ? .16 : 1), ctx.currentTime, .035);
+    },
     setPaused(value) {
       paused = value;
       if (value) {
@@ -416,8 +437,9 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         events?.setChase(false);
       }
       const context = ctx;
-      if (!context || !master || disposed) return;
-      master.gain.setTargetAtTime(value ? 0 : volume, context.currentTime, 0.025);
+      if (disposed) return;
+      if (context && master) master.gain.setTargetAtTime(value ? 0 : volume, context.currentTime, 0.025);
+      if (!value) void this.start().catch(() => {});
     },
 
     stopFootsteps() { footsteps?.reset(); },
@@ -427,6 +449,12 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       const now = ctx.currentTime;
       const position = point ? { ...point, y: 1.1 } : undefined;
       switch (name) {
+        case 'phantom-step':
+          noiseBurst(ctx, normalMix, .18, 560, 1.4, .25, 'bandpass', 0, position);
+          break;
+        case 'radio-static':
+          noiseBurst(ctx, normalMix, .64, 1850, .8, .16, 'bandpass');
+          break;
         case 'pipe':
           thump(ctx, normalMix, now, .48);
           for (let index = 0; index < 3; index += 1) {
@@ -498,8 +526,8 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           break;
         case 'heart': {
           // 单次心跳：低频闷响 + 极短的气流尾
-          thump(ctx, normalMix, now, 0.34);
-          noiseBurst(ctx, normalMix, 0.14, 120, 1.6, 0.045, 'lowpass');
+          thump(ctx, master ?? normalMix, now, 0.34);
+          noiseBurst(ctx, master ?? normalMix, 0.14, 120, 1.6, 0.045, 'lowpass');
           break;
         }
         case 'achievement': {
@@ -603,14 +631,16 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       const lost = !!state.sanityLost;
       if (lost !== sanityLost) {
         sanityLost = lost;
-        normalMix.gain.setTargetAtTime(lost ? 0.16 : 1, ctx.currentTime, 0.11);
+        normalMix.gain.setTargetAtTime(environmentVolume * (lost ? 0.16 : 1), ctx.currentTime, 0.11);
+        dangerMix?.gain.setTargetAtTime(entityVolume * (lost ? .16 : 1), ctx.currentTime, .11);
+        footstepMix?.gain.setTargetAtTime(stepVolume * (lost ? 0.65 : 1), ctx.currentTime, 0.11);
         if (lost) danger?.reset();
       }
       const sanity = state.sanity ?? (lost ? 0 : 1);
       const chaseMix = state.chaseMix ?? (state.mode === 'chase' && !state.hidden ? 1 : 0);
       events?.setHum(sanity <= .5);
+      events?.profile(sanity, chaseMix, state.listener?.yaw ?? 0, state.bacteriaChase);
       events?.setChase(!lost && chaseMix > .012);
-      events?.profile(sanity, chaseMix, state.listener?.yaw ?? 0);
       updateListener(ctx, state.listener);
       hum?.update(dt, state.lights, state.powered ?? false, state.stress);
       const lamp = state.lights?.find(light => light.distance < 8 && !light.walls);
@@ -627,23 +657,10 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       if (airGain) airGain.gain.value = 0.015 + 0.0035 * Math.sin(ctx.currentTime * 0.23);
       if (ventGain) ventGain.gain.value = 0.0038 + 0.0011 * Math.sin(ctx.currentTime * 0.11 + 1.2);
 
-      footsteps?.update(dt, state.hidden ? 0 : state.speed, state.hidden ? 'idle' : (state.movement ?? 'idle'));
+      footsteps?.update(dt, state.hidden ? 0 : state.speed, state.hidden ? 'idle' : (state.movement ?? 'idle'), state.surface);
       danger?.update(dt, state.threat, state.mode === 'chase', state.exhausted ?? false, state.hidden ?? false);
 
-      // 心跳：追逐时最明显
-      if (state.stress > 0.18) {
-        beatTimer -= dt;
-        if (beatTimer <= 0) {
-          const interval = 1.15 - state.stress * 0.62;
-          beatTimer = Math.max(0.42, interval);
-          const now = ctx.currentTime;
-          const strength = 0.4 + state.stress * 0.6;
-          thump(ctx, normalMix, now, strength);
-          thump(ctx, normalMix, now + 0.19, strength * 0.7);
-        }
-      } else {
-        beatTimer = Math.min(beatTimer, 0.6);
-      }
+      // 心跳由主循环的实际 BPM 唯一驱动，避免两套节拍同时播放。
 
       // 远处金属声：随机、安静、只用来撑空间感
       metalTimer -= dt;
@@ -669,22 +686,25 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       if (!ctx || !normalMix || paused) return;
       footsteps?.reset();
       events?.setChase(false);
-      if (events?.playExecution(kind)) {
+      if (entityVolume > 0 && events?.playExecution(kind)) {
         danger?.reset();
         return;
       }
       danger?.grab();
       const now = ctx.currentTime;
-      thump(ctx, normalMix, now, 1.6);
-      thump(ctx, normalMix, now + 0.08, 1.2);
-      noiseBurst(ctx, normalMix, 0.42, 240, 0.9, 0.3, 'lowpass');
-      noiseBurst(ctx, normalMix, 0.18, 2400, 3.5, 0.12, 'highpass');
+      const output = kind ? dangerMix ?? normalMix : normalMix;
+      thump(ctx, output, now, 1.6);
+      thump(ctx, output, now + 0.08, 1.2);
+      noiseBurst(ctx, output, 0.42, 240, 0.9, 0.3, 'lowpass');
+      noiseBurst(ctx, output, 0.18, 2400, 3.5, 0.12, 'highpass');
     },
     dispose() {
       disposed = true;
       events?.dispose();
       events = null;
       normalMix = null;
+      footstepMix = null;
+      dangerMix = null;
       running = false;
       footsteps?.dispose();
       footsteps = null;

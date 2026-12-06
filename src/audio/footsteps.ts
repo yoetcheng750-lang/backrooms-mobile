@@ -1,13 +1,16 @@
+import { holdAudioParam } from './automation';
+import type { Surface } from '../logic/exploration';
 import type { MoveMode } from '../logic/player';
 
-const STEP_SOURCES = [1, 2, 3, 4].map((index) => `audio/step/carpet-${index}.ogg`);
+const STEP_SOURCES = [1, 2, 3, 4].map((index) => `${import.meta.env.BASE_URL}audio/step/carpet-${index}.ogg`);
 const FADE_ON_STOP = 0.035;
 
-type Gait = 'walk' | 'run' | 'crouch';
+type Gait = 'walk' | 'jog' | 'run' | 'crouch';
 const GAITS = {
-  walk: { stride: 1.55, duration: 0.165, gain: 0.27 },
-  run: { stride: 1.75, duration: 0.135, gain: 0.48 },
-  crouch: { stride: 1.2, duration: 0.145, gain: 0.15 },
+  walk: { stride: 1.55, duration: 0.165, gain: 0.66 },
+  jog: { stride: 1.6, duration: 0.165, gain: 0.82 },
+  run: { stride: 1.75, duration: 0.135, gain: 1.0 },
+  crouch: { stride: 1.2, duration: 0.145, gain: 0.38 },
 } satisfies Record<Gait, { stride: number; duration: number; gain: number }>;
 
 interface Sample {
@@ -60,18 +63,18 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
     const now = ctx.currentTime;
     if (now >= endsAt) return;
     const end = Math.min(endsAt, now + FADE_ON_STOP);
-    gain.cancelAndHoldAtTime(now);
+    holdAudioParam(gain, now);
     gain.linearRampToValueAtTime(0, end);
     source.stop(end);
   }
 
-  function play(kind: Gait, speed: number): void {
+  function play(kind: Gait, speed: number, surface: Surface): void {
     release();
     const spec = GAITS[kind];
-    const sample = samples.length ? samples[nextSample++ % samples.length] : undefined;
+    const sample = surface === 'carpet' && samples.length ? samples[nextSample++ % samples.length] : undefined;
     const source = ctx.createBufferSource();
     source.buffer = sample?.buffer ?? noise;
-    const offset = sample?.offset ?? Math.random() * 0.8;
+    const offset = sample?.offset ?? Math.random() * Math.max(0, noise.duration - spec.duration);
     const duration = Math.min(spec.duration, source.buffer.duration - offset);
     if (!(duration > 0.01)) return;
 
@@ -80,15 +83,15 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
     const now = ctx.currentTime;
     const level = spec.gain * Math.min(1, 0.48 + speed * 0.15);
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(sample ? level : level * 0.18, now + 0.004);
-    gain.gain.setValueAtTime(sample ? level : level * 0.18, now + duration * 0.44);
+    gain.gain.linearRampToValueAtTime(sample ? level : level * 0.65, now + 0.004);
+    gain.gain.setValueAtTime(sample ? level : level * 0.65, now + duration * 0.44);
     gain.gain.linearRampToValueAtTime(0, now + duration);
     if (sample) source.connect(gain);
     else {
       filterNode = ctx.createBiquadFilter();
       filterNode.type = 'bandpass';
-      filterNode.frequency.value = 185;
-      filterNode.Q.value = 1.2;
+      filterNode.frequency.value = { carpet: 340, concrete: 720, metal: 1800, water: 1250 }[surface];
+      filterNode.Q.value = surface === 'metal' ? 4 : surface === 'water' ? .7 : 1.2;
       source.connect(filterNode).connect(gain);
     }
     gain.connect(output);
@@ -108,25 +111,25 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
   }
 
   return {
-    update(dt: number, speed: number, mode: MoveMode) {
+    update(dt: number, speed: number, mode: MoveMode, surface: Surface = 'carpet') {
       if (mode === 'idle' || speed <= 0.32) {
         if (gait !== null) reset();
         return;
       }
-      const next: Gait = mode === 'run' || mode === 'crouch' ? mode : 'walk';
+      const next: Gait = mode;
       if (next !== gait) {
         const wasRunning = gait === 'run';
         gait = next;
         distance = 0;
         if (wasRunning) release();
-        else play(next, speed);
+        else play(next, speed, surface);
         return;
       }
       const stride = GAITS[next].stride;
       distance += speed * dt;
       if (distance >= stride) {
         distance %= stride;
-        play(next, speed);
+        play(next, speed, surface);
       }
     },
     reset,

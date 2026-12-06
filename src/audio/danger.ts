@@ -1,3 +1,6 @@
+import { holdAudioParam } from './automation';
+import type { EntityKind } from '../logic/entity';
+
 export const GROWL_RANGE_METERS = 15;
 /** 实体近身范围：这个距离内能听到它自己的喘息和脚步 */
 export const ENTITY_BREATH_RANGE_METERS = 10;
@@ -7,6 +10,7 @@ const CHASE_ROAR_INTERVAL = 2.2;
 
 export interface ThreatPosition {
   readonly distance: number;
+  readonly kind?: EntityKind;
   /** 旧版立体声回退值；存在世界坐标时优先使用 HRTF。 */
   readonly pan: number;
   readonly walls: number;
@@ -112,7 +116,7 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
     if (!voice || voice.end <= ctx.currentTime) return;
     const now = ctx.currentTime;
     const end = Math.min(now + 0.045, voice.end);
-    voice.envelope.gain.cancelAndHoldAtTime(now);
+    holdAudioParam(voice.envelope.gain, now);
     voice.envelope.gain.linearRampToValueAtTime(0, end);
     voice.source.stop(end);
   }
@@ -179,11 +183,12 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
     const wallGain = Math.max(chasing ? 0.48 : 0.13, 0.69 ** threat.walls);
     const distance = grabbing ? 0 : threat.distance;
     // 追逐时拉到 0.82：10 米外仍有约 0.3 的可用电平，不会被环境底噪盖掉
-    const level = (grabbing ? 0.72 : chasing ? 0.82 : 0.38) * wallGain / (1 + distance * (chasing ? 0.018 : 0.048));
+    const bacteriaChase = chasing && !grabbing && threat.kind === 'bacteria';
+    const level = (grabbing ? 0.72 : chasing ? (bacteriaChase ? 1.18 : 0.82) : 0.38) * wallGain / (1 + distance * (chasing ? 0.018 : 0.048));
     const duration = Math.min(chasing ? 2.05 : 1.72, buffer.duration - offset);
     const baseCutoff = threat.walls ? (chasing ? 1250 : 720) : 3650;
     const cutoff = threat.behind ? Math.min(baseCutoff, 1450) : baseCutoff;
-    if (duration > 0.05) growl = voice(buffer, duration, Math.min(0.82, level * (clip?.gain ?? 1.3)),
+    if (duration > 0.05) growl = voice(buffer, duration, Math.min(bacteriaChase ? 1.18 : 0.82, level * (clip?.gain ?? 1.3)),
       cutoff, threat.pan * 0.73, 0.024, 'lowpass', offset, threat);
   }
 
@@ -306,7 +311,7 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
         if (entityStepTimer <= 0) {
           const distanceGain = 1 / (1 + threat.distance * 0.052);
           const wallGain = 0.72 ** threat.walls;
-          playEntityFootstep(threat, 0.17 * distanceGain * wallGain);
+          playEntityFootstep(threat, (chasing && threat.kind === 'bacteria' ? 0.31 : 0.17) * distanceGain * wallGain);
           entityStepTimer = 0.43 + Math.min(0.13, threat.distance * 0.004);
         }
       } else {

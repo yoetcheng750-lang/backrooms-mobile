@@ -25,7 +25,8 @@ try {
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
     const ext = path.split('.').at(-1);
     const type = { html: 'text/html', css: 'text/css', js: 'text/javascript',
-                   ogg: 'audio/ogg', png: 'image/png', jpg: 'image/jpeg' }[ext];
+                   ogg: 'audio/ogg', png: 'image/png', jpg: 'image/jpeg',
+                   mp4: 'video/mp4', webp: 'image/webp', glb: 'model/gltf-binary' }[ext];
     try {
       const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
       return route.fulfill({ contentType: type ?? 'application/octet-stream', body });

@@ -30,6 +30,7 @@ import {
 import { CELL_SIZE_METERS, type MazeGrid, type MazeStyle } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import type { BakedLibrary } from './bakeTextures';
+import { surfaceAt } from '../logic/exploration';
 import type { PropDef } from '../logic/level';
 import { NICHE_DEPTH, NICHE_EYE_HEIGHT, NICHE_HEIGHT, NICHE_WIDTH, type HideSpot } from '../logic/hiding';
 import type { AudioLampSource } from '../audio/rig';
@@ -100,6 +101,9 @@ export interface WorldRender {
   /** 供电恢复：全部灯管拉满 */
   setPowered(on: boolean): void;
   resize(width: number, height: number): void;
+  setResolutionScale(scale: number): void;
+  setScareLight(value: number): void;
+  setScareShadow(point?: { x: number; z: number }): void;
   dispose(): void;
 }
 
@@ -322,6 +326,7 @@ export function createWorld(init: WorldInit): WorldRender {
   const tint = wallMat.color.clone();
   const wallTint = wallMat.color.clone().setHex(0xe8d99f);
   const floorTint = wallMat.color.clone().setHex(0xd0bd8b);
+  const floorColors = { carpet: floorTint, concrete: tint.clone().setHex(0xb7b3ab), metal: tint.clone().setHex(0x929d9e), water: tint.clone().setHex(0x536d72) };
   const ceilingTint = wallMat.color.clone().setHex(0xb9b29f);
 
   let fi = 0;
@@ -342,7 +347,7 @@ export function createWorld(init: WorldInit): WorldRender {
       dummy.updateMatrix();
       floors.setMatrixAt(fi, dummy.matrix);
       const shade = 1 - ((gx * 17 + gy * 37) % 7) * 0.003;
-      floors.setColorAt(fi, tint.copy(floorTint).multiplyScalar(shade));
+      floors.setColorAt(fi, tint.copy(floorColors[surfaceAt(style, cx, cz)]).multiplyScalar(shade));
 
       dummy.position.set(cx, WALL_HEIGHT, cz);
       dummy.rotation.set(Math.PI / 2, 0, 0);
@@ -486,7 +491,7 @@ export function createWorld(init: WorldInit): WorldRender {
   const shadowTexture = new CanvasTexture(shadowCanvas);
   const contactMat = new MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false, color: 0x0a0805 });
   const contactGeo = new PlaneGeometry(1, 1);
-  const contactProps = propDefs.filter((prop) => prop.kind !== 'archive');
+  const contactProps = propDefs.filter((prop) => prop.kind !== 'archive' && prop.feature !== 'portal' && prop.feature !== 'portal-red');
   const contacts = new InstancedMesh(contactGeo, contactMat, contactProps.length);
   for (const [index, def] of contactProps.entries()) {
     const radius = def.kind === 'exit' ? 1.35 : 0.97;
@@ -595,7 +600,7 @@ export function createWorld(init: WorldInit): WorldRender {
       }
       light.position.set(lamp.x, WALL_HEIGHT - 0.22, lamp.z);
       const output = outputFor(lamp);
-      light.intensity = (powered ? 14 : 7.5) * output;
+      light.intensity = (powered ? 14 : 7.5) * output * scareLight;
       light.color.setHex(emergency ? 0xff593b : theme.lamp);
       if (emergency) light.intensity *= .6 + .22 * Math.sin(elapsed * 4);
     }
@@ -674,15 +679,27 @@ export function createWorld(init: WorldInit): WorldRender {
   nightmareSprite.scale.set(1.65, 1.65 * SMILER_CROP.height / SMILER_CROP.width, 1);
   nightmareSprite.visible = false;
   scene.add(nightmareSprite);
+  const scareGeometry = new BoxGeometry(.34, 1.85, .24);
+  const scareMaterial = new MeshBasicMaterial({ color: 0x090908 });
+  const scareShadow = new Object3D();
+  const torso = new Mesh(scareGeometry, scareMaterial); torso.scale.y = .49; torso.position.y = 1.24; scareShadow.add(torso);
+  const head = new Mesh(scareGeometry, scareMaterial); head.scale.set(.65,.16,.85); head.position.y = 1.86; scareShadow.add(head);
+  for (const side of [-1,1]) {
+    const leg = new Mesh(scareGeometry, scareMaterial); leg.scale.set(.37,.46,.65); leg.position.set(side*.11,.45,0); scareShadow.add(leg);
+    const arm = new Mesh(scareGeometry, scareMaterial); arm.scale.set(.28,.38,.6); arm.position.set(side*.28,1.18,0); arm.rotation.z = side*.13; scareShadow.add(arm);
+  }
+  scareShadow.visible = false; scene.add(scareShadow);
 
   let torchOn = true;
   let powered = false;
   let elapsed = 0;
+  let resolutionScale = 1;
+  let scareLight = 1;
   function resize(w: number, h: number): void {
     if (!(w > 0) || !(h > 0)) return;
     width = w;
     height = h;
-    const size = renderSize(w, h, quality.shortEdge, bufferLimit);
+    const size = renderSize(w, h, Math.max(324, Math.round(quality.shortEdge * resolutionScale)), bufferLimit);
     if (canvas.width !== size.width || canvas.height !== size.height) renderer.setSize(size.width, size.height, false);
     if (camera.aspect !== w / h) {
       camera.aspect = w / h;
@@ -928,7 +945,15 @@ export function createWorld(init: WorldInit): WorldRender {
       return torchOn;
     },
     resize,
+    setResolutionScale(value) {
+      const next = Math.max(.6, Math.min(1, value));
+      if (resolutionScale === next) return;
+      resolutionScale = next; resize(width, height);
+    },
+    setScareLight(value) { scareLight = Math.max(.1, Math.min(1, value)); },
+    setScareShadow(point) { scareShadow.visible = !!point; if (point) scareShadow.position.set(point.x, 0, point.z); },
     dispose() {
+      scareGeometry.dispose(); scareMaterial.dispose();
       tile.dispose();
       wallTile.dispose();
       doorway?.geometry.dispose();

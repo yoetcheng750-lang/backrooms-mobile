@@ -28,6 +28,7 @@ export interface SaveSnapshot {
   quest: { id: string; steps: Array<{ id: string; progress: number; done: boolean }> };
   /** 已解锁的档案条目 */
   archives: string[];
+  radioMessages?: string[];
   propStates?: Record<string, 'idle' | 'active' | 'open'>;
   remainingLoot?: Record<string, readonly ItemStack[]>;
 }
