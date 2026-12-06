@@ -2739,15 +2739,16 @@ function bindSettings(): void {
 
   // ---- 指令码 / 上帝模式 ----
   function syncGodUi(): void {
+    const unlocked = settings.godUnlocked === true;
     const toggle = document.getElementById('btnGodMode');
     const text = document.getElementById('godModeText');
     const hint = document.getElementById('devCodeHint');
-    const unlocked = settings.godUnlocked === true;
+    // 没解锁时整块面板都不出现，界面上看不出有这功能
+    document.getElementById('godPanel')?.classList.toggle('hidden', !unlocked);
     toggle?.classList.toggle('on', godMode);
     toggle?.setAttribute('aria-pressed', String(godMode));
-    toggle?.setAttribute('disabled', String(!unlocked));
-    if (text) text.textContent = unlocked ? (godMode ? '开启' : '关闭') : '未解锁';
-    if (hint && unlocked) hint.textContent = `指令码已生效。上帝模式${godMode ? '开启中' : '已解锁但未开启'}。`;
+    if (text) text.textContent = godMode ? '开启' : '关闭';
+    if (hint) hint.textContent = unlocked ? '指令码已生效。' : '输入指令码后回车或点执行。';
     syncFlyUi();
   }
 
@@ -2807,17 +2808,28 @@ function bindSettings(): void {
   bindFlyButton('btnFlyUp', 1);
   bindFlyButton('btnFlyDown', -1);
 
-  /** 飞行按钮只在上帝模式开启时出现 */
+  /** 飞行按钮组只在上帝模式开启时出现 */
   function syncFlyUi(): void {
     const visible = godMode;
-    for (const id of ['btnFlyUp', 'btnFlyDown']) {
-      document.getElementById(id)?.classList.toggle('hidden', !visible);
-    }
+    document.querySelector<HTMLElement>('[data-drag="fly"]')?.classList.toggle('hidden', !visible);
     if (!visible) {
       flyLift = 0;
       for (const id of ['btnFlyUp', 'btnFlyDown']) document.getElementById(id)?.classList.remove('on');
     }
   }
+
+  // 退出：关掉上帝模式、清掉指令码与解锁状态，回到「从未输入过」的默认状态
+  document.getElementById('btnGodExit')?.addEventListener('click', () => {
+    godMode = false;
+    flyLift = 0;
+    settings.godMode = false;
+    settings.godUnlocked = false;
+    const input = document.getElementById('devCodeInput') as HTMLInputElement | null;
+    if (input) input.value = '';
+    persistSettings();
+    syncGodUi();
+    ensureSfx().play('click');
+  });
 
   document.getElementById('btnGodMode')?.addEventListener('click', () => {
     if (settings.godUnlocked !== true) return;

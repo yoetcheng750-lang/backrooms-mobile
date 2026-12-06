@@ -8,13 +8,15 @@ export interface ButtonLayout {
 export type LayoutMap = Record<string, ButtonLayout>;
 
 export const LAYOUT_KEY = 'backrooms.layout.v2';
-export const DRAGGABLE = ['stick', 'interact', 'actions', 'hotbar', 'run'] as const;
+export const DRAGGABLE = ['stick', 'interact', 'actions', 'fly', 'hotbar', 'run'] as const;
 export type DraggableKey = (typeof DRAGGABLE)[number];
 
 export const DEFAULT_LAYOUT: Readonly<Record<DraggableKey, Readonly<ButtonLayout>>> = {
   stick: { x: 0.15, y: 0.76, scale: 1 },
   interact: { x: 0.88, y: 0.58, scale: 1 },
   actions: { x: 0.93, y: 0.75, scale: 1 },
+  // 升降单独一组，放在左侧摇杆上方 —— 挂在 actions 列里会顶出屏幕底部
+  fly: { x: 0.09, y: 0.5, scale: 1 },
   hotbar: { x: 0.5, y: 0.92, scale: 1 },
   run: { x: 0.28, y: 0.72, scale: 1 },
 };
@@ -104,9 +106,9 @@ export interface LayoutIssue {
 /** Inspect rendered rectangles so safe areas, screen size and scale are included. */
 export function inspectLayout(container: HTMLElement): LayoutIssue[] {
   const boundary = container.getBoundingClientRect();
-  const selector = '[data-drag="stick"], [data-drag="interact"], [data-drag="run"], ' +
-    '.hud-actions > button, .hud-hotbar > button, .hud-status, .hud-quest, .hud-quest--mini, ' +
-    '.hud-icons > button, .hud-tools > button';
+  const selector = '[data-drag="stick"], [data-drag="interact"], [data-drag="run"], [data-drag="fly"], ' +
+    '.hud-flybar > button, .hud-actions > button, .hud-hotbar > button, .hud-status, .hud-quest, ' +
+    '.hud-quest--mini, .hud-icons > button, .hud-tools > button';
   const controls = Array.from(container.querySelectorAll<HTMLElement>(selector))
     .filter((el) => el.getClientRects().length > 0)
     .map((el) => ({
