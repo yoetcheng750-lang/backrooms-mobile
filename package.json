@@ -10,7 +10,8 @@
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:smoke:webgl": "node qa/webgl-post-smoke.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.0",

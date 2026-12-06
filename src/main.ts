@@ -123,7 +123,8 @@ const meta = document.querySelector<HTMLElement>('#meta')!;
 const errorBox = document.querySelector<HTMLElement>('#err')!;
 
 // 只在地图生成并通过校验后赋值；失败分支直接 return，不存在读到空值的路径。
-// 用明确赋值断言而非 `| null`，避免 TypeScript 对模块级变量的保守收窄使下游处处报错。
+// 用明确赋值断言而非 `| null`：阶段2 把生成逻辑改成循环重试后，
+// TypeScript 无法再收窄这两个模块级变量，会导致下游到处报 using-possibly-null。
 let grid!: MazeGrid;
 let level!: LevelDef;
 let running = false;

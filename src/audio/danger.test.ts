@@ -53,7 +53,7 @@ function audioProbe() {
       stop: (value: number) => stopped.push(value),
       connect,
     }),
-    // 新增的底噪带通滤波需要可调频率与 Q；补 AudioParam 桩，否则 setTargetAtTime 不存在。
+    // 底噪带通滤波需要可调频率与 Q；补 AudioParam 桩
     createBiquadFilter: () => ({
       type: 'lowpass',
       frequency: { value: 0, setValueAtTime: vi.fn(), setTargetAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },

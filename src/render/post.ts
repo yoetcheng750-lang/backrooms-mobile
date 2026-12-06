@@ -11,6 +11,8 @@ import {
   type WebGLRenderer,
 } from 'three';
 
+import { setPostResolution } from './postResolution';
+
 const vertexShader = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -109,9 +111,11 @@ export function createPostFX(renderer: WebGLRenderer) {
         target.dispose();
         target.texture.type = type;
       }
-      if (target.width !== width || target.height !== height) target.setSize(width, height);
+      const pixelWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
+      const pixelHeight = Number.isFinite(height) ? Math.max(1, Math.floor(height)) : 1;
+      if (target.width !== pixelWidth || target.height !== pixelHeight) target.setSize(pixelWidth, pixelHeight);
       material.uniforms.uFilm!.value = film;
-      material.uniforms.uResolution!.value.set(width, height);
+      setPostResolution(material.uniforms.uResolution!.value as Float32Array, pixelWidth, pixelHeight);
     },
     setSharpness(value: number) {
       material.uniforms.uSharpness!.value = Math.max(-0.12, Math.min(0.18, value));

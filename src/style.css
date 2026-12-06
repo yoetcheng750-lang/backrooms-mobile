@@ -296,6 +296,15 @@ input[type="range"]::-webkit-slider-thumb {
 #hud.hidden { display: none; }
 #hud.is-measuring { display: block; visibility: hidden; }
 #hud.is-measuring * { transition: none; animation: none; scale: none; }
+#soundDirection {
+  display: none; position: absolute; z-index: 5; width: 12px; height: 16px;
+  pointer-events: none; border: 1px solid rgba(220, 212, 185, .42);
+  background: rgba(26, 24, 19, .18); clip-path: polygon(50% 0, 100% 100%, 50% 76%, 0 100%);
+  filter: drop-shadow(0 0 5px rgba(210, 190, 145, .22));
+  transition: opacity .12s linear;
+}
+.ui-check { display: inline-flex; align-items: center; gap: 8px; color: var(--text-sub); font-size: 11px; }
+.ui-check input { width: 16px; height: 16px; accent-color: #b9a77c; }
 
 /* ============================================================
    探索档案中心
@@ -1161,7 +1170,13 @@ input[type="range"]::-webkit-slider-thumb {
 .hud-debug > .hidden { display: none; }
 .map-grid i.walkable { background: #363923; }
 .map-grid i.prop { background: #8a6f34; }
+.map-grid i.objective-breaker { background: #ffb247; box-shadow: 0 0 4px rgba(255,178,71,.9); }
+.map-grid i.objective-mains { background: #65d4e2; box-shadow: 0 0 4px rgba(101,212,226,.9); }
+.map-grid i.objective-exit { background: #73df9b; box-shadow: 0 0 4px rgba(115,223,155,.9); }
 .map-grid i.player { background: #ffdf75; }
+.map-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin: 10px auto 0; color: var(--text-sub); font-size: 10px; }
+.map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.map-legend i { width: 8px; height: 8px; display: inline-block; border-radius: 1px; }
 
 /* The same control sizes and center-based bounds apply in the HUD and the editor. */
 #hud, #layoutStage {

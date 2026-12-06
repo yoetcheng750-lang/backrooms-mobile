@@ -129,15 +129,14 @@ describe('感知与状态机', () => {
 it('实体刷新后 4 秒内保持巡逻，不进入追逐或抓取', () => {
   const grid = makeGrid(24, 10);
   const entity = createEntity(grid, { x: 2, y: 5 }, 17, 4);
-  // 玩家站在远处：保护期内实体仍会巡逻推进，放太近会在保护结束时已贴脸
+  // 玩家站远处：保护期内实体仍会巡逻推进，贴太近会在解除瞬间直接被抓
   const player = cellCenter(20, 5);
   run(grid, entity, player, 1, 3.9);
   expect(entity.mode).toBe('patrol');
   expect(entity.grabbed).toBe(false);
   run(grid, entity, player, 1, 0.2);
   expect(entity.spawnProtection).toBe(0);
-  // 保护解除后不再受保护限制：该距离下可能已进入追逐，也可能仍在收拢，
-  // 但绝不应在保护刚结束时完成抓取。
+  // 保护解除后不再受限；该距离下未必已进追逐，但绝不应立刻完成抓取
   expect(entity.mode).not.toBe('grab');
   expect(entity.grabbed).toBe(false);
 });
