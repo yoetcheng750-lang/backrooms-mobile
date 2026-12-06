@@ -345,9 +345,11 @@ export function stepPlayer(
       state.flyY = Math.max(-60, Math.min(220, state.flyY));
     }
   } else if (state.flyY) {
-    // 关掉上帝模式时不要瞬间落地：按 2 倍飞行速度平滑降回地面
-    const drop = FLY_SPEED * 2 * dt;
-    if (Math.abs(state.flyY) <= drop) state.flyY = 0;
+    // 关掉上帝模式时不要瞬间落地：平滑降回地面。
+    // 速度随高度递增（越高降得越快），避免在 200 米高空关模式要等十几秒才落地。
+    const height = Math.abs(state.flyY);
+    const drop = Math.max(FLY_SPEED * 2, height * 2.2) * dt;
+    if (height <= drop) state.flyY = 0;
     else state.flyY -= Math.sign(state.flyY) * drop;
   }
 

@@ -120,6 +120,10 @@ export function createMusic(
   /** 主实例播到剩余 CROSSFADE_SECONDS 秒时，交接给另一个实例 */
   function startCrossfade(): void {
     if (crossing || !active) return;
+    // 单实例（seamlessLoop 模式）时 (current+1) % 1 === current，
+    // from 和 next 会是同一个元素，等于把正在放的歌重置回开头。
+    // watch() 虽然不会在单实例下启动，这里仍然守一道。
+    if (players.length < 2) return;
     const from = players[current];
     const nextIndex = (current + 1) % players.length;
     const next = players[nextIndex];

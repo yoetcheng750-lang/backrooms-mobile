@@ -376,7 +376,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   player.chocolate = finiteRange(operation?.chocolate, 0, CHOCOLATE_SECONDS);
   hudSession.player = player;
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
-  const diff = DIFFICULTIES[settings.difficulty ?? 'standard'];
+  // 本局难度在进入关卡时定格：设置在游戏中途改动只影响下一局，
+  // 结算页要显示这一局真正生效的档位。
+  const runDifficultyId = settings.difficulty ?? 'standard';
+  const diff = DIFFICULTIES[runDifficultyId];
   const tuning = { graceSeconds: diff.graceSeconds, spawnProtectionSeconds: diff.spawnProtectionSeconds };
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
     map.id === 'level-0' ? 'bacteria' : map.id === 'level-1' ? 'hound' : 'wanderer', tuning);
@@ -592,6 +595,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     if (def.feature === 'alarm-car') return '搜车 · 有防盗装置';
     if (def.feature === 'car') return '打开后备箱';
     if (def.feature === 'crate') return def.name;
+    return undefined;
   }
 
   function operateFeature(def: PropDef): boolean | undefined {
@@ -618,7 +622,11 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       audio.cue('valve', def);
       return true;
     }
-    if (def.feature === 'alarm-car' && Math.random() < (player.actualSpeed > 1 ? 0.68 : 0.22)) startAlarm(def);
+    if (def.feature === 'alarm-car' && Math.random() < (player.actualSpeed > 1 ? 0.68 : 0.22)) {
+      startAlarm(def);
+      return true;
+    }
+    return undefined;
   }
 
   for (const def of level.props) {
@@ -1021,7 +1029,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     const mm = Math.floor(seconds / 60);
     const ss = seconds % 60;
     const timeText = mm > 0 ? `${mm} 分 ${ss} 秒` : `${ss} 秒`;
-    const diffLabel = DIFFICULTIES[settings.difficulty ?? 'standard'].label;
+    const diffLabel = DIFFICULTIES[runDifficultyId].label;
 
     // 评级：零死亡 + 快通关最好，死得多或拖得久往下掉
     let grade = 'S';
@@ -1064,8 +1072,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       }
     }
     stop();
-    renderRunSummary(seconds);
+    // 顺序很重要：showMenuScreen 内部会把结算卡片隐藏（防止从其它入口回菜单时
+    // 带着上一局成绩），所以必须先切菜单、再填卡片，否则刚写好的内容立刻被藏起来。
     showMenuScreen('你离开了这一层', '再玩一次', `${map.code} · ${map.name}`);
+    renderRunSummary(seconds);
     const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
     again.onclick = () => location.reload();
     startMenuScene();
@@ -1807,6 +1817,7 @@ function validateLayoutDraft(): LayoutMap | undefined {
     const [issue] = inspectLayout(hud);
     if (!issue) return draft;
     notify(issue.kind === 'overlap' ? '实战区域的控件会重叠，请拉开间距' : '控件超出实战可用区域，请移入或缩小', 'warn');
+    return undefined;
   } finally {
     applyGameLayout();
     hud.classList.remove('is-measuring');

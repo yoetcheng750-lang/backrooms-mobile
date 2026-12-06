@@ -725,13 +725,21 @@ export function createWorld(init: WorldInit): WorldRender {
       // 梦魇每 2 秒会在 11x11 格里逐个试位置（最多 121 次），
       // 而每次都要扫上千盏灯 + 若干次 countWalls，峰值二十多万次运算。
       // 按格子做帧内缓存：同一帧内同一个格子只算一次。
-      const cacheKey = Math.floor(z / CELL_SIZE_METERS) * grid.w + Math.floor(x / CELL_SIZE_METERS);
-      if (litStamp[cacheKey] === litGeneration) return litResult[cacheKey] === 1;
+      // 上帝模式能飞出地图范围，这时格子坐标可能为负或超出 grid：
+      // 越界下标在 TypedArray 上读回 undefined、写入被静默丢弃，
+      // 不会崩但缓存永远命中不了。越界时干脆绕过缓存。
+      const cellX = Math.floor(x / CELL_SIZE_METERS);
+      const cellY = Math.floor(z / CELL_SIZE_METERS);
+      const cached = cellX >= 0 && cellX < grid.w && cellY >= 0 && cellY < grid.h;
+      const cacheKey = cached ? cellY * grid.w + cellX : -1;
+      if (cached && litStamp[cacheKey] === litGeneration) return litResult[cacheKey] === 1;
       const radius = powered ? 6.5 : 5;
       if (lamps.some((lamp) => (lamp.x - x) ** 2 + (lamp.z - z) ** 2 < radius ** 2 * outputFor(lamp) &&
         countWalls(grid, x, z, lamp.x, lamp.z) === 0)) {
-        litStamp[cacheKey] = litGeneration;
-        litResult[cacheKey] = 1;
+        if (cached) {
+          litStamp[cacheKey] = litGeneration;
+          litResult[cacheKey] = 1;
+        }
         return true;
       }
       let lit = false;
@@ -743,8 +751,10 @@ export function createWorld(init: WorldInit): WorldRender {
           (Math.cos(yaw) * dx + Math.sin(yaw) * dz) * Math.cos(pitch) >= distance * Math.cos(torch.angle) &&
           countWalls(grid, observer.x, observer.z, x, z) === 0;
       }
-      litStamp[cacheKey] = litGeneration;
-      litResult[cacheKey] = lit ? 1 : 0;
+      if (cached) {
+        litStamp[cacheKey] = litGeneration;
+        litResult[cacheKey] = lit ? 1 : 0;
+      }
       return lit;
     },
     setNightmare(presence) {
