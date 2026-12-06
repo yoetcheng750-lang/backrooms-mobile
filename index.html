@@ -478,21 +478,19 @@
 
   <output id="survivalStatus" hidden></output>
   <canvas id="sanityOverlay" aria-hidden="true" hidden></canvas>
-  <section id="deathTape" class="screen death-tape hidden" aria-labelledby="deathTitle">
-    <div class="death-tape__set">
-      <div class="death-tape__tube">
-        <canvas id="deathTapeFrame" class="death-tape__frame" aria-hidden="true"></canvas>
-        <div class="death-tape__signal" aria-hidden="true"></div>
-        <div class="death-tape__marks" aria-hidden="true"><span id="deathMode">▶ PLAY</span><span>SP <span id="deathCounter">00:00:00</span></span></div>
-        <h2 id="deathTitle" lang="en">M.E.G. MEMBER DECEASED</h2>
-        <p id="deathReason"></p>
-      </div>
-      <div class="death-tape__cabinet" aria-hidden="true"><span></span></div>
-      <div class="death-tape__actions">
+  <!-- 死亡界面：全屏蓝屏，不做老式电视机 -->
+  <section id="deathTape" class="screen death-screen hidden" aria-labelledby="deathEnd">
+    <div class="death-screen__body">
+      <span class="death-screen__eject">EJECT ▶</span>
+      <div class="death-screen__rule" aria-hidden="true"></div>
+      <p class="death-screen__end" id="deathEnd" lang="en">End of M.E.G. Tape</p>
+      <p class="death-screen__cause" id="deathReason"></p>
+      <div class="death-screen__actions">
+        <button type="button" data-action="tape-retry">重活一次</button>
         <button type="button" data-action="tape-menu">返回主菜单</button>
-        <button type="button" data-action="tape-retry">重活</button>
       </div>
     </div>
+    <p class="death-screen__credit">YOET 出品</p>
   </section>
   <pre id="err" aria-live="polite"></pre>
 

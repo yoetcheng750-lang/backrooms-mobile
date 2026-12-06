@@ -36,7 +36,6 @@ import { createWorld, EYE_HEIGHT, type WorldRender } from './render/world';
 import { QUALITY_PRESETS, type ImageSharpness, type QualityLevel, type ShadowQuality } from './render/quality';
 import { canEnterHideSpot, hideTransitionPose, hideViewYaw, NICHE_EYE_HEIGHT, type HideSpot } from './logic/hiding';
 import { GRAB_DURATION } from './render/grab';
-import { createDeathTape } from './render/deathTape';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
 
@@ -197,7 +196,6 @@ let applyGameShadows: ((value: ShadowQuality) => void) | null = null;
 let applyGameSharpness: ((value: ImageSharpness) => void) | null = null;
 let deathSaveId: string | null = null;
 let lastDeathCause: DeathCause = 'bacteria';
-let stopDeathPlayback: (() => void) | undefined;
 
 function showError(stage: string, error: unknown): void {
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
@@ -1469,30 +1467,26 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     document.getElementById('saveTip')?.classList.remove('show');
   }
 
-  const deathTape = createDeathTape(canvas);
   function beginDeath(cause: DeathCause): void {
     if (dying > 0 || exitTimer) return;
     runStats.deathCount += 1;
     dangerReason = cause;
-    // 每次处决都从空录像开始，避免上一局被打断后残留的帧串进来
-    deathTape.reset();
     dying = 0.0001;
     showScreen('cutscene');
     audio.impact(cause === 'bacteria' ? 'bacteria' : undefined);
   }
 
-  function showDeathTape(duration: number): void {
-    const tape = document.querySelector<HTMLCanvasElement>('#deathTapeFrame')!;
-    const mode = document.getElementById('deathMode')!;
-    const seconds = Math.max(0, Math.floor(duration / 1000));
-    document.getElementById('deathCounter')!.textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-      .map((value) => String(value).padStart(2, '0')).join(':');
-    document.getElementById('deathReason')!.textContent = CAUSE_LABELS[dangerReason];
+  function showDeathTape(_duration: number): void {
+    // 全屏蓝屏：不再播录像带，也不再画电视机外壳。
+    // 只保留死亡原因、存活时长与两个操作按钮。
+    const reason = document.getElementById('deathReason');
+    if (reason) reason.textContent = CAUSE_LABELS[dangerReason];
+    const end = document.getElementById('deathEnd');
+    if (end) end.textContent = 'End of M.E.G. Tape';
     deathSaveId = currentSaveId;
     lastDeathCause = dangerReason;
     stop(false);
     showScreen('deathTape');
-    stopDeathPlayback = deathTape.play(tape, mode);
     document.querySelector<HTMLButtonElement>('[data-action="tape-retry"]')?.focus({ preventScroll: true });
   }
 
@@ -1665,7 +1659,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
             : entity?.kind === dangerReason ? entity
             : secondEntity?.kind === dangerReason ? secondEntity : undefined;
           world.render(player, yaw, pitch, subject, dt, dying);
-          deathTape.capture(dying, dying >= GRAB_DURATION);
+          // 死亡界面改成全屏蓝屏后不再播录像带，这里也就不需要每帧抓帧了
           if (dying >= GRAB_DURATION) {
             showDeathTape(now - startedAt);
             return;
@@ -2366,8 +2360,6 @@ let currentScreen: ScreenName = 'menu';
 
 function showScreen(id: ScreenName): void {
   if (currentScreen === 'deathTape' && id !== 'deathTape') {
-    stopDeathPlayback?.();
-    stopDeathPlayback = undefined;
   }
   if (id !== 'none') {
     document.querySelector<HTMLCanvasElement>('#sanityOverlay')!.hidden = true;
