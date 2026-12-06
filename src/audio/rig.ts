@@ -5,7 +5,13 @@ import { createFootsteps } from './footsteps';
 import { createDangerAudio, type ThreatPosition } from './danger';
 
 /** Procedural environment and interaction layers mixed with the recorded samples. */
-export type AudioCue = 'switch' | 'door' | 'locker' | 'paper' | 'battery' | 'power' | 'blocked' | 'empty' | 'pipe' | 'steam' | 'alarm' | 'exit';
+export type AudioCue =
+  | 'switch' | 'door' | 'locker' | 'paper' | 'battery' | 'power'
+  | 'blocked' | 'empty' | 'pipe' | 'steam' | 'alarm' | 'exit'
+  /** 拧动阀门：金属摩擦 + 阻尼感的吱呀 */
+  | 'valve'
+  /** 卷帘门启动：链条拉动 + 帘片卷起的连续哗啦 */
+  | 'shutter';
 
 export interface AudioLampSource {
   readonly x: number;
@@ -481,6 +487,37 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           noiseBurst(ctx, normalMix, 0.095, 2420, 1.7, 0.095);
           thump(ctx, normalMix, now + 0.08, 0.18);
           break;
+        case 'valve': {
+          // 手轮转动：低频摩擦打底，叠三段逐渐升高的金属吱呀
+          noiseBurst(ctx, normalMix, 0.55, 420, 2.6, 0.10, 'bandpass', 0, position);
+          for (let index = 0; index < 3; index += 1) {
+            const context = ctx;
+            window.setTimeout(() => {
+              if (ctx === context && normalMix && !paused) {
+                noiseBurst(context, normalMix, 0.19, 1650 + index * 240, 3.4,
+                  0.075 / (index + 1), 'bandpass', 0, position);
+              }
+            }, 130 * index);
+          }
+          break;
+        }
+        case 'shutter': {
+          // 卷帘门：先一声重链条拉动，之后按节拍重复金属摩擦，
+          // noiseBurst 用的是指数包络，单条长音两秒就听不见了，
+          // 所以拆成 7 段 0.9 秒的短促摩擦，间隔 1.4 秒，覆盖开门的前 9 秒。
+          thump(ctx, normalMix, now, 0.42);
+          for (let index = 0; index < 7; index += 1) {
+            const context = ctx;
+            window.setTimeout(() => {
+              if (ctx !== context || !normalMix || paused) return;
+              noiseBurst(context, normalMix, 0.9, 660 + (index % 3) * 90, 1.35,
+                0.075, 'bandpass', 0.03, position);
+              noiseBurst(context, normalMix, 0.7, 295, 1.1, 0.05, 'lowpass', 0.03, position);
+              if (index === 6) thump(context, normalMix!, 0, 0.30);
+            }, 1400 * index);
+          }
+          break;
+        }
       }
     },
 

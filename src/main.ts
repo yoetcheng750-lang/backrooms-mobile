@@ -605,7 +605,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       }
       if (propState.get(def.id) === 'active' || valveWork || (valves.get(def.id) ?? 0) > 0) return false;
       valveWork = { def, remaining: 1.4 };
-      audio.cue('pipe', def);
+      // 阀门是手轮转动，不是敲管道，用专门的摩擦吱呀声
+      audio.cue('valve', def);
       return true;
     }
     if (def.feature === 'alarm-car' && Math.random() < (player.actualSpeed > 1 ? 0.68 : 0.22)) startAlarm(def);
@@ -668,8 +669,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           powered = true;
           if (map.id === 'level-0') world.setPowered(true);
           quests.complete(questId, 'mains');
-          if (map.id === 'level-1') shutter = SHUTTER_SECONDS;
-          else {
+          if (map.id === 'level-1') {
+            shutter = SHUTTER_SECONDS;
+            audio.cue('shutter', def);
+          } else {
+            // Level 0 拉闸 / Level 2 启动应急供电：重物落下 + 电流回响
+            audio.cue('power', def);
             if (map.id === 'level-2') escape = ESCAPE_SECONDS;
             revealExit();
           }
