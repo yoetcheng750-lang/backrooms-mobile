@@ -302,7 +302,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   stopMenuScene();
   music?.setActive(false);
   music?.halt();
-  levelMusic?.halt();
+  stopLevelMusic();
   errorBox.classList.remove('show');
   errorBox.textContent = '';
 
@@ -999,8 +999,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
     again.onclick = () => location.reload();
     startMenuScene();
-    ensureMusic().setActive(true);
-    ensureMusic().play();
+    playMenuMusic();
   }
   const input = createInput(canvas, {
     sensitivity: settings.sensitivity / 100,
@@ -1018,16 +1017,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       if (paused || currentScreen !== 'none') levelMusic?.pause();
       else levelMusic?.play();
     }
-    if (paused || currentScreen !== 'none') amb.stopWind();
+    if (paused || currentScreen !== 'none' || map.id === 'level-0') amb.stopWind();
     else amb.startWind(map.style);
   };
   if (map.id === 'level-0') {
-    if (!levelMusic) levelMusic = createMusic('music/level0-loop.ogg', settings.musicVolume, 0, true);
-    levelMusic.setActive(true);
-    levelMusic.setVolume(settings.musicVolume);
-    levelMusic.play();
+    playLevelZeroMusic();
   } else {
-    levelMusic?.halt();
+    stopLevelMusic();
   }
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
@@ -1601,7 +1597,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   canvas.addEventListener('webglcontextlost', contextLost, { signal: sig });
   const wakeAudio = (): void => {
     if (currentScreen !== 'none' || document.hidden) return;
-    amb.startWind(map.style);
+    if (map.id !== 'level-0') amb.startWind(map.style);
+    else amb.stopWind();
     void audio.start().catch(() => {});
   };
   canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
@@ -2290,6 +2287,30 @@ function ensureMusic(): MusicPlayer {
   return music;
 }
 
+/** 菜单与关卡 BGM 共用独占播放权，任何时刻只允许一个音乐播放器发声。 */
+function playMenuMusic(): void {
+  stopLevelMusic();
+  const player = ensureMusic();
+  player.setActive(true);
+  player.play();
+}
+
+function playLevelZeroMusic(): void {
+  // 先硬停止菜单曲，再启动 Level 0；不依赖淡出时序，避免两首 BGM 重叠。
+  music?.setActive(false);
+  music?.halt();
+  if (!levelMusic) {
+    levelMusic = createMusic('music/level0-loop.ogg', settings.musicVolume, 0, true);
+  }
+  levelMusic.setActive(true);
+  levelMusic.setVolume(settings.musicVolume);
+  levelMusic.play();
+}
+
+function stopLevelMusic(): void {
+  levelMusic?.halt();
+}
+
 function ensureSfx(): Sfx {
   if (!sfx) sfx = createSfx(settings.volume);
   return sfx;
@@ -2723,9 +2744,7 @@ function quitToMenu(): void {
   if (!exitCurrent?.()) return;
   showMenuScreen('THE BACKROOMS', '继续游戏', '选择探索档案继续。');
   startMenuScene();
-  const player = ensureMusic();
-  player.setActive(true);
-  player.play();
+  playMenuMusic();
 }
 
 // ---- 菜单交互 ----
@@ -2747,9 +2766,7 @@ function bindMenu(): void {
         deathSaveId = null;
         showMenuScreen('THE BACKROOMS', '继续游戏', '选择探索档案继续。');
         startMenuScene();
-        const player = ensureMusic();
-        player.setActive(true);
-        player.play();
+        playMenuMusic();
       }
       return;
     }
@@ -2861,7 +2878,7 @@ try {
     else closeOverlay();
   });
   // 主菜单一出现就尝试播放；被浏览器拦会在第一次点击时自动补上
-  ensureMusic().play();
+  playMenuMusic();
 } catch (error) {
   showError('地图生成失败', error);
 }
