@@ -212,20 +212,10 @@ try {
   const corridor = makeSlot({ x: 118.5, z: 4.5, yaw: 0, pitch: 0 }, false);
   await enter(corridor);
   const view = page.locator('#view');
-  const nightmareState = () => view.getAttribute('data-nightmare');
-  await page.evaluate(() => window.addPlayTime(61000));
-  await page.waitForFunction(() => document.getElementById('view').dataset.encounter === 'active');
-  assert.equal(await nightmareState(), 'idle');
   await page.locator('#btnTorch').tap();
-  await page.evaluate(() => window.addPlayTime(2100));
-  await page.waitForFunction(() => document.getElementById('view').dataset.nightmare === 'active');
-  if (process.env.BACKROOMS_CAPTURE) {
-    await page.locator('#levelCard').waitFor({ state: 'hidden' });
-    await page.screenshot({ path: `${process.env.BACKROOMS_CAPTURE}/Backrooms-nightmare-preview.png` });
-  }
-  await page.locator('#btnTorch').tap();
-  await page.waitForFunction(() => document.getElementById('view').dataset.nightmare === 'idle');
-  console.log('✓ 梦魇在手电照亮时不刷新，关闭手电后在暗处出现，再次照亮即消失');
+  await page.evaluate(() => window.addPlayTime(90000));
+  assert.equal(await view.getAttribute('data-nightmare'), 'idle');
+  console.log('✓ Level 0 不生成梦魇');
 
   await page.reload();
   const low = makeSlot(chasePlayer, false);

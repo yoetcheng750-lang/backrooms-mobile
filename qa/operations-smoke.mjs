@@ -19,37 +19,48 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
   '--autoplay-policy=no-user-gesture-required',
 ] });
 try {
-  const page = await browser.newPage({ viewport: { width: 915, height: 412 }, hasTouch: true });
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (/Shader Error|INVALID_OPERATION/.test(message.text())) errors.push(message.text()); });
+  let context;
+  let page;
 
-  await page.route(here + '**', async route => {
-    const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
-    const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', flac: 'audio/flac', webp: 'image/webp' };
-    try {
-      await route.fulfill({ contentType: types[path.split('.').at(-1)], body: await readFile(new URL('../dist/' + path, import.meta.url)) });
-    } catch {
-      await route.fulfill({ status: 404, body: '' });
-    }
-  });
-  await page.addInitScript(() => {
-    localStorage.setItem('backrooms.settings.v1', JSON.stringify({ quality: 'low', fpsCap: 30, motionBlur: 0 }));
-    Math.random = () => .09;
-    const now = performance.now.bind(performance);
-    const raf = window.requestAnimationFrame.bind(window);
-    let offset = 0;
-    window.accelerate = (frames) => new Promise(resolve => {
-      function step() {
-        offset += 460;
-        if (--frames > 0) raf(step);
-        else raf(resolve);
+  async function openPage() {
+    await context?.close();
+    context = await browser.newContext({ viewport: { width: 915, height: 412 }, hasTouch: true });
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (/Shader Error|INVALID_OPERATION/.test(message.text())) errors.push(message.text()); });
+    await configurePage(page);
+    return page;
+  }
+
+  async function configurePage(page) {
+    await page.route(here + '**', async route => {
+      const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+      const types = { glb: 'model/gltf-binary', html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', flac: 'audio/flac', webp: 'image/webp' };
+      try {
+        await route.fulfill({ contentType: types[path.split('.').at(-1)], body: await readFile(new URL('../dist/' + path, import.meta.url)) });
+      } catch {
+        await route.fulfill({ status: 404, body: '' });
       }
-      raf(step);
     });
-    window.requestAnimationFrame = callback => raf(t => callback(t + offset));
-    Object.defineProperty(performance, 'now', { value: () => now() + offset });
-  });
+    await page.addInitScript(() => {
+      localStorage.setItem('backrooms.settings.v1', JSON.stringify({ quality: 'low', fpsCap: 30, motionBlur: 0 }));
+      Math.random = () => .09;
+      const now = performance.now.bind(performance);
+      const raf = window.requestAnimationFrame.bind(window);
+      let offset = 0;
+      window.accelerate = (frames) => new Promise(resolve => {
+        function step() {
+          offset += 460;
+          if (--frames > 0) raf(step);
+          else raf(resolve);
+        }
+        raf(step);
+      });
+      window.requestAnimationFrame = callback => raf(t => callback(t + offset));
+      Object.defineProperty(performance, 'now', { value: () => now() + offset });
+    });
+  }
   function checkpoint(index, id, slots = [], known = [], props = {}, operation = {}, sanity = 1) {
     const level = maps[index];
     const def = level.props.find(p => p.id === id);
@@ -65,9 +76,12 @@ try {
     };
   }
   async function enter(save) {
+    page = await openPage();
     await page.goto(here + '?w=44&h=58');
+    await page.waitForLoadState('load');
     await page.evaluate(value => localStorage.setItem('backrooms.saves.v1',JSON.stringify([value])), save);
     await page.locator('#menu [data-action="start"]').tap();
+    await page.locator('#saves').waitFor({ state: 'visible' });
     await page.locator('#saveList [data-save]').first().tap();
     await page.locator('#btnContinue').tap();
     await page.locator('#hud').waitFor({ state:'visible', timeout:45000 });
@@ -92,7 +106,7 @@ try {
   function moveSave(saved, index, id) {
     return { ...saved, snapshot: { ...saved.snapshot, player: checkpoint(index,id).snapshot.player } };
   }
-  if (!process.env.BACKROOMS_CAPTURE_ONLY) {
+  if (!process.env.BACKROOMS_CAPTURE_ONLY && !process.env.LEVEL2_ONLY) {
     await enter(checkpoint(0,'mains',batteries,['breakers'],{'breaker-1':'active','breaker-2':'active'}));
     await loadCells('拉下总闸');
     let saved = await saveAndExit();
@@ -125,6 +139,28 @@ try {
     await use('推开逃生门');
     await page.getByText('LEVEL 2 · 管道噩梦', {exact:true}).waitFor({timeout:45000});
     console.log('✓ Level 1 汽车警报、独立照明、卷帘门倒计时和转层');
+
+  }
+  if (!process.env.BACKROOMS_CAPTURE_ONLY) {
+    const steam = maps[2].props.find(prop => prop.id === 'steam-1');
+    const exposed = checkpoint(2, steam.id);
+    exposed.snapshot.player.x = (steam.wall.gx + .5) * 3 - steam.wall.dx * 1.17;
+    exposed.snapshot.player.z = (steam.wall.gy + .5) * 3 - steam.wall.dz * 1.17;
+    await enter(exposed);
+    await page.locator('#view[data-hound-model="glb"][data-entity-model="tendril"]').waitFor({ state: 'visible' });
+    await page.getByText(/高压蒸汽 · 立即离开喷射区/).waitFor();
+    let saved = await saveAndExit();
+    assert.ok(saved.snapshot.operation.health < 1);
+    console.log('✓ Level 2 贴对面墙仍受蒸汽伤害，猎犬 GLB 与窃皮者 GLB 均已加载');
+
+    const niche = maps[2].hideSpots[0];
+    const hide = checkpoint(2, 'wrench-cache');
+    hide.snapshot.player = { x: niche.entryX, z: niche.entryZ, yaw: niche.yaw, pitch: 0 };
+    await enter(hide);
+    await use('蹲下');
+    await use('离开');
+    await page.getByRole('button', { name: '蹲下', exact: true }).waitFor();
+    console.log('✓ Level 2 新洞口可以蹲进去并正常离开');
 
     // First closed valve plus one progress point. Reload a fixture that matches its persisted state.
     const pipes = checkpoint(2,'isolation-2',[{id:'wrench',count:1}],[],{'isolation-1':'active'});

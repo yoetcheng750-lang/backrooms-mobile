@@ -1,62 +1,86 @@
-import { SPAWN_GRACE_SECONDS, type WorldPosition } from './encounter';
+import type { DifficultyId } from '../config';
+import type { WorldPosition } from './encounter';
 import { countWalls } from './hearing';
 import { CELL_SIZE_METERS, isWalkable, type MazeGrid } from './maze';
 
-const MIN_DISTANCE = 7;
+const MIN_DISTANCE = 8;
 const MAX_DISTANCE = 15;
 const SEARCH_CELLS = Math.ceil(MAX_DISTANCE / CELL_SIZE_METERS);
-const RETRY_SECONDS = 2;
-const COOLDOWN_SECONDS = 13;
-const VISIBLE_SECONDS = 5;
+const GAZE_COS = Math.cos(12 * Math.PI / 180);
+const KILL_DISTANCE = 1.6;
+export const NIGHTMARE_HEIGHT = 1.66;
+export const NIGHTMARE_GAZE_SECONDS = 5;
 
 interface NightmarePresence extends WorldPosition {
-  remaining: number;
+  gazeSeconds: number;
 }
 
-export function createNightmare(grid: MazeGrid, random = Math.random) {
-  let elapsed = 0;
-  let nextAttempt = SPAWN_GRACE_SECONDS;
+interface NightmareObserver extends WorldPosition {
+  readonly yaw: number;
+  readonly pitch: number;
+  readonly eyeY: number;
+}
+
+export function nightmareEnabled(level: string, difficulty: DifficultyId): boolean {
+  return level === 'level-2' && difficulty !== 'calm';
+}
+
+function facing(observer: NightmareObserver, point: WorldPosition): number {
+  const dx = point.x - observer.x;
+  const dz = point.z - observer.z;
+  const dy = NIGHTMARE_HEIGHT - observer.eyeY;
+  return ((Math.cos(observer.yaw) * dx + Math.sin(observer.yaw) * dz) * Math.cos(observer.pitch) +
+    Math.sin(observer.pitch) * dy) / Math.max(0.01, Math.hypot(dx, dy, dz));
+}
+
+export function createNightmare(grid: MazeGrid, grace: number, high: boolean, random = Math.random) {
+  let time = 0;
+  let nextAttempt = grace + 16;
   let active: NightmarePresence | undefined;
 
-  return {
-    advance(seconds: number, player: WorldPosition, yaw: number, eligible: boolean,
-      isLit: (point: WorldPosition) => boolean): NightmarePresence | undefined {
-      if (!eligible) {
-        if (active) nextAttempt = elapsed + COOLDOWN_SECONDS;
-        active = undefined;
-        return;
-      }
-      elapsed += seconds;
-      if (active) {
-        active.remaining -= seconds;
-        if (active.remaining > 0 && !isLit(active) && Math.hypot(active.x - player.x, active.z - player.z) > 2) return active;
-        active = undefined;
-        nextAttempt = elapsed + COOLDOWN_SECONDS;
-      }
-      if (elapsed < nextAttempt) return;
+  function clear(): void {
+    active = undefined;
+    nextAttempt = time + (high ? 62 : 90) + random() * 18;
+  }
 
-      nextAttempt = elapsed + RETRY_SECONDS;
-      const gx = Math.floor(player.x / CELL_SIZE_METERS);
-      const gz = Math.floor(player.z / CELL_SIZE_METERS);
-      const forwardX = Math.cos(yaw);
-      const forwardZ = Math.sin(yaw);
+  return {
+    advance(seconds: number, observer: NightmareObserver, canSpawn: boolean, canInteract: boolean,
+      isLit: (point: WorldPosition) => boolean): { presence?: NightmarePresence; watching?: boolean; killed?: boolean } {
+      time += seconds;
+      if (active) {
+        const meters = Math.hypot(active.x - observer.x, active.z - observer.z);
+        if (meters > 27) {
+          clear();
+          return {};
+        }
+        const visible = canInteract && countWalls(grid, observer.x, observer.z, active.x, active.z) === 0;
+        if (visible && meters <= KILL_DISTANCE) return { presence: active, killed: true };
+        const watching = visible && facing(observer, active) >= GAZE_COS;
+        active.gazeSeconds = watching ? active.gazeSeconds + seconds : 0;
+        if (active.gazeSeconds + 1e-8 >= NIGHTMARE_GAZE_SECONDS) {
+          clear();
+          return {};
+        }
+        return { presence: active, watching };
+      }
+      if (!canSpawn || time < nextAttempt) return {};
+      nextAttempt = time + 6 + random() * 4;
+      const gx = Math.floor(observer.x / CELL_SIZE_METERS);
+      const gz = Math.floor(observer.z / CELL_SIZE_METERS);
       const candidates: WorldPosition[] = [];
       for (let y = gz - SEARCH_CELLS; y <= gz + SEARCH_CELLS; y += 1) {
         for (let x = gx - SEARCH_CELLS; x <= gx + SEARCH_CELLS; x += 1) {
           if (!isWalkable(grid, x, y)) continue;
           const point = { x: (x + 0.5) * CELL_SIZE_METERS, z: (y + 0.5) * CELL_SIZE_METERS };
-          const dx = point.x - player.x;
-          const dz = point.z - player.z;
-          const distance = Math.hypot(dx, dz);
-          if (distance < MIN_DISTANCE || distance > MAX_DISTANCE) continue;
-          if (forwardX * dx + forwardZ * dz < distance * 0.7) continue;
-          if (countWalls(grid, player.x, player.z, point.x, point.z) || isLit(point)) continue;
+          const meters = Math.hypot(point.x - observer.x, point.z - observer.z);
+          if (meters < MIN_DISTANCE || meters > MAX_DISTANCE || facing(observer, point) < 0.88) continue;
+          if (countWalls(grid, observer.x, observer.z, point.x, point.z) || isLit(point)) continue;
           candidates.push(point);
         }
       }
       const point = candidates[Math.floor(random() * candidates.length)];
-      if (point) active = { ...point, remaining: VISIBLE_SECONDS };
-      return active;
+      if (point) active = { ...point, gazeSeconds: 0 };
+      return { presence: active, watching: !!active && facing(observer, active) >= GAZE_COS };
     },
   };
 }

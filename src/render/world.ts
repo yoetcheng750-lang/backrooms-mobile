@@ -10,7 +10,6 @@ import {
   HemisphereLight,
   BoxGeometry,
   Fog,
-  Group,
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
@@ -35,6 +34,8 @@ import type { PropDef } from '../logic/level';
 import { NICHE_DEPTH, NICHE_EYE_HEIGHT, NICHE_HEIGHT, NICHE_WIDTH, type HideSpot } from '../logic/hiding';
 import type { AudioLampSource } from '../audio/rig';
 import { createTendril } from './tendril';
+import { createHound } from './hound';
+import { NIGHTMARE_GAZE_SECONDS, NIGHTMARE_HEIGHT } from '../logic/nightmare';
 import { createDoorway, createDoorwayBacking, DOOR_FRAME_WIDTH } from './doorway';
 import { createPropView, type PropState, type PropView } from './props';
 import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
@@ -47,7 +48,7 @@ import { grabPose } from './grab';
 import { SMILER_CROP, SMILER_SOURCE } from './smilerArt';
 
 const WALL_HEIGHT = 3.0;
-const EYE_HEIGHT = 1.62;
+export const EYE_HEIGHT = 1.62;
 const HIDE_PITCH_LIMIT = 0.36;
 const STRESS_DISTANCE = 22;
 const TORCH_INTENSITY = GAME_CONFIG.post.torchIntensity;
@@ -79,7 +80,7 @@ export interface WorldRender {
   render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying?: number, hideBlend?: number): void;
   getAudioLights(x: number, z: number): AudioLampSource[];
   isNightmareLit(x: number, z: number, observer: PlayerState, yaw: number, pitch: number): boolean;
-  setNightmare(presence?: { x: number; z: number; remaining: number }): void;
+  setNightmare(presence?: { x: number; z: number; gazeSeconds: number }): void;
   /** 手电筒开关 */
   toggleTorch?(): boolean;
   /** 更新某个关卡物件的表现 */
@@ -120,7 +121,11 @@ function createServicePipes(grid: MazeGrid) {
       if (alongZ) segments.push({ x: x * CELL_SIZE_METERS + 0.54, z: (y + 0.5) * CELL_SIZE_METERS, alongX: false });
     }
   }
-  const geometry = new CylinderGeometry(0.073, 0.073, CELL_SIZE_METERS, 7);
+  const root = new Object3D();
+  const geometry = new CylinderGeometry(0.073, 0.073, CELL_SIZE_METERS, 10);
+  const flangeGeometry = new CylinderGeometry(0.106, 0.106, 0.07, 10);
+  const flangeMaterial = new MeshStandardMaterial({ color: 0x625749, roughness: 0.71, metalness: 0.36 });
+  const flanges = new InstancedMesh(flangeGeometry, flangeMaterial, segments.length * 2);
   const material = new MeshStandardMaterial({ color: 0x563422, roughness: 0.67, metalness: 0.28 });
   const mesh = new InstancedMesh(geometry, material, segments.length);
   const pose = new Object3D();
@@ -129,8 +134,24 @@ function createServicePipes(grid: MazeGrid) {
     pose.rotation.set(alongX ? 0 : Math.PI / 2, 0, alongX ? Math.PI / 2 : 0);
     pose.updateMatrix();
     mesh.setMatrixAt(index, pose.matrix);
+    for (const [flange, shift] of [-1.05, 1.05].entries()) {
+      pose.position.set(x + (alongX ? shift : 0), alongX ? 2.76 : 2.91, z + (alongX ? 0 : shift));
+      pose.updateMatrix();
+      flanges.setMatrixAt(index * 2 + flange, pose.matrix);
+    }
   }
-  return mesh;
+  root.add(mesh, flanges);
+  return {
+    root,
+    dispose() {
+      mesh.dispose();
+      geometry.dispose();
+      material.dispose();
+      flanges.dispose();
+      flangeGeometry.dispose();
+      flangeMaterial.dispose();
+    },
+  };
 }
 
 export interface WorldInit {
@@ -228,12 +249,18 @@ export function createWorld(init: WorldInit): WorldRender {
   const propDefs = init.props ?? [];
   const hideSpots = init.hideSpots ?? [];
   const hideSpotByKey = new Map(hideSpots.map((spot) => [`${spot.wall.gx},${spot.wall.gy},${spot.wall.dx},${spot.wall.dz}`, spot]));
-  const hideNiches: Group[] = [];
   const nicheWallGeo = createDoorway(WALL_HEIGHT, NICHE_WIDTH, NICHE_HEIGHT);
   const nicheGeometry = new BoxGeometry(1, 1, 1);
   const nicheFrameMat = new MeshStandardMaterial({ color: 0x8a8062, roughness: 0.94, metalness: 0.02, side: DoubleSide });
   const nicheLiningMat = new MeshStandardMaterial({ color: 0x454235, roughness: 1, metalness: 0, side: DoubleSide });
   const nicheBackMat = new MeshStandardMaterial({ color: 0x24231d, emissive: 0x080806, emissiveIntensity: 0.22, roughness: 1, metalness: 0, side: DoubleSide });
+  const nicheTrim = new InstancedMesh(nicheGeometry, nicheFrameMat, hideSpots.length * 5);
+  const nicheLining = new InstancedMesh(nicheGeometry, nicheLiningMat, hideSpots.length * 4);
+  const nicheBacks = new InstancedMesh(nicheGeometry, nicheBackMat, hideSpots.length);
+  const nicheParts = [nicheTrim, nicheLining, nicheBacks];
+  const nichePartCounts = [0, 0, 0];
+  const nichePose = new Object3D();
+  const nicheAnchor = new Object3D();
   const exit = propDefs.find((prop) => prop.kind === 'exit' && prop.wall);
   const opening = exit?.dynamic ? undefined : exit?.wall;
   const doorway = opening ? new Mesh(createDoorway(WALL_HEIGHT), wallMat) : undefined;
@@ -348,34 +375,31 @@ export function createWorld(init: WorldInit): WorldRender {
         }
         const hideSpot = hideSpotByKey.get(`${gx},${gy},${edge.dx},${edge.dz}`);
         if (hideSpot) {
-          const niche = new Group();
-          const addPart = (x: number, y: number, z: number, sx: number, sy: number, sz: number, material: MeshStandardMaterial) => {
-            const part = new Mesh(nicheGeometry, material);
-            part.position.set(x, y, z);
-            part.scale.set(sx, sy, sz);
-            part.castShadow = true;
-            part.receiveShadow = true;
-            niche.add(part);
+          nicheAnchor.position.set(cx + edge.dx * CELL_SIZE_METERS / 2, 0, cz + edge.dz * CELL_SIZE_METERS / 2);
+          nicheAnchor.rotation.y = edge.rotY;
+          nicheAnchor.updateMatrix();
+          const addPart = (batch: number, x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
+            nichePose.position.set(x, y, z);
+            nichePose.scale.set(sx, sy, sz);
+            nichePose.updateMatrix();
+            const index = nichePartCounts[batch]!;
+            nicheParts[batch]!.setMatrixAt(index, nichePose.matrix.premultiply(nicheAnchor.matrix));
+            nichePartCounts[batch] = index + 1;
           };
           const halfWidth = NICHE_WIDTH / 2;
           const length = NICHE_DEPTH + 0.1;
           for (const side of [-1, 1]) {
-            addPart(side * (halfWidth + 0.05), NICHE_HEIGHT / 2, -NICHE_DEPTH / 2,
-              0.1, NICHE_HEIGHT + 0.12, length, nicheLiningMat);
-            addPart(side * (halfWidth + 0.055), NICHE_HEIGHT / 2, 0.026,
-              0.11, NICHE_HEIGHT + 0.12, 0.12, nicheFrameMat);
+            addPart(1, side * (halfWidth + 0.05), NICHE_HEIGHT / 2, -NICHE_DEPTH / 2,
+              0.1, NICHE_HEIGHT + 0.12, length);
+            addPart(0, side * (halfWidth + 0.055), NICHE_HEIGHT / 2, 0.026, 0.11, NICHE_HEIGHT + 0.12, 0.12);
+            addPart(0, side * (halfWidth + .03), NICHE_HEIGHT - .08, .091, .042, .043, .022);
           }
-          addPart(0, NICHE_HEIGHT + 0.05, 0.026, NICHE_WIDTH, 0.10, 0.12, nicheFrameMat);
-          addPart(0, NICHE_HEIGHT + 0.05, -NICHE_DEPTH / 2, NICHE_WIDTH + 0.2, 0.10, length, nicheLiningMat);
-          addPart(0, -0.038, -NICHE_DEPTH / 2, NICHE_WIDTH + 0.2, 0.10, length, nicheLiningMat);
-          addPart(0, NICHE_HEIGHT / 2, -NICHE_DEPTH - 0.02, NICHE_WIDTH + 0.2, NICHE_HEIGHT + 0.20, 0.12, nicheBackMat);
-          niche.position.set(cx + edge.dx * CELL_SIZE_METERS / 2, 0, cz + edge.dz * CELL_SIZE_METERS / 2);
-          niche.rotation.y = edge.rotY;
-          niche.updateMatrix();
-          nicheSurrounds.setMatrixAt(ni, niche.matrix);
+          addPart(0, 0, NICHE_HEIGHT + 0.05, 0.026, NICHE_WIDTH, 0.10, 0.12);
+          addPart(1, 0, NICHE_HEIGHT + 0.05, -NICHE_DEPTH / 2, NICHE_WIDTH + 0.2, 0.10, length);
+          addPart(1, 0, -0.038, -NICHE_DEPTH / 2, NICHE_WIDTH + 0.2, 0.10, length);
+          addPart(2, 0, NICHE_HEIGHT / 2, -NICHE_DEPTH - 0.02, NICHE_WIDTH + 0.2, NICHE_HEIGHT + 0.20, 0.12);
+          nicheSurrounds.setMatrixAt(ni, nicheAnchor.matrix);
           nicheSurrounds.setColorAt(ni++, wallTint);
-          scene.add(niche);
-          hideNiches.push(niche);
           continue;
         }
         dummy.position.set(
@@ -401,10 +425,11 @@ export function createWorld(init: WorldInit): WorldRender {
   ceilings.instanceMatrix.needsUpdate = true;
   walls.instanceMatrix.needsUpdate = true;
 
-  scene.add(floors, ceilings, walls, trims, nicheSurrounds);
+  scene.add(floors, ceilings, walls, trims, nicheSurrounds, ...nicheParts);
+  for (const batch of nicheParts) batch.receiveShadow = true;
 
   const pipes = style === 'service' ? createServicePipes(grid) : undefined;
-  if (pipes) scene.add(pipes);
+  if (pipes) scene.add(pipes.root);
 
   const housingGeo = new BoxGeometry(1.65, 0.11, 0.65);
   const glassGeo = new PlaneGeometry(1.48, 0.49);
@@ -580,7 +605,9 @@ export function createWorld(init: WorldInit): WorldRender {
     const view = createPropView(def.kind, def.feature, def.dynamic);
     view.group.position.set(def.x, 0, def.z);
     if (def.wall) view.group.rotation.y = Math.atan2(-def.wall.dx, -def.wall.dz);
-    view.group.traverse((mesh) => { if (mesh instanceof Mesh) mesh.castShadow = mesh.receiveShadow = true; });
+    view.group.traverse((mesh) => {
+      if (mesh instanceof Mesh && !mesh.material.transparent) mesh.castShadow = mesh.receiveShadow = true;
+    });
     scene.add(view.group);
     propViews.set(def.id, view);
   }
@@ -589,8 +616,6 @@ export function createWorld(init: WorldInit): WorldRender {
   const entityModel = createTendril((ready) => { canvas.dataset.entityModel = ready ? 'tendril' : 'fallback'; });
   const entityGroup = entityModel.group;
   entityGroup.visible = false;
-  let previousEntity: { x: number; z: number } | undefined;
-  let facing = Number.NaN;
   scene.add(entityGroup);
   let extra: EntityView | undefined;
   let subject: DeathCause | undefined;
@@ -598,39 +623,38 @@ export function createWorld(init: WorldInit): WorldRender {
   let emergency = false;
   let heat = 0;
   let previousYaw: number | undefined;
-  const secondaryGeometry = new BoxGeometry(.28,.75,.22);
-  const secondaryMaterial = new MeshStandardMaterial({ color: 0x403b3a, roughness: .9 });
-  const houndMaterial = secondaryMaterial.clone();
-  houndMaterial.color.setHex(0x4a3229);
-  const actorGroups = [secondaryMaterial, houndMaterial].map(material => {
-    const group = new Group();
-    const pieces = Array.from({ length: 6 }, () => {
-      const piece = new Mesh(secondaryGeometry, material);
-      group.add(piece);
-      return piece;
-    });
-    scene.add(group);
-    return { group, pieces };
+  const houndModel = style === 'lobby' ? undefined : createHound(ready => {
+    canvas.dataset.houndModel = ready ? 'glb' : 'fallback';
   });
-  function placeSecondary(target: EntityView | undefined, movement: number, slot: number): void {
-    const { group: secondary, pieces } = actorGroups[slot]!;
-    secondary.visible = !!target;
-    if (!target) return;
-    const hound = target.kind === 'hound';
-    secondary.position.set(target.x, 0, target.z);
-    secondary.rotation.y = -target.yaw - Math.PI/2;
-    pieces[0]!.scale.set(hound ? 1.6 : 1.55, .8, hound ? 4.6 : 1.1);
-    pieces[0]!.position.set(0,hound ? .62 : 1.35,0);
-    pieces[1]!.scale.set(hound ? 1.1 : .83,.37,hound ? 1.8 : 1);
-    pieces[1]!.position.set(0,hound ? .69 : 1.84,hound ? .62 : 0);
-    for (let index=0; index<4; index+=1) {
-      const side=index%2 ? -1 : 1;
-      const fore=index<2;
-      const piece=pieces[index+2]!;
-      piece.scale.set(.58,hound ? .66 : (fore ? .95 : 1.05),.75);
-      piece.position.set(side*(hound ? .19 : (fore ? .32 : .14)),hound ? .3 : (fore ? 1.24 : .48),hound ? (fore ? .35 : -.34) : 0);
-      piece.rotation.x=Math.sin(elapsed*(target.mode==='chase'?15:6)+index*2.9)*movement;
+  if (houndModel) {
+    houndModel.group.visible = false;
+    scene.add(houndModel.group);
+  }
+  const actorPose = { x: 0, z: 0, yaw: 0, visible: false };
+  const houndPose = { x: 0, z: 0, yaw: 0, visible: false };
+
+  function placeActor(model: typeof entityModel, pose: typeof actorPose, target: EntityView | undefined,
+    player: PlayerState, dt: number, grasp: number, dying: boolean): void {
+    const visible = !!target && target.mode !== 'dormant';
+    model.group.visible = visible;
+    if (!target || !visible) {
+      pose.visible = false;
+      return;
     }
+    const targetYaw = dying ? Math.atan2(player.z - target.z, player.x - target.x) : target.yaw;
+    const goal = -targetYaw - Math.PI / 2;
+    const difference = goal - pose.yaw;
+    pose.yaw = pose.visible && dt > 0
+      ? pose.yaw + Math.atan2(Math.sin(difference), Math.cos(difference)) * Math.min(1, dt * 11)
+      : goal;
+    const speed = pose.visible && dt > 0
+      ? Math.min(7, Math.hypot(target.x - pose.x, target.z - pose.z) / dt) : 0;
+    pose.x = target.x;
+    pose.z = target.z;
+    pose.visible = true;
+    model.group.position.set(target.x, 0, target.z);
+    model.group.rotation.y = pose.yaw;
+    model.update(dt, speed, target.mode === 'chase' || target.mode === 'grab', grasp);
   }
 
   const nightmareTexture = new TextureLoader().load(SMILER_SOURCE, (texture) => {
@@ -739,7 +763,7 @@ export function createWorld(init: WorldInit): WorldRender {
       // 梦魇每 2 秒会在 11x11 格里逐个试位置（最多 121 次），
       // 而每次都要扫上千盏灯 + 若干次 countWalls，峰值二十多万次运算。
       // 按格子做帧内缓存：同一帧内同一个格子只算一次。
-      const radius = powered ? 6.5 : 5;
+      const radius = style === 'service' ? (powered ? 4.8 : 4.4) : (powered ? 6.5 : 5);
       if (someLampNear(x, z, radius, (lamp) =>
         (lamp.x - x) ** 2 + (lamp.z - z) ** 2 < radius ** 2 * outputFor(lamp) &&
         countWalls(grid, x, z, lamp.x, lamp.z) === 0)) {
@@ -760,8 +784,8 @@ export function createWorld(init: WorldInit): WorldRender {
       nightmareSprite.visible = !!presence && !!nightmareTexture.image;
       canvas.dataset.nightmare = nightmareSprite.visible ? 'active' : 'idle';
       if (!presence) return;
-      nightmareSprite.position.set(presence.x, 1.66, presence.z);
-      nightmareMaterial.opacity = Math.min(0.92, presence.remaining * 2.5);
+      nightmareSprite.position.set(presence.x, NIGHTMARE_HEIGHT, presence.z);
+      nightmareMaterial.opacity = 0.9 - 0.45 * (presence.gazeSeconds / NIGHTMARE_GAZE_SECONDS);
     },
     setQuality(preset, textures) {
       quality = preset;
@@ -824,40 +848,14 @@ export function createWorld(init: WorldInit): WorldRender {
 
       placeLights(state);
 
-      // 除了明确休眠，实体始终参与渲染（之前会莫名消失）
-      const visible = !!entity && entity.mode !== 'dormant' && entity.kind !== 'hound' && entity.kind !== 'skinstealer';
-      // 每帧执行：原先 [a, b].filter(...) 加两次 find 会产生 3 个临时数组和 3 个闭包。
-      // 处决期间只看 entity，平时看 entity 和 extra；按 kind 取第一个匹配项，行为等价且零分配。
-      const poolB = dying > 0 ? undefined : extra;
-      const skinstealer = entity?.kind === 'skinstealer' ? entity
-        : poolB?.kind === 'skinstealer' ? poolB : undefined;
-      const hound = entity?.kind === 'hound' ? entity
-        : poolB?.kind === 'hound' ? poolB : undefined;
-      placeSecondary(skinstealer, dying ? .6 : .45, 0);
-      placeSecondary(hound, dying ? .6 : .45, 1);
-      entityGroup.visible = visible;
-      entityContact.visible = visible;
-      if (visible && entity) {
-        entityGroup.position.set(entity.x, 0, entity.z);
-        entityContact.position.set(entity.x, 0.013, entity.z);
-        const targetYaw = dying > 0 ? Math.atan2(state.z - entity.z, state.x - entity.x) : entity.yaw;
-        const goalYaw = -targetYaw - Math.PI / 2;
-        const difference = goalYaw - facing;
-        facing = Number.isFinite(facing) && dt > 0
-          ? facing + Math.atan2(Math.sin(difference), Math.cos(difference)) * Math.min(1, dt * 11)
-          : goalYaw;
-        entityGroup.rotation.y = facing;
-        const chasing = entity.mode === 'chase' || entity.mode === 'grab';
-        const speed = previousEntity && dt > 0
-          ? Math.min(7, Math.hypot(entity.x - previousEntity.x, entity.z - previousEntity.z) / dt) : 0;
-        entityModel.update(dt, speed, chasing, motion.reach);
-      }
-      if (!entity) previousEntity = undefined;
-      else if (!previousEntity) previousEntity = { x: entity.x, z: entity.z };
-      else {
-        previousEntity.x = entity.x;
-        previousEntity.z = entity.z;
-      }
+      const other = dying > 0 ? undefined : extra;
+      const humanoid = entity && entity.kind !== 'hound' ? entity : other?.kind !== 'hound' ? other : undefined;
+      const hound = entity?.kind === 'hound' ? entity : other?.kind === 'hound' ? other : undefined;
+      placeActor(entityModel, actorPose, humanoid, state, dt, motion.reach, dying > 0);
+      if (houndModel) placeActor(houndModel, houndPose, hound, state, dt, motion.reach, dying > 0);
+      const grounded = entity?.mode !== 'dormant' ? entity : undefined;
+      entityContact.visible = !!grounded;
+      if (grounded) entityContact.position.set(grounded.x, 0.013, grounded.z);
       for (const view of propViews.values()) view.update(dt);
 
       const dist = entity ? Math.hypot(entity.x - state.x, entity.z - state.z) : Infinity;
@@ -949,9 +947,7 @@ export function createWorld(init: WorldInit): WorldRender {
       nicheFrameMat.dispose();
       nicheLiningMat.dispose();
       nicheBackMat.dispose();
-      for (const niche of hideNiches) { scene.remove(niche); }
-      pipes?.geometry.dispose();
-      pipes?.material.dispose();
+      for (const batch of nicheParts) batch.dispose();
       pipes?.dispose();
       housingGeo.dispose();
       housingMat.dispose();
@@ -969,9 +965,8 @@ export function createWorld(init: WorldInit): WorldRender {
       lobbyLighting.dispose();
       torch.shadow.dispose();
       entityModel.dispose();
-      secondaryGeometry.dispose();
-      secondaryMaterial.dispose();
-      houndMaterial.dispose();
+      houndModel?.dispose();
+      delete canvas.dataset.houndModel;
       nightmareTexture.dispose();
       nightmareMaterial.dispose();
       delete canvas.dataset.nightmare;

@@ -1,7 +1,10 @@
 import { GAME_CONFIG } from '../config';
+import type { WallMount } from './level';
+import { CELL_SIZE_METERS } from './maze';
+import { PLAYER_RADIUS } from './player';
 
 export type Operation = 'car' | 'alarm-car' | 'crate' | 'light' | 'valve' | 'isolation' | 'pipe' | 'shutter' | 'rollup' | 'steam' | 'anomaly';
-export type DeathCause = 'bacteria' | 'hound' | 'skinstealer' | 'wanderer' | 'sanity' | 'steam' | 'anomaly';
+export type DeathCause = 'bacteria' | 'hound' | 'skinstealer' | 'wanderer' | 'sanity' | 'steam' | 'anomaly' | 'nightmare';
 export const CAUSE_LABELS: Record<DeathCause, string> = {
   bacteria: 'Killed by Bacteria · 遭到细菌袭击',
   hound: 'Killed by a Hound · 遭到猎犬袭击',
@@ -10,6 +13,7 @@ export const CAUSE_LABELS: Record<DeathCause, string> = {
   sanity: 'Sanity depleted · 理智消耗殆尽，你被黑暗吞噬了',
   steam: 'Steam exposure · 高压蒸汽致死',
   anomaly: 'Fatal anomaly · 越过了异常区域',
+  nightmare: 'Killed by the Nightmare · 遭到梦魇袭击',
 };
 
 export const BATTERIES_REQUIRED = GAME_CONFIG.operations.batteriesRequired;
@@ -42,4 +46,30 @@ export function steamPhase(time: number, index: number, emergency: boolean): 'pr
   if (phase < cycle - GAME_CONFIG.operations.steamWarningTail) return 'warning';
   if (phase < cycle - GAME_CONFIG.operations.steamJetTail) return 'jet';
   return 'cooldown';
+}
+
+
+type Position = { readonly x: number; readonly z: number };
+
+/** Clip the movement segment against the jet's wall-to-wall lane. */
+export function steamExposure(source: Position & { wall: WallMount }, from: Position, to: Position): number {
+  const { dx, dz } = source.wall;
+  const fx = from.x - source.x;
+  const fz = from.z - source.z;
+  const vx = to.x - from.x;
+  const vz = to.z - from.z;
+  const inset = GAME_CONFIG.operations.steamWallInset;
+  const width = GAME_CONFIG.operations.steamLaneHalfWidth + PLAYER_RADIUS;
+  let enter = 0;
+  let leave = 1;
+  function clip(value: number, movement: number, min: number, max: number): boolean {
+    if (Math.abs(movement) < 1e-8) return value >= min && value <= max;
+    const first = (min - value) / movement;
+    const last = (max - value) / movement;
+    enter = Math.max(enter, Math.min(first, last));
+    leave = Math.min(leave, Math.max(first, last));
+    return leave > enter;
+  }
+  return clip(-dx * fx - dz * fz, -dx * vx - dz * vz, -inset, CELL_SIZE_METERS - inset) &&
+    clip(dz * fx - dx * fz, dz * vx - dx * vz, -width, width) ? leave - enter : 0;
 }

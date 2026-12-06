@@ -1,4 +1,5 @@
 import type { Operation } from './operations';
+import { GAME_CONFIG } from '../config';
 import { CELL_SIZE_METERS, isWalkable, type MazeGrid } from './maze';
 
 /** 格子中心的世界坐标 */
@@ -429,6 +430,7 @@ export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map:
     add('wrench-cache', '维修柜 · 重型管钳', 'crate', 0.06, [{ id: 'wrench', count: 1 }, snack]);
     for (let i = 1; i <= 4; i += 1) {
       add(`valve-${i}`, `截止阀 ${i}`, 'valve', i * 0.14, undefined, String(i));
+      // Reserve the 2.0.65 nozzle cells during layout so the saved exit IDs and other props retain their positions.
       add(`steam-${i}`, `高压喷口 ${i}`, 'steam', i * 0.14 + 0.025, undefined, String(i));
       add(`pipe-${i}`, '可敲击的回声管', 'pipe', i * 0.15 + 0.015);
     }
@@ -438,8 +440,8 @@ export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map:
   for (const [i, p] of supply.entries()) {
     const amount = i === 0 ? (parking ? 2 : 3) : i <= 4 ? 1 : 0;
     props[props.indexOf(p)] = { ...p, ...(parking && i === 0 ? { name:'维修应急电池柜' } : {}),
-      loot: [...(pipes && i > 1 && p.id !== 'locker-4' ? (p.loot ?? []).filter((item) => item.id !== 'almond_water') : p.loot ?? []),
-        ...(amount ? [{ ...stock, count: amount }] : []), ...(!pipes && i % 3 === 0 ? [snack] : [])] };
+      loot: [...(p.loot ?? []),
+        ...(amount ? [{ ...stock, count: amount }] : []), ...(i % 3 === 0 ? [snack] : [])] };
   }
 
   const main = props.find((p) => p.id === 'mains');
@@ -456,11 +458,54 @@ export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map:
       for (const cell of [...candidates.slice(offset), ...candidates.slice(0, offset)].slice(0, 8)) {
         const id = exitOptions.length ? `exit-${exitOptions.length + 1}` : 'exit';
         exitOptions.push(id);
+        occupied.add(cell.key);
         props.push({ id, kind: 'exit', ...wallPosition(cell, 0.12), radius: 2.8, name: '逃生门', dynamic: true });
       }
     }
   }
-  const hideSpots = generateHideSpots(grid, spawnX, spawnY, seed, props.flatMap((prop) => prop.wall ? [prop.wall] : []));
+  if (pipes) {
+    for (let index = props.length - 1; index >= 0; index -= 1) {
+      const prop = props[index]!;
+      if (prop.feature !== 'steam' || !prop.wall) continue;
+      occupied.delete(`${prop.wall.gx},${prop.wall.gy}`);
+      props.splice(index, 1);
+    }
+    const end = grid.exits[0];
+    const toEnd = end ? reachableCells(grid, end.x, end.y) : undefined;
+    const mainLength = toEnd?.get(`${spawnX},${spawnY}`) ?? depth;
+    const placedDepths: number[] = [];
+    const straightTunnels = availableWalls().filter(({ key, x, y, wall, dist }) =>
+      (!toEnd || dist + (toEnd.get(key) ?? Infinity) === mainLength) &&
+      !isWalkable(grid, x - wall.dx, y - wall.dz) &&
+      isWalkable(grid, x + wall.dz, y - wall.dx) &&
+      isWalkable(grid, x - wall.dz, y + wall.dx));
+    for (let i = 1; i <= 4; i += 1) {
+      const cutoff = props.find(prop => prop.id === `valve-${i}`);
+      const valveDepth = cutoff?.wall ? reach.get(`${cutoff.wall.gx},${cutoff.wall.gy}`) : undefined;
+      const targetDepth = Math.max(i * 0.2 * mainLength, (valveDepth ?? 0) + 4);
+      const candidates = straightTunnels.filter(cell => !occupied.has(cell.key) &&
+        !placedDepths.some(depth => Math.abs(depth - cell.dist) < 5));
+      candidates.sort((a, b) => Math.abs(a.dist - targetDepth) - Math.abs(b.dist - targetDepth));
+      const cell = candidates[0];
+      if (!cell) continue;
+      occupied.add(cell.key);
+      placedDepths.push(cell.dist);
+      props.push({
+        id: `steam-${i}`, kind: 'locker', name: `高压喷口 ${i}`, feature: 'steam',
+        circuit: String(i), radius: 2.5, ...wallPosition(cell, GAME_CONFIG.operations.steamWallInset),
+      });
+    }
+    for (const [index, fraction] of [0.11, 0.33, 0.57, 0.76, 0.9].entries()) {
+      add(`service-supply-${index + 1}`, '检修补给箱', 'crate', fraction,
+        [{ id: 'almond_water', count: 1 }, { id: 'battery', count: 2 }, snack]);
+    }
+  }
+  const blockedNicheWalls = props.flatMap(prop => {
+    if (!prop.wall) return [];
+    if (prop.feature !== 'steam') return [prop.wall];
+    return [prop.wall, { ...prop.wall, dx: -prop.wall.dx, dz: -prop.wall.dz }];
+  });
+  const hideSpots = generateHideSpots(grid, spawnX, spawnY, seed, blockedNicheWalls, pipes);
   return {
     id: map.id,
     name: `${map.code} · ${map.name}`,

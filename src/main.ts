@@ -1,12 +1,12 @@
 import { GAME_CONFIG, DIFFICULTIES, type DifficultyId } from './config';
-import { BATTERIES_REQUIRED, CAUSE_LABELS, ESCAPE_SECONDS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamPhase, type DeathCause } from './logic/operations';
+import { BATTERIES_REQUIRED, CAUSE_LABELS, ESCAPE_SECONDS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
 import { loadSanity, restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
 import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
 import { entityConfig, stepEntity, type EntityState } from './logic/entity';
 import { createEncounter, type PreviousEncounter } from './logic/encounter';
-import { createNightmare } from './logic/nightmare';
+import { createNightmare, NIGHTMARE_GAZE_SECONDS, nightmareEnabled } from './logic/nightmare';
 import { CELL_SIZE_METERS, generate, isWalkable, spawnYaw, type MazeGrid } from './logic/maze';
 import { CHOCOLATE_SECONDS, createPlayer, DEFAULT_PLAYER_CONFIG, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
@@ -32,7 +32,7 @@ import {
   checkSaveHealth, createSave, deleteSave, formatDate, formatPlayTime,
   getSave, listSaves, setActiveSave, updateSave, type SaveSlot,
 } from './logic/save';
-import { createWorld, type WorldRender } from './render/world';
+import { createWorld, EYE_HEIGHT, type WorldRender } from './render/world';
 import { QUALITY_PRESETS, type ImageSharpness, type QualityLevel, type ShadowQuality } from './render/quality';
 import { canEnterHideSpot, hideTransitionPose, hideViewYaw, NICHE_EYE_HEIGHT, type HideSpot } from './logic/hiding';
 import { GRAB_DURATION } from './render/grab';
@@ -411,12 +411,15 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   flyLift = 0;
   const tuning = { graceSeconds: diff.graceSeconds, spawnProtectionSeconds: diff.spawnProtectionSeconds };
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
-    map.id === 'level-0' ? 'bacteria' : map.id === 'level-1' ? 'hound' : 'wanderer', tuning);
-  const secondEncounter = map.id === 'level-1'
-    ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'skinstealer', tuning)
+    map.id === 'level-0' ? 'bacteria' : 'hound', tuning);
+  const secondEncounter = map.id !== 'level-0'
+    ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'skinstealer',
+      map.id === 'level-2' ? { ...tuning, graceSeconds: tuning.graceSeconds + 18 } : tuning)
     : undefined;
   let secondEntity: EntityState | undefined;
-  const nightmare = createNightmare(activeGrid);
+  const nightmare = nightmareEnabled(map.id, runDifficultyId)
+    ? createNightmare(activeGrid, diff.graceSeconds, runDifficultyId === 'nightmare') : undefined;
+  let nightmareStatus = '';
   const sanityCanvas = document.querySelector<HTMLCanvasElement>('#sanityOverlay')!;
   const sanityOverlay = createSanityOverlay(sanityCanvas);
   const sanityBar = document.getElementById('sanityBar')!;
@@ -968,6 +971,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     for (const prop of level.props) {
       if (prop.feature === 'isolation' && snap.propStates?.[prop.id] === 'active') setProp(prop.id, 'active');
       if (prop.feature === 'light' && (circuits.get(prop.id) ?? 0) > 0) setProp(prop.id, 'active');
+      if (prop.feature === 'valve' && (valves.get(prop.id) ?? 0) > 0) setProp(prop.id, 'active');
     }
     powered = quests.isStepDone(questId, 'mains');
     if (!operation && snap.propStates?.mains === 'active' && map.id === 'level-0') {
@@ -1421,8 +1425,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     showError('图形连接中断', new Error('WebGL 2 已断开，请重新加载以恢复画面。'));
   }
 
-  const steamSources = level.props.filter(p => p.feature === 'steam');
+  const steamSources = level.props.filter((prop): prop is PropDef & { wall: NonNullable<PropDef['wall']> } =>
+    prop.feature === 'steam' && !!prop.wall);
   const steamVisuals = new Map<string, number>();
+  const steamCutoffs = steamSources.map(source => nearestControl('valve', source.circuit));
   const anomaly = nearestControl('anomaly');
   const alarmCars = level.props.filter(p => p.feature === 'alarm-car');
   const parkingCars = level.props.filter(p => p.feature === 'car' || p.feature === 'alarm-car');
@@ -1430,7 +1436,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let nextSteamSound = 0;
   let nextGateSound = 0;
   let lastStatus = '';
-  function updateOperations(dt: number, delta: number, speed: number, hiding: boolean): void {
+  function updateOperations(dt: number, delta: number, speed: number, hiding: boolean, before: { x: number; z: number }): void {
     worldAge += delta;
     let status = '';
     if (valveWork) {
@@ -1492,38 +1498,41 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     if (escape !== undefined) {
       escape -= delta;
       status = escape > 0 ? `蒸汽过载倒计时 · ${Math.ceil(escape)} 秒` : '高压蒸汽正在灼伤你';
-      if (escape < 0) health -= delta * Math.min(0.52, 0.06 + -escape * 0.033);
+      if (escape < 0 && !godMode) health -= delta * Math.min(0.52, 0.06 + -escape * 0.033);
     }
     const emergency = quests.isStepDone(questId, 'isolation');
     let heat = 0;
     for (const [index, source] of steamSources.entries()) {
-      const cutoff = nearestControl('valve', source.circuit);
-      const phase = (cutoff && valves.has(cutoff.id)) ? 'cooldown' : steamPhase(worldAge, index, emergency);
+      const cutoff = steamCutoffs[index];
+      const phase = (cutoff && (valves.get(cutoff.id) ?? 0) > 0) ? 'cooldown' : steamPhase(worldAge, index, emergency);
       const visual = phase === 'jet' ? 1 : phase === 'warning' ? 0.24 : phase === 'pressure' ? 0.10 : 0;
       const previousVisual = steamVisuals.get(source.id);
       if (previousVisual === undefined || Math.abs(previousVisual - visual) > GAME_CONFIG.steam.visualUpdateEpsilon) {
         world.setPropEffect(source.id, visual);
         steamVisuals.set(source.id, visual);
       }
-      const dx = -source.wall!.dx; const dz = -source.wall!.dz;
-      const px = player.x - source.x; const pz = player.z - source.z;
-      const reach = dx * px + dz * pz;
-      const near = Math.hypot(px, pz);
+      const near = Math.hypot(player.x - source.x, player.z - source.z);
       if (near < GAME_CONFIG.operations.steamReach && phase === 'jet') heat = Math.max(heat, 1 - near / GAME_CONFIG.operations.steamReach);
       if (near < GAME_CONFIG.operations.steamReach && phase === 'warning' && worldAge > nextSteamSound) {
         nextSteamSound = worldAge + 1.1;
         audio.cue('steam', source);
       }
-      if (!hiding && phase === 'jet' && reach > 0 && reach < GAME_CONFIG.operations.steamLaneLength &&
-          Math.abs(px * dz - pz * dx) < GAME_CONFIG.operations.steamLaneHalfWidth && countWalls(activeGrid, player.x, player.z, source.x, source.z) === 0) health -= delta * diff.steamDamagePerSecond;
+      if (!hiding && !godMode && phase === 'jet' && near < GAME_CONFIG.operations.steamReach) {
+        const exposure = steamExposure(source, before, player);
+        if (exposure > 0) {
+          health = Math.max(0, health - delta * exposure * diff.steamDamagePerSecond);
+          if (!status) status = '高压蒸汽 · 立即离开喷射区';
+        }
+      }
     }
     world.setEmergency(emergency, heat);
     if (anomaly && !hiding) {
       const meters = Math.hypot(player.x - anomaly.x, player.z - anomaly.z);
       if (meters < 6) status = '前方信号异常 · 请退回主通道';
       world.setPropEffect(anomaly.id, meters < 6 ? Math.max(0.08, Math.sin(worldAge * 9) * 0.6) : 0);
-      if (meters < 0.72 && countWalls(activeGrid, player.x, player.z, anomaly.x, anomaly.z) === 0) beginDeath('anomaly');
+      if (!godMode && meters < 0.72 && countWalls(activeGrid, player.x, player.z, anomaly.x, anomaly.z) === 0) beginDeath('anomaly');
     }
+    if (nightmareStatus && !status) status = nightmareStatus;
     if (health < 1 && map.id === 'level-2' && !status) status = `蒸汽损伤 · 剩余生命 ${Math.max(0, Math.ceil(health * 100))}%`;
     if (health <= 0) beginDeath('steam');
     if (sanity === 0) status = `理智耗尽 · ${Math.max(0, Math.ceil(SANITY_COUNTDOWN - zeroElapsed))} 秒内饮用杏仁水`;
@@ -1648,7 +1657,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           if (entity || secondEntity) canvas.dataset.encounter = 'active';
         }
         const concealed = hiding && !isWalkable(activeGrid, Math.floor(player.x / CELL_SIZE_METERS), Math.floor(player.z / CELL_SIZE_METERS));
-        updateOperations(dt, delta, speed, concealed);
+        updateOperations(dt, delta, speed, concealed, before);
         // 每帧执行：实体最多两个，直接顺序处理，避免 filter/map/some 产生临时数组和闭包。
         const sanityLostNow = sanityLost;
         const passOne = sanityLostNow ? undefined : entity;
@@ -1739,9 +1748,14 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
         refreshStamina();
 
-        world.setNightmare(nightmare.advance(frameTime, player, yaw,
-          !sanityLost && !hiding && !exitTimer && chaseMix < 0.1 && dying === 0,
-          isNightmareLit));
+        const canFaceNightmare = !sanityLost && !hiding && !exitTimer && !godMode && dying === 0;
+        const apparition = nightmare?.advance(delta, { x: player.x, z: player.z, yaw, pitch, eyeY: EYE_HEIGHT },
+          canFaceNightmare && chaseMix < 0.1, canFaceNightmare, isNightmareLit);
+        const presence = apparition?.presence;
+        nightmareStatus = presence && apparition?.watching
+          ? `梦魇 · 注视 ${Math.floor(presence.gazeSeconds)}/${NIGHTMARE_GAZE_SECONDS} 秒 · 别靠近` : '';
+        world.setNightmare(presence);
+        if (apparition?.killed) beginDeath('nightmare');
         canvas.style.filter = zeroElapsed > 0 ? `brightness(${Math.max(.17, 1 - zeroElapsed / SANITY_COUNTDOWN * .83)})` : '';
         world.setSubject(undefined);
         world.setMotionBlur(settings.motionBlur);

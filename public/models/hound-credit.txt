@@ -1,0 +1,4 @@
+Wolf by Polyfork
+https://polyfork.dev/asset/wolf-base
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Distributed GLB is unmodified. In-game scale, fur tint and animation blending are adjusted in code.

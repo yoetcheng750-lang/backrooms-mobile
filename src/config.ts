@@ -69,9 +69,8 @@ export const GAME_CONFIG = {
     lightSeconds: 42,
     lightRecharge: 25,
     steamReach: 7,
-    steamDamagePerSecond: 0.68,
-    steamLaneHalfWidth: 0.65,
-    steamLaneLength: 2.65,
+    steamWallInset: 0.32,
+    steamLaneHalfWidth: 0.73,
     steamCycleSeconds: 10,
     steamEmergencyCycleSeconds: 6.7,
     steamCycleStep: 0.8,
@@ -109,9 +108,8 @@ export const GAME_CONFIG = {
   },
   steam: {
     visualUpdateEpsilon: 0.025,
-    plumeCount: 2,
-    opacity: 0.085,
-    rotationSpeed: 0.07,
+    plumeCount: 7,
+    opacity: 0.21,
   },
   post: {
     analogLobby: 0.075,

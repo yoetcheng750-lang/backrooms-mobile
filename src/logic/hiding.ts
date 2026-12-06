@@ -68,11 +68,12 @@ export function generateHideSpots(
   spawnY: number,
   seed = 1,
   blockedWalls: readonly HideWall[] = [],
+  denseCorridors = false,
 ): HideSpot[] {
   const distances = distancesFrom(grid, spawnX, spawnY);
   if (!distances.size) return [];
   const blocked = new Set(blockedWalls.map((wall) => `${wall.gx},${wall.gy},${wall.dx},${wall.dz}`));
-  const candidates: Array<{ gx: number; gy: number; dx: number; dz: number; score: number }> = [];
+  const candidates: Array<{ gx: number; gy: number; dx: number; dz: number; distance: number; score: number }> = [];
 
   for (const [key] of distances) {
     const [gx, gy] = key.split(',').map(Number) as [number, number];
@@ -81,18 +82,42 @@ export function generateHideSpots(
     for (const [index, [dx, dz]] of DIRECTIONS.entries()) {
       if (isWalkable(grid, gx + dx, gy + dz)) continue;
       if (blocked.has(`${gx},${gy},${dx},${dz}`)) continue;
-      candidates.push({ gx, gy, dx, dz, score: hash(seed, gx, gy, index) });
+      if (denseCorridors && !(!isWalkable(grid, gx - dx, gy - dz) &&
+        isWalkable(grid, gx + dz, gy - dx) && isWalkable(grid, gx - dz, gy + dx))) continue;
+      candidates.push({ gx, gy, dx, dz, distance, score: hash(seed, gx, gy, index) });
     }
   }
 
   candidates.sort((a, b) => a.score - b.score || a.gy - b.gy || a.gx - b.gx);
-  const target = Math.max(1, Math.floor(distances.size / 27));
+  const target = Math.max(1, Math.floor(distances.size / (denseCorridors ? 10 : 27)));
   const selected: typeof candidates = [];
+  const fits = (candidate: typeof candidates[number]) => !selected.some(other =>
+    (denseCorridors && Math.abs(other.distance - candidate.distance) < 4) ||
+    Math.max(Math.abs(other.gx - candidate.gx), Math.abs(other.gy - candidate.gy)) < SPOT_SEPARATION_CELLS);
+
+  const endpoint = denseCorridors ? grid.exits[0] : undefined;
+  if (endpoint) {
+    const toEnd = distancesFrom(grid, endpoint.x, endpoint.y);
+    const routeLength = toEnd.get(`${spawnX},${spawnY}`) ?? 0;
+    const corridor = candidates.filter(({ gx, gy, distance }) =>
+      distance + (toEnd.get(`${gx},${gy}`) ?? Infinity) === routeLength);
+    // Give each main corridor interval a hiding place before filling the side passages.
+    for (let step = 7; step < routeLength && selected.length < target; step += 8) {
+      let best: typeof corridor[number] | undefined;
+      let offset = 4;
+      for (const candidate of corridor) {
+        const deviation = Math.abs(candidate.distance - step);
+        if (deviation >= offset || !fits(candidate)) continue;
+        offset = deviation;
+        best = candidate;
+      }
+      if (best) selected.push(best);
+    }
+  }
 
   for (const candidate of candidates) {
-    if (selected.some((other) => Math.max(Math.abs(other.gx - candidate.gx), Math.abs(other.gy - candidate.gy)) < SPOT_SEPARATION_CELLS)) continue;
-    selected.push(candidate);
     if (selected.length >= target) break;
+    if (fits(candidate)) selected.push(candidate);
   }
 
   return selected.map(({ gx, gy, dx, dz }, index) => {

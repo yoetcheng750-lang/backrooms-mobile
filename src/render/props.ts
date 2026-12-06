@@ -8,8 +8,12 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  PlaneGeometry,
+  DoubleSide,
+  ShaderMaterial,
   type Material,
 } from 'three';
+import { CELL_SIZE_METERS } from '../logic/maze';
 import type { PropDef, PropKind } from '../logic/level';
 import { DOOR_FRAME_HEIGHT, DOOR_FRAME_WIDTH } from './doorway';
 
@@ -56,10 +60,11 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
   let hinge: Group | undefined;
   let plasma: MeshBasicMaterial | undefined;
   let effectModel: Group | undefined;
+  let vapor: ShaderMaterial | undefined;
   let action = 0;
   const sockets: MeshBasicMaterial[] = [];
   const rust = track(new MeshStandardMaterial({ color: 0x694430, roughness: 0.95 }));
-  function block(w: number, h: number, d: number, x: number, y: number, z: number, mat: Material = trimMat, parent = group) {
+  function block(w: number, h: number, d: number, x: number, y: number, z: number, mat: Material = trimMat, parent: Group | Mesh = group) {
     const mesh = new Mesh(track(new BoxGeometry(w, h, d)), mat);
     mesh.position.set(x,y,z);
     parent.add(mesh);
@@ -91,6 +96,15 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     block(1.04, .41, .9, -.16, .93, .59, glass);
     block(1.18, .075, .96, -.16, 1.15, .59, red);
     block(2.26, .12, 1.1, 0, .35, .59, bodyMat);
+    for (const x of [-1.14, 1.14]) {
+      block(.12, .13, 1.04, x, .4, .59, trimMat);
+      block(.014, .09, .23, x * 1.06, .46, .59, paperMat);
+    }
+    for (const z of [.032, 1.142]) {
+      block(.025, .23, .015, -.29, .59, z, bodyMat);
+      block(.15, .033, .02, -.17, .69, z, trimMat);
+    }
+    for (const z of [.18,.99]) block(.035, .12, .19, -1.135, .6, z, paperMat);
     for (const x of [-.73,.75]) for (const z of [.08,1.09]) {
       cylinder(.24,.24,.18,x,.28,z,bodyMat).rotation.x = Math.PI/2;
       cylinder(.12,.12,.19,x,.28,z,trimMat).rotation.x = Math.PI/2;
@@ -106,6 +120,11 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     block(.86,.76,.63,0,.38,.04,doorMat);
     for (const y of [.12,.38,.67]) block(.91,.064,.68,0,y,.04,rust);
     block(.88,.07,.64,0,.79,.04,paperMat);
+    for (const x of [-.31, .31]) {
+      block(.075,.7,.032,x,.39,.377,trimMat);
+      for (const y of [.14,.67]) cylinder(.016,.016,.026,x,y,.40,bodyMat).rotation.x = Math.PI/2;
+    }
+    for (const y of [.24,.49,.59]) block(.69,.009,.006,0,y,.369,bodyMat);
     for (const x of [-.51,.51]) block(.052,1.94,.054,x,.97,-.14,bodyMat);
     for (const y of [.88,1.42,1.93]) block(1.12,.05,.38,0,y,.02,trimMat);
   } else if (feature === 'valve' || feature === 'isolation' || feature === 'pipe') {
@@ -115,22 +134,63 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
       const wheel = new Mesh(track(new TorusGeometry(feature === 'isolation' ? .29 : .20,.037,6,18)), rust);
       wheel.position.set(0,1.18,.26);
       group.add(wheel);
-      lever = block(.43,.048,.05,0,1.18,.27,rust);
+      lever = block(feature === 'isolation' ? .49 : .33,.048,.05,0,1.18,.27,rust);
+      const spokeWidth = feature === 'isolation' ? .49 : .33;
+      block(.044, spokeWidth, .05, 0, 0, 0, rust, lever);
+      cylinder(.07,.07,.085,0,1.18,.29,bodyMat).rotation.x = Math.PI / 2;
+      cylinder(.095,.095,.055,-.22,1.52,.165,trimMat).rotation.x = Math.PI / 2;
+      cylinder(.069,.069,.009,-.22,1.52,.196,paperMat).rotation.x = Math.PI / 2;
+      block(.008,.049,.008,-.22,1.54,.203,bodyMat).rotation.z = 0.61;
       block(.07,.07,.04,.25,1.54,.19,lampMat);
       block(.32,.08,.04,-.01,1.65,.18,paperMat);
     }
   } else if (feature === 'steam') {
-    cylinder(.14,.18,.5,0,1.12,.18,rust).rotation.x = Math.PI/2;
-    block(.22,.22,.14,0,1.12,.42,bodyMat);
-    block(.18,.16,.04,0,1.55,.09,paperMat);
-    plasma = track(new MeshBasicMaterial({ color: 0xb8c9cc, transparent: true, opacity: 0, depthWrite: false }));
+    const reach = CELL_SIZE_METERS - GAME_CONFIG.operations.steamWallInset;
+    const hazard = track(new MeshStandardMaterial({ color: 0x9a6e38, roughness: 0.86 }));
+    const pipeMat = track(new MeshStandardMaterial({ color: 0x534739, roughness: 0.62, metalness: 0.48 }));
+    const vent = cylinder(.11, .15, .47, 0, 1.12, .15, pipeMat);
+    vent.rotation.x = Math.PI / 2;
+    cylinder(.17, .17, .08, 0, 1.12, .34, trimMat).rotation.x = Math.PI / 2;
+    cylinder(.097, .097, .016, 0, 1.12, .385, bodyMat).rotation.x = Math.PI / 2;
+    block(.24, .11, .027, 0, 1.52, .03, lampMat);
+    for (const side of [-1, 1]) block(.046, .009, CELL_SIZE_METERS - 0.03,
+      side * GAME_CONFIG.operations.steamLaneHalfWidth, .009, reach - CELL_SIZE_METERS / 2, hazard);
+    vapor = track(new ShaderMaterial({
+      side: DoubleSide, transparent: true, depthWrite: false,
+      uniforms: { strength: { value: 0 }, time: { value: 0 } },
+      vertexShader: `
+        varying vec2 plumeUV;
+        void main() {
+          plumeUV = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float strength;
+        uniform float time;
+        varying vec2 plumeUV;
+        void main() {
+          float across = abs(plumeUV.y - 0.5) * 2.0;
+          float travel = plumeUV.x;
+          float flare = mix(0.11, 0.88, pow(travel, 0.7));
+          float edge = 1.0 - smoothstep(flare * 0.1, flare, across);
+          float billow = sin(26.0 * travel - 15.0 * time + sin(24.0 * plumeUV.y))
+            * sin(19.0 * travel - 7.0 * time - 11.0 * plumeUV.y);
+          float fade = smoothstep(0.0, 0.06, travel) * (1.0 - smoothstep(0.84, 1.0, travel));
+          gl_FragColor = vec4(vec3(0.70, 0.80, 0.83), strength * edge * fade * (0.68 + 0.32 * billow));
+        }
+      `,
+    }));
     effectModel = new Group();
+    effectModel.visible = false;
     group.add(effectModel);
-    for (let n = 0; n < GAME_CONFIG.steam.plumeCount; n += 1) {
-      const plume = new Mesh(track(new CylinderGeometry(.07 + n*.034,.09 + n*.04,.48,7)),plasma);
-      plume.rotation.x = Math.PI/2;
-      plume.position.set(Math.sin(n)*.09, 1.09 + n*.028,.52+n*.34);
-      effectModel.add(plume);
+    const plume = track(new PlaneGeometry(reach - 0.39, 1.56));
+    // Crossing ribbons follow the same lane as the collision volume.
+    for (let index = 0; index < GAME_CONFIG.steam.plumeCount; index += 1) {
+      const ribbon = new Mesh(plume, vapor);
+      ribbon.rotation.set(0, -Math.PI / 2, Math.PI * index / GAME_CONFIG.steam.plumeCount, 'YXZ');
+      ribbon.position.set(0, 1.11, (reach + 0.39) / 2);
+      effectModel.add(ribbon);
     }
   } else if (feature === 'anomaly') {
     plasma = track(new MeshBasicMaterial({ color: 0xff5745, transparent: true, opacity: 0, depthWrite: false }));
@@ -192,6 +252,8 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
       lever = new Mesh(leverGeo, trimMat);
       lever.position.set(0, box.position.y - 0.1, 0.2);
       lever.rotation.x = -0.5;
+      block(.14,.07,.09,0,.15,.018,bodyMat,lever);
+      block(.13,.013,.092,0,.165,.018,trimMat,lever);
       group.add(lever);
       if (feature === 'shutter') {
         effectModel = new Group();
@@ -232,6 +294,11 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     const knob = new Mesh(track(new BoxGeometry(0.06, 0.08, 0.08)), trimMat);
     knob.position.set(doorWidth - 0.14, -0.05, 0.095);
     hinge.add(knob);
+    for (const y of [-doorHeight * .35, doorHeight * .35]) {
+      block(.042,.17,.056,.022,y,.052,trimMat,hinge);
+    }
+    block(doorWidth * .87,.27,.016,doorWidth / 2,-doorHeight * .34,.071,bodyMat,hinge);
+    block(.13,.23,.014,doorWidth - .14,-.05,.072,rust,hinge);
 
     const lampGeo = track(new BoxGeometry(0.13, 0.13, 0.05));
     const lamp = new Mesh(lampGeo, lampMat);
@@ -289,6 +356,9 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     const handle = new Mesh(track(new BoxGeometry(0.035, 0.16, 0.035)), bodyMat);
     handle.position.set(doorW - 0.06, 0, 0.039);
     hinge.add(handle);
+    for (let row = 0; row < 5; row += 1) block(.23,.011,.008,doorW * .55,.48 + row * .031,.025,bodyMat,hinge);
+    block(.15,.055,.009,doorW * .55,.29,.028,paperMat,hinge);
+    block(.08,.025,.01,doorW - .06,-.15,.025,rust,hinge);
 
     // 门轴上的合页片
     for (const y of [-doorH * 0.3, doorH * 0.3]) {
@@ -313,6 +383,7 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     const clip = new Mesh(track(new BoxGeometry(0.055, 0.009, 0.026)), trimMat);
     clip.position.set(-0.062, 0.063, -0.071);
     group.add(clip);
+    for (let line = 0; line < 4; line += 1) block(.13 + line * .01,.004,.007,.05,.061,-.014 + line * .023,bodyMat);
   }
 
   let state: PropState = 'idle';
@@ -338,14 +409,19 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     },
     setEffect(value) {
       action = value;
+      if (vapor && effectModel) {
+        effectModel.visible = value >= 0.24;
+        vapor.uniforms.strength!.value = GAME_CONFIG.steam.opacity * value;
+        lampMat.color.setHex(value >= 0.24 ? 0xff9b38 : 0x613b2c);
+      }
       if (plasma) {
         if (feature === 'alarm-car' || feature === 'car') plasma.color.setHex(value > 0 ? 0xffb835 : 0x7d2a1a);
-        else plasma.opacity = feature === 'steam' ? value * GAME_CONFIG.steam.opacity : value;
+        else plasma.opacity = value;
       }
       if ((feature === 'shutter' || feature === 'rollup') && effectModel) effectModel.position.y = value * 2.45;
     },
     update(dt) {
-      if (feature === 'steam' && effectModel && action > 0) effectModel.rotation.z += dt * GAME_CONFIG.steam.rotationSpeed;
+      if (vapor && action >= 0.24) vapor.uniforms.time!.value += dt;
       if (!hinge) return;
       if (feature === 'car' || feature === 'alarm-car') {
         hinge.rotation.z += ((state === 'open' ? .9 : 0) - hinge.rotation.z) * Math.min(1, dt*9);
