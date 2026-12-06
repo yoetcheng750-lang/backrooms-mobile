@@ -1122,41 +1122,19 @@ input[type="range"]::-webkit-slider-thumb {
 .hud-actions button svg { width: 20px; height: 20px; fill: currentColor; }
 .hud-actions button span { font-size: 9px; letter-spacing: 1px; }
 
-/* 上帝模式飞行按钮：独立纵向一组，定位在左侧，可拖动 */
-.hud-flybar {
-  position: absolute;
-  left: var(--control-x, 9%);
-  top: var(--control-y, 50%);
-  transform: translate(-50%, -50%) scale(var(--control-scale, 1));
-  transform-origin: center;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  z-index: 6;
-}
-
-.hud-flybar button {
-  box-sizing: border-box;
-  width: var(--action-size);
-  height: var(--action-size);
-  padding: 0;
-  border-radius: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  border: 1px solid rgba(120, 220, 255, .45);
-  background: radial-gradient(circle at 50% 44%, rgba(22, 40, 52, .78), rgba(8, 14, 18, .55));
+/* 上帝模式上升键：沿用动作列的尺寸，只加一圈蓝色以示区别 */
+#btnFlyUp {
+  border-color: rgba(120, 220, 255, .45);
   color: #bfe9ff;
-  touch-action: none;
 }
-
-.hud-flybar button svg { width: 20px; height: 20px; fill: currentColor; }
-.hud-flybar button span { font-size: 9px; letter-spacing: 1px; }
-.hud-flybar button.on {
+#btnFlyUp.on {
   background: rgba(90, 200, 255, .28);
   box-shadow: 0 0 14px rgba(90, 200, 255, .42) inset;
+}
+/* 上帝模式下蹲下键兼作下降，同样加蓝边提示 */
+#btnCrouch.is-descend {
+  border-color: rgba(120, 220, 255, .45);
+  color: #bfe9ff;
 }
 .hud-actions button.on { border-color: var(--gold); color: #fff2cc; }
 .hud-actions .hud-to-menu {

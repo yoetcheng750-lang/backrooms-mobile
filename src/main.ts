@@ -48,6 +48,8 @@ const GOD_MODE_CODE = 'chr2012';
 let godMode = false;
 /** 飞行升降输入：1 上升 / -1 下降 / 0 悬停（松开即停） */
 let flyLift = 0;
+/** 由 begin() 注册：上帝模式切换时用来刷新蹲下键的文案与状态 */
+let refreshCrouchUi: (() => void) | undefined;
 
 interface Settings {
   quality: QualityLevel;
@@ -1074,9 +1076,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   let crouchKeyWasDown = false;
   const hideCooldowns = new Map<string, number>();
 
+  refreshCrouchUi = updateCrouchButton;
+
   function updateCrouchButton(): void {
     crouchButton?.classList.toggle('on', crouching || !!activeHideSpot || !!hideTransition);
-    const label = hideTransition ? (hideTransition.entering ? '进入中' : '离开中') : activeHideSpot ? '离开' : '蹲下';
+    const label = godMode ? '下降'
+      : hideTransition ? (hideTransition.entering ? '进入中' : '离开中') : activeHideSpot ? '离开' : '蹲下';
     const span = crouchButton?.querySelector('span');
     if (span) span.textContent = label;
     crouchButton?.setAttribute('aria-label', label);
@@ -1159,7 +1164,30 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   if (!torch.on) world.toggleTorch?.();
   setTorchOn(torch.on);
 
-  crouchButton?.addEventListener('click', toggleCrouchOrHide, { signal: sig });
+  // 上帝模式：蹲下键按住 = 下降（松开悬停）；正常模式：点击切换蹲下 / 进出洞口
+  crouchButton?.addEventListener('pointerdown', (event) => {
+    if (!godMode) return;
+    event.preventDefault();
+    flyLift = -1;
+    crouchButton.classList.add('on');
+  }, { signal: sig });
+  const endDescend = (): void => {
+    if (flyLift !== -1) return;
+    flyLift = 0;
+    crouchButton?.classList.remove('on');
+  };
+  crouchButton?.addEventListener('pointerup', endDescend, { signal: sig });
+  crouchButton?.addEventListener('pointercancel', endDescend, { signal: sig });
+  crouchButton?.addEventListener('pointerleave', endDescend, { signal: sig });
+  crouchButton?.addEventListener('click', (event) => {
+    // 上帝模式下这次点击已经用于下降，不再触发蹲下/躲藏
+    if (godMode) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    toggleCrouchOrHide();
+  }, { signal: sig });
   torchButton?.addEventListener('click', () => {
     if (torch.charge > 0) {
       setTorchOn(!torch.on);
@@ -2797,37 +2825,40 @@ function bindSettings(): void {
     input.blur();
   });
 
-  // ---- 飞行按钮：按下持续升降，松开立即悬停（不保留惯性） ----
-  function bindFlyButton(id: string, direction: 1 | -1): void {
-    const el = document.getElementById(id);
+  // ---- 上升键：按住持续升高，松开立即悬停（不保留惯性）----
+  // 下降由蹲下键兼任（见 crouchButton 的 pointer 处理），不再单独占一个按钮。
+  function bindHoldButton(el: HTMLElement | null, begin: () => void, end: () => void): void {
     if (!el) return;
-    const start = (event: Event) => {
-      event.preventDefault();
-      if (!godMode) return;
-      flyLift = direction;
-      el.classList.add('on');
-    };
-    const stop = () => {
-      // 只有当前按的是自己才清，避免两个按钮互相打断
-      if (flyLift === direction) flyLift = 0;
-      el.classList.remove('on');
-    };
+    const start = (event: Event) => { event.preventDefault(); begin(); };
     el.addEventListener('pointerdown', start);
-    el.addEventListener('pointerup', stop);
-    el.addEventListener('pointercancel', stop);
-    el.addEventListener('pointerleave', stop);
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('pointerleave', end);
   }
-  bindFlyButton('btnFlyUp', 1);
-  bindFlyButton('btnFlyDown', -1);
 
-  /** 飞行按钮组只在上帝模式开启时出现 */
+  const flyUpButton = document.getElementById('btnFlyUp');
+  bindHoldButton(flyUpButton,
+    () => {
+      if (!godMode) return;
+      flyLift = 1;
+      flyUpButton?.classList.add('on');
+    },
+    () => {
+      if (flyLift === 1) flyLift = 0;
+      flyUpButton?.classList.remove('on');
+    });
+
+  /** 上升键只在上帝模式开启时出现；蹲下键切成下行形态 */
   function syncFlyUi(): void {
-    const visible = godMode;
-    document.querySelector<HTMLElement>('[data-drag="fly"]')?.classList.toggle('hidden', !visible);
-    if (!visible) {
+    flyUpButton?.classList.toggle('hidden', !godMode);
+    const crouch = document.getElementById('btnCrouch');
+    crouch?.classList.toggle('is-descend', godMode);
+    if (!godMode) {
       flyLift = 0;
-      for (const id of ['btnFlyUp', 'btnFlyDown']) document.getElementById(id)?.classList.remove('on');
+      flyUpButton?.classList.remove('on');
+      crouch?.classList.remove('on');
     }
+    refreshCrouchUi?.();
   }
 
   // 退出：关掉上帝模式、清掉指令码与解锁状态，回到「从未输入过」的默认状态
