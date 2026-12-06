@@ -28,6 +28,9 @@ export interface PlayerConfig {
   readonly staminaRunResume: number;
 }
 
+/** 上帝模式飞行的垂直速度（米/秒） */
+const FLY_SPEED = 9;
+
 /** 体力配置值到实际每秒速率的换算系数（见 staminaRun 注释）。 */
 const STAMINA_RATE_SCALE = 0.5;
 
@@ -58,6 +61,8 @@ export interface PlayerInput {
   readonly crouch?: boolean;
   /** 开发者·上帝模式：跳过墙体碰撞，可以穿过走廊与房间的墙 */
   readonly noclip?: boolean;
+  /** 飞行升降：1 = 上升，-1 = 下降，0 = 悬停（上帝模式开启时才生效） */
+  readonly lift?: number;
 }
 
 export interface PlayerState {
@@ -65,6 +70,8 @@ export interface PlayerState {
   /** 世界坐标（米），玩家中心点 */
   x: number;
   z: number;
+  /** 上帝模式飞行高度（米，相对地面 0）：非 0 时相机抬到该高度，且不做地面吸附 */
+  flyY?: number;
   vx: number;
   vz: number;
   /** 头部晃动的相位（供渲染层算 bob） */
@@ -327,6 +334,18 @@ export function stepPlayer(
         : walking ? config.staminaWalkRegen : config.staminaJogRegen;
       state.stamina = Math.min(1, state.stamina + regen * STAMINA_RATE_SCALE * sub);
     }
+  }
+
+  // 上帝模式飞行：只在 noclip 下生效，松开立刻停住（不保留惯性，避免飞上去下不来）。
+  if (input.noclip) {
+    const lift = input.lift ?? 0;
+    if (lift !== 0) {
+      state.flyY = (state.flyY ?? 0) + lift * FLY_SPEED * dt;
+      // 上限 220 米、下限 -60 米：够飞到天上和地下，又不会飞进数值深渊
+      state.flyY = Math.max(-60, Math.min(220, state.flyY));
+    }
+  } else if (state.flyY) {
+    state.flyY = 0;
   }
 
   state.actualSpeed = distance / dt;

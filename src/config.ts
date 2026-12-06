@@ -63,6 +63,8 @@ export const GAME_CONFIG = {
     grainStrength: 0.0009,
     scanlineStrength: 0.0008,
     warmGrade: 0.045,
+    /** 镜头色差强度：0 = 关，1 = 强烈红绿描边（约 4 像素错位） */
+    aberration: 0.55,
     torchIntensity: 36,
     torchDistance: 19,
     torchAngle: 0.357,

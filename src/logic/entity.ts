@@ -280,7 +280,8 @@ export function stepEntity(
     const near = Math.hypot(state.x - hideExit.x, state.z - hideExit.z);
     state.searchTime = (state.searchTime ?? 0) + dt;
     state.mode = 'search';
-    if (state.searchTime < 4.5) {
+    // 玩家钻进洞口后，实体要在洞口附近搜寻满 10 秒才放弃（原来只有 4.5 秒，太快走开）
+    if (state.searchTime < 10) {
       if (near > 1.25) {
         state.repel -= dt;
         if (state.repel <= 0) {

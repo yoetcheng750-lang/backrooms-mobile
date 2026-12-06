@@ -46,6 +46,8 @@ const params = new URLSearchParams(location.search);
 const GOD_MODE_CODE = 'chr2012';
 /** 开发者·上帝模式：由指令码解锁，开启后穿墙移动 */
 let godMode = false;
+/** 飞行升降输入：1 上升 / -1 下降 / 0 悬停（松开即停） */
+let flyLift = 0;
 
 interface Settings {
   quality: QualityLevel;
@@ -1448,7 +1450,15 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           sprint: input.state.sprint,
           crouch: crouching,
           noclip: godMode,
+          lift: flyLift,
         }, dt);
+        // 上帝模式：体力与理智锁死在满值，倒计时不推进
+        if (godMode) {
+          player.stamina = 1;
+          player.exhausted = false;
+          sanity = 1;
+          zeroElapsed = 0;
+        }
 
         let speed = result.speed;
         if (hiding && player.chocolate) player.chocolate = Math.max(0, player.chocolate - dt);
@@ -2315,7 +2325,9 @@ function stopMenuScene(): void {
 
 function ensureMusic(): MusicPlayer {
   if (!music) {
-    music = createMusic('music/menu.ogg', settings.musicVolume);
+    // menu-long.ogg 是 21.8 分钟的连续版本（内部接缝逐个交叉淡化、首尾也做过淡化），
+    // 用原生 loop 单实例即可无缝，循环间隔约 22 分钟，几乎不会被听到。
+    music = createMusic('music/menu-long.ogg', settings.musicVolume, 0, true);
   }
   return music;
 }
@@ -2736,6 +2748,7 @@ function bindSettings(): void {
     toggle?.setAttribute('disabled', String(!unlocked));
     if (text) text.textContent = unlocked ? (godMode ? '开启' : '关闭') : '未解锁';
     if (hint && unlocked) hint.textContent = `指令码已生效。上帝模式${godMode ? '开启中' : '已解锁但未开启'}。`;
+    syncFlyUi();
   }
 
   function runDevCode(raw: string): void {
@@ -2770,6 +2783,41 @@ function bindSettings(): void {
     input.value = '';
     input.blur();
   });
+
+  // ---- 飞行按钮：按下持续升降，松开立即悬停（不保留惯性） ----
+  function bindFlyButton(id: string, direction: 1 | -1): void {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const start = (event: Event) => {
+      event.preventDefault();
+      if (!godMode) return;
+      flyLift = direction;
+      el.classList.add('on');
+    };
+    const stop = () => {
+      // 只有当前按的是自己才清，避免两个按钮互相打断
+      if (flyLift === direction) flyLift = 0;
+      el.classList.remove('on');
+    };
+    el.addEventListener('pointerdown', start);
+    el.addEventListener('pointerup', stop);
+    el.addEventListener('pointercancel', stop);
+    el.addEventListener('pointerleave', stop);
+  }
+  bindFlyButton('btnFlyUp', 1);
+  bindFlyButton('btnFlyDown', -1);
+
+  /** 飞行按钮只在上帝模式开启时出现 */
+  function syncFlyUi(): void {
+    const visible = godMode;
+    for (const id of ['btnFlyUp', 'btnFlyDown']) {
+      document.getElementById(id)?.classList.toggle('hidden', !visible);
+    }
+    if (!visible) {
+      flyLift = 0;
+      for (const id of ['btnFlyUp', 'btnFlyDown']) document.getElementById(id)?.classList.remove('on');
+    }
+  }
 
   document.getElementById('btnGodMode')?.addEventListener('click', () => {
     if (settings.godUnlocked !== true) return;

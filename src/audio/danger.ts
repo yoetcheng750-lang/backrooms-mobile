@@ -1,4 +1,6 @@
 export const GROWL_RANGE_METERS = 15;
+/** 实体近身范围：这个距离内能听到它自己的喘息和脚步 */
+export const ENTITY_BREATH_RANGE_METERS = 10;
 const GROWL_REARM_METERS = 17;
 const GROWL_REPEAT_SECONDS = 8;
 const CHASE_ROAR_INTERVAL = 2.2;
@@ -86,6 +88,9 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
   let chaseTimer = 0;
   let locatorTimer = 0;
   let entityStepTimer = 0;
+  /** 实体自身的喘息节拍（与玩家呼吸分开） */
+  let entityBreathTimer = 0;
+  let entityBreathIn = true;
   let entityStepPhase = false;
   let breathing = false;
   let breathIn = true;
@@ -253,6 +258,8 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
     locatorTimer = 0;
     entityStepTimer = 0;
     entityStepPhase = false;
+    entityBreathTimer = 0;
+    entityBreathIn = true;
     breathing = false;
     breathTimer = 0;
     clock.near = false;
@@ -288,7 +295,11 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
       }
 
       // 追逐时加入实体自身的重脚步；与低吼共用同一世界坐标和 HRTF 定位。
-      if (threat && chasing && threat.distance <= 25 && Number.isFinite(threat.x) && Number.isFinite(threat.z)) {
+      // 追逐时 25 米内能听到重脚步；非追逐但已贴近到 10 米内时也播（躲藏时它就在洞口附近走）
+      const nearEnough = threat !== undefined && threat.distance <= ENTITY_BREATH_RANGE_METERS;
+      const stepAudible = threat && Number.isFinite(threat.x) && Number.isFinite(threat.z)
+        && ((chasing && threat.distance <= 25) || nearEnough);
+      if (stepAudible) {
         entityStepTimer -= dt;
         if (entityStepTimer <= 0) {
           const distanceGain = 1 / (1 + threat.distance * 0.052);
@@ -298,6 +309,20 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
         }
       } else {
         entityStepTimer = 0;
+      }
+
+      // 实体自身的喘息：10 米内低沉、缓慢，比玩家呼吸更低更长
+      if (nearEnough && threat) {
+        entityBreathTimer -= dt;
+        if (entityBreathTimer <= 0) {
+          const gain = 0.05 * (1 / (1 + threat.distance * 0.22)) * (0.72 ** threat.walls);
+          voice(noise, 0.46, gain, entityBreathIn ? 235 : 155, 0, entityBreathIn ? 0.2 : 0.26,
+            'lowpass', Math.random() * 0.5, threat);
+          entityBreathTimer = entityBreathIn ? 1.15 : 1.65;
+          entityBreathIn = !entityBreathIn;
+        }
+      } else {
+        entityBreathTimer = 0;
       }
 
       const shouldBreathe = exhausted || hidden;

@@ -1121,6 +1121,16 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .hud-actions button svg { width: 20px; height: 20px; fill: currentColor; }
 .hud-actions button span { font-size: 9px; letter-spacing: 1px; }
+
+/* 上帝模式的上升/下降：只在解锁并开启时显示 */
+.hud-fly {
+  border-color: rgba(120, 220, 255, .45) !important;
+}
+
+.hud-fly.on {
+  background: rgba(90, 200, 255, .22);
+  box-shadow: 0 0 12px rgba(90, 200, 255, .35) inset;
+}
 .hud-actions button.on { border-color: var(--gold); color: #fff2cc; }
 .hud-actions .hud-to-menu {
   flex-basis: var(--menu-button-height);

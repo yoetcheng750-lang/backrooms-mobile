@@ -33,6 +33,7 @@ uniform vec4 uAnalog;
 uniform float uHeat;
 uniform vec2 uResolution;
 uniform float uVignette;
+uniform float uAberration;
 uniform float uGrain;
 uniform float uScanline;
 uniform float uWarmGrade;
@@ -77,9 +78,16 @@ void main() {
   vec3 color = fxaa(uv);
   vec2 radial = (vUv - 0.5) * vec2(1.15, 1.0);
   float edgeLens = smoothstep(0.18, 0.72, length(radial));
-  float fringing = 1.5 * uAnalog.y * px.x * (1.0 + edgeLens * 2.4);
-  color.r = mix(color.r, texture2D(tDiffuse, uv + vec2(fringing, 0.0)).r, (.20 + edgeLens * .20) * uAnalog.y);
-  color.b = mix(color.b, texture2D(tDiffuse, uv - vec2(fringing, 0.0)).b, (.20 + edgeLens * .20) * uAnalog.y);
+  // 镜头色差：R 与 G 沿径向朝相反方向错开，越靠画面边缘越强。
+  // 之前只按左右水平错开 R/B 且强度绑在 VHS 上，只在边缘轻微发青；
+  // 这里改成常驻的红绿描边，中心几乎不动、四角最明显。
+  vec2 abDir = normalize(radial + vec2(1e-6));
+  float abAmount = uAberration * (0.12 + edgeLens * edgeLens * 1.9) * 6.0 * px.x * (1.0 + uAnalog.y * 0.5);
+  if (abAmount > 0.00001) {
+    color.r = texture2D(tDiffuse, uv + abDir * abAmount).r;
+    color.g = texture2D(tDiffuse, uv - abDir * abAmount * 0.75).g;
+    color.b = mix(color.b, texture2D(tDiffuse, uv - abDir * abAmount * 0.35).b, 0.5);
+  }
   if (uAnalog.z > .025) {
     vec2 blurAxis = normalize(radial + vec2(0.0001)) * px * (4.0 + edgeLens * 3.0) * uAnalog.z;
     vec3 offA = texture2D(tDiffuse, uv + blurAxis).rgb;
@@ -127,6 +135,7 @@ export function createPostFX(renderer: WebGLRenderer) {
       uGrain: { value: GAME_CONFIG.post.grainStrength },
       uScanline: { value: GAME_CONFIG.post.scanlineStrength },
       uWarmGrade: { value: GAME_CONFIG.post.warmGrade },
+      uAberration: { value: GAME_CONFIG.post.aberration },
       uResolution: { value: new Float32Array([1, 1]) },
     },
     depthTest: false,

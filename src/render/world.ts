@@ -775,7 +775,8 @@ export function createWorld(init: WorldInit): WorldRender {
       } else {
         const hidden = Math.max(0, Math.min(1, hideBlend));
         const eyeHeight = EYE_HEIGHT + bobOffset(state) * (1 - hidden) + (NICHE_EYE_HEIGHT - EYE_HEIGHT) * hidden;
-        camera.position.set(state.x, eyeHeight, state.z);
+        // 上帝模式飞行：flyY 直接叠到眼高上，可以升到天花板之外或沉到地板以下
+        camera.position.set(state.x, eyeHeight + (state.flyY ?? 0), state.z);
         const hidePitch = Math.max(-HIDE_PITCH_LIMIT, Math.min(HIDE_PITCH_LIMIT, pitch));
         const viewPitch = pitch * (1 - hidden) + hidePitch * hidden;
         camera.rotation.set(viewPitch, -yaw - Math.PI / 2, 0);
