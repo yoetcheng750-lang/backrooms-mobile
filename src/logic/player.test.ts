@@ -80,10 +80,10 @@ describe('移动', () => {
     expect(slow.actualSpeed).toBeGreaterThan(0);
     expect(slow.actualSpeed).toBeLessThan(DEFAULT_PLAYER_CONFIG.walkSpeed);
     expect(slow.z).toBeCloseTo(4.5, 6);
-    expect(slow.stamina).toBeCloseTo(0.5, 6);
+    expect(slow.stamina).toBeCloseTo(0.45, 6);
     expect(fast.mode).toBe('jog');
     expect(fast.actualSpeed).toBeCloseTo(3.6, 6);
-    expect(fast.stamina).toBeCloseTo(0.46, 6);
+    expect(fast.stamina).toBeCloseTo(0.43, 6);
   });
 
   it('只有明确的持续跑步输入才能到达 5.4 m/s，松开后恢复快走', () => {
@@ -92,26 +92,39 @@ describe('移动', () => {
     run(grid, p, input({ forward: 1, sprint: true }), 1);
     expect(p.mode).toBe('run');
     expect(p.actualSpeed).toBeCloseTo(5.4, 6);
-    expect(p.stamina).toBeCloseTo(0.845, 6);
+    expect(p.stamina).toBeCloseTo(0.9225, 6);
 
     run(grid, p, input({ forward: 1 }), 0.5);
     expect(p.mode).toBe('jog');
     expect(p.actualSpeed).toBeCloseTo(3.6, 6);
-    expect(p.stamina).toBeCloseTo(0.875, 6);
+    expect(p.stamina).toBeCloseTo(0.9375, 6);
+  });
+
+  it('巧克力只在有效时间提高 10% 跑速，并降低三分之一的消耗', () => {
+    const grid = makeGrid(80, 12, () => false);
+    const ordinary = createPlayer(grid);
+    const boosted = createPlayer(grid);
+    boosted.chocolate = 12;
+    const sprint = input({ forward: 1, sprint: true });
+    run(grid, ordinary, sprint, 1);
+    run(grid, boosted, sprint, 1);
+    expect(boosted.actualSpeed).toBeCloseTo(ordinary.actualSpeed * 1.1);
+    expect(1 - boosted.stamina).toBeCloseTo((1 - ordinary.stamina) * 2/3);
+    expect(boosted.chocolate).toBeCloseTo(11);
   });
 
   it('耗到零会强制降档，快走超过两秒且不到 30% 也继续锁跑', () => {
     const grid = makeGrid(60, 10, () => false);
     const p = createPlayer(grid);
     const sprint = input({ forward: 1, sprint: true });
-    p.stamina = 0.001;
+    p.stamina = 0.0005;
     stepPlayer(grid, p, sprint, 1 / 120);
     expect(p.stamina).toBe(0);
     expect(p.exhausted).toBe(true);
     expect(p.mode).toBe('jog');
 
     run(grid, p, sprint, 2.5);
-    expect(p.stamina).toBeCloseTo(0.15, 5);
+    expect(p.stamina).toBeCloseTo(0.075, 5);
     expect(p.mode).toBe('jog');
     expect(p.exhausted).toBe(true);
 

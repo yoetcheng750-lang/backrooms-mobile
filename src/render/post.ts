@@ -28,6 +28,8 @@ uniform float uStress;
 uniform float uFilm;
 uniform float uHide;
 uniform float uSharpness;
+uniform vec4 uAnalog;
+uniform float uHeat;
 uniform vec2 uResolution;
 varying vec2 vUv;
 
@@ -63,7 +65,19 @@ vec3 fxaa(vec2 uv) {
 
 void main() {
   vec2 px = 1.0 / max(uResolution, vec2(1.0));
-  vec3 color = fxaa(vUv);
+  float tick = floor(uAnalog.x * 12.0);
+  float jump = step(.992, fract(sin(tick * 1.916) * 1831.57));
+  vec2 uv = vUv + vec2((jump * .0024 + sin(uAnalog.x * 2.8) * .00035) * uAnalog.y, 0.0);
+  uv.x += sin(uv.y * 63.0 + uAnalog.x * 3.0) * uHeat * .003;
+  vec3 color = fxaa(uv);
+  float fringing = 1.5 * uAnalog.y * px.x;
+  color.r = mix(color.r, texture2D(tDiffuse, uv + vec2(fringing, 0.0)).r, .32 * uAnalog.y);
+  color.b = mix(color.b, texture2D(tDiffuse, uv - vec2(fringing, 0.0)).b, .32 * uAnalog.y);
+  if (uAnalog.z > .025) {
+    vec3 offA = texture2D(tDiffuse, uv + px * vec2(6.0, 1.0) * uAnalog.z).rgb;
+    vec3 offB = texture2D(tDiffuse, uv - px * vec2(6.0, 1.0) * uAnalog.z).rgb;
+    color = mix(color, (offA + offB) * .5, uAnalog.z * .53);
+  }
   vec3 average = (texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb +
                   texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb +
                   texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb +
@@ -75,7 +89,12 @@ void main() {
   color *= uExposure * (1.0 - vignette * (uFilm + uStress * 0.08));
   color *= 1.0 - hideVignette * 0.31;
   color *= vec3(1.018, 1.0, 0.965);
-  gl_FragColor = vec4(color, 1.0);
+  float noise = fract(sin(dot(floor(gl_FragCoord.xy / 1.5),vec2(12.9898,78.233)) + tick) * 43758.5453) - .5;
+  float scan = sin(gl_FragCoord.y * 1.9);
+  color = mix(color, vec3(luma(color)), .16 * uAnalog.y);
+  color *= (1.0 - .12 * uAnalog.y) * (1.0 - uAnalog.w) + scan * .018 * uAnalog.y;
+  color += noise * (.024 + jump * .034) * uAnalog.y;
+  gl_FragColor = vec4(max(color,0.0), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -93,6 +112,8 @@ export function createPostFX(renderer: WebGLRenderer) {
       uFilm: { value: 0.16 },
       uHide: { value: 0 },
       uSharpness: { value: -0.065 },
+      uAnalog: { value: new Float32Array(4) },
+      uHeat: { value: 0 },
       uResolution: { value: new Float32Array([1, 1]) },
     },
     depthTest: false,
@@ -116,6 +137,14 @@ export function createPostFX(renderer: WebGLRenderer) {
       if (target.width !== pixelWidth || target.height !== pixelHeight) target.setSize(pixelWidth, pixelHeight);
       material.uniforms.uFilm!.value = film;
       setPostResolution(material.uniforms.uResolution!.value as Float32Array, pixelWidth, pixelHeight);
+    },
+    setHeat(value: number) { material.uniforms.uHeat!.value = value; },
+    setAnalog(time: number, amount: number, motion: number, fade: number) {
+      const data = material.uniforms.uAnalog!.value as Float32Array;
+      data[0] = time;
+      data[1] = amount;
+      data[2] = motion;
+      data[3] = fade;
     },
     setSharpness(value: number) {
       material.uniforms.uSharpness!.value = Math.max(-0.12, Math.min(0.18, value));

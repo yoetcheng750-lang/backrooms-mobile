@@ -1,13 +1,15 @@
 import {
   BoxGeometry,
   BufferGeometry,
+  CylinderGeometry,
+  TorusGeometry,
   Group,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   type Material,
 } from 'three';
-import type { PropKind } from '../logic/level';
+import type { PropDef, PropKind } from '../logic/level';
 import { DOOR_FRAME_HEIGHT, DOOR_FRAME_WIDTH } from './doorway';
 
 /**
@@ -19,18 +21,20 @@ export type PropState = 'idle' | 'active' | 'open';
 export interface PropView {
   readonly group: Group;
   setState(state: PropState): void;
+  setEffect(value: number): void;
+  setCells(count: number): void;
   update(dt: number): void;
   dispose(): void;
 }
 
 const METAL = 0x34332f;
 const METAL_LIGHT = 0x756d5a;
-const LAMP_OFF = 0xffb23f;
+const LAMP_OFF = 0xe44b34;
 const LAMP_ON = 0x63e69a;
 const DOOR = 0x3a3126;
 const PAPER = 0xb8ac88;
 
-export function createPropView(kind: PropKind): PropView {
+export function createPropView(kind: PropKind, feature?: PropDef['feature'], dynamic = false): PropView {
   const disposables: Array<BufferGeometry | Material> = [];
   const track = <T extends BufferGeometry | Material>(item: T): T => {
     disposables.push(item);
@@ -49,11 +53,92 @@ export function createPropView(kind: PropKind): PropView {
   group.name = `${kind}-objective`;
   let lever: Mesh | null = null;
   let hinge: Group | undefined;
+  let plasma: MeshBasicMaterial | undefined;
+  let effectModel: Group | undefined;
+  let action = 0;
+  const sockets: MeshBasicMaterial[] = [];
+  const rust = track(new MeshStandardMaterial({ color: 0x694430, roughness: 0.95 }));
+  function block(w: number, h: number, d: number, x: number, y: number, z: number, mat: Material = trimMat, parent = group) {
+    const mesh = new Mesh(track(new BoxGeometry(w, h, d)), mat);
+    mesh.position.set(x,y,z);
+    parent.add(mesh);
+    return mesh;
+  }
 
-  if (kind === 'breaker' || kind === 'mains') {
+  function cylinder(top: number, bottom: number, h: number, x: number, y: number, z: number, mat: Material = trimMat) {
+    const mesh = new Mesh(track(new CylinderGeometry(top, bottom, h, 10)), mat);
+    mesh.position.set(x,y,z);
+    group.add(mesh);
+    return mesh;
+  }
+
+  if (feature === 'rollup') {
+    group.rotation.y = Math.PI/2;
+    effectModel = new Group();
+    for (let row = 0; row < 15; row += 1) block(2.92,.155,.096,0,.10+row*.154,0,row%2 ? trimMat : bodyMat,effectModel);
+    group.add(effectModel);
+    for (const x of [-1.43,1.43]) block(.09,2.82,.19,x,1.41,0,bodyMat);
+    block(2.92,.35,.28,0,2.72,0,rust);
+  } else if (feature === 'car' || feature === 'alarm-car') {
+    const red = track(new MeshStandardMaterial({ color: feature === 'alarm-car' ? 0x543a35 : 0x4a5253, roughness: 0.76, metalness: 0.38 }));
+    const glass = track(new MeshStandardMaterial({ color: 0x222b2a, roughness: 0.35, metalness: 0.2 }));
+    const lane = track(new MeshStandardMaterial({ color: 0xa79460, roughness: .83 }));
+    for (const x of [-1.39,1.39]) block(.055,.007,1.9,x,.007,.82,lane);
+    const puddle = track(new MeshStandardMaterial({ color: 0x43494a, roughness: .22, metalness: .44, transparent: true, opacity: .63 }));
+    cylinder(.63,.72,.008,-.57,.012,1.16,puddle).scale.set(1.1,1,.44);
+    block(2.25, .47, 1.08, 0, .52, .58, red);
+    block(1.04, .41, .9, -.16, .93, .59, glass);
+    block(1.18, .075, .96, -.16, 1.15, .59, red);
+    block(2.26, .12, 1.1, 0, .35, .59, bodyMat);
+    for (const x of [-.73,.75]) for (const z of [.08,1.09]) {
+      cylinder(.24,.24,.18,x,.28,z,bodyMat).rotation.x = Math.PI/2;
+      cylinder(.12,.12,.19,x,.28,z,trimMat).rotation.x = Math.PI/2;
+    }
+    hinge = new Group();
+    hinge.position.set(.47,.78,.62);
+    block(.64,.075,1.02,.31,0,0,red,hinge);
+    group.add(hinge);
+    plasma = track(new MeshBasicMaterial({ color: 0x7d2a1a }));
+    for (const z of [.17,.99]) block(.028,.13,.18,1.13,.58,z,plasma);
+    if (feature === 'alarm-car') block(.085,.03,.05,-.43,.76,1.046,lampMat);
+  } else if (feature === 'crate') {
+    block(.86,.76,.63,0,.38,.04,doorMat);
+    for (const y of [.12,.38,.67]) block(.91,.064,.68,0,y,.04,rust);
+    block(.88,.07,.64,0,.79,.04,paperMat);
+    for (const x of [-.51,.51]) block(.052,1.94,.054,x,.97,-.14,bodyMat);
+    for (const y of [.88,1.42,1.93]) block(1.12,.05,.38,0,y,.02,trimMat);
+  } else if (feature === 'valve' || feature === 'isolation' || feature === 'pipe') {
+    cylinder(.16,.16,1.82,0,1.12,.04,rust);
+    for (const y of [.35,1.77]) cylinder(.205,.205,.09,0,y,.04,bodyMat);
+    if (feature !== 'pipe') {
+      const wheel = new Mesh(track(new TorusGeometry(feature === 'isolation' ? .29 : .20,.037,6,18)), rust);
+      wheel.position.set(0,1.18,.26);
+      group.add(wheel);
+      lever = block(.43,.048,.05,0,1.18,.27,rust);
+      block(.07,.07,.04,.25,1.54,.19,lampMat);
+      block(.32,.08,.04,-.01,1.65,.18,paperMat);
+    }
+  } else if (feature === 'steam') {
+    cylinder(.14,.18,.5,0,1.12,.18,rust).rotation.x = Math.PI/2;
+    block(.22,.22,.14,0,1.12,.42,bodyMat);
+    block(.18,.16,.04,0,1.55,.09,paperMat);
+    plasma = track(new MeshBasicMaterial({ color: 0xb8c9cc, transparent: true, opacity: 0, depthWrite: false }));
+    effectModel = new Group();
+    group.add(effectModel);
+    for (let n = 0; n < 5; n += 1) {
+      const plume = new Mesh(track(new CylinderGeometry(.07 + n*.034,.09 + n*.04,.48,7)),plasma);
+      plume.rotation.x = Math.PI/2;
+      plume.position.set(Math.sin(n)*.09, 1.09 + n*.028,.52+n*.34);
+      effectModel.add(plume);
+    }
+  } else if (feature === 'anomaly') {
+    plasma = track(new MeshBasicMaterial({ color: 0xff5745, transparent: true, opacity: 0, depthWrite: false }));
+    for (const x of [-.20,.19]) block(.082,.035,.02,x,1.54,.06,plasma);
+    for (let n = 0; n < 9; n += 1) block(.046,.035,.02,(n-4)*.053,1.27+(n-4)**2*.011,.06,plasma);
+  } else if (kind === 'breaker' || kind === 'mains' || feature === 'light') {
     const isMains = kind === 'mains';
-    const w = isMains ? 0.9 : 0.6;
-    const h = isMains ? 1.1 : 0.8;
+    const w = isMains ? 1.24 : 0.52;
+    const h = isMains ? 1.29 : 0.67;
 
     const boxGeo = track(new BoxGeometry(w, h, 0.22));
     const box = new Mesh(boxGeo, bodyMat);
@@ -85,15 +170,37 @@ export function createPropView(kind: PropKind): PropView {
     lamp.position.set(w * 0.3, box.position.y + h * 0.3, 0.16);
     group.add(lamp);
 
+    for (const x of [-1,1]) for (const y of [-1,1]) cylinder(.018,.018,.033,x*(w/2-.055),box.position.y+y*(h/2-.043),.157,bodyMat).rotation.x = Math.PI/2;
+    for (let i=0;i<5;i+=1) block(.16,.01,.012, -w*.24, box.position.y - h*.34 + i*.027, .154,bodyMat);
+    for (const y of [-.18,.17]) block(.07,.13,.05,w*.43,box.position.y+y,.146,rust);
+    for (let i=0;i<8;i+=1) {
+      const chip=block(.048 + .025*(i%4),.007 + .004*(i%4),.002,(i%4-1.5)*w*.204,box.position.y-h*.34+(i%7)*h*.104,.151,rust);
+      chip.rotation.z = Math.sin(i)*.33;
+    }
+    for (const x of [-w*.31,w*.3]) cylinder(.032,.032,.4,x,.55,.01,bodyMat);
     if (isMains) {
+      for (const x of [-.36,0,.36]) {
+        block(.27,.38,.055,x,box.position.y+.13,.16,bodyMat);
+        const mat=track(new MeshBasicMaterial({ color: 0x67472e }));
+        sockets.push(mat);
+        block(.18,.24,.039,x,box.position.y+.13,.197,mat);
+        block(.095,.028,.035,x,box.position.y+.26,.205,rust);
+      }
       // 拉杆
       const leverGeo = track(new BoxGeometry(0.07, 0.34, 0.07));
       lever = new Mesh(leverGeo, trimMat);
       lever.position.set(0, box.position.y - 0.1, 0.2);
       lever.rotation.x = -0.5;
       group.add(lever);
-    }
+      if (feature === 'shutter') {
+        effectModel = new Group();
+        for (let row = 0; row < 14; row += 1) block(2.5,.12,.078,0,.10+row*.145,0,row%2 ? trimMat : bodyMat,effectModel);
+        effectModel.position.set(-2.0,0,.10);
+        group.add(effectModel);
+      }
+    } else lever = block(.065,.22,.08,0,box.position.y-.09,.215,bodyMat);
   } else if (kind === 'exit') {
+    if (dynamic) block(1.08,2.35,.032,0,1.19,-.058,bodyMat);
     const frameW = DOOR_FRAME_WIDTH;
     const frameH = DOOR_FRAME_HEIGHT;
     const jambWidth = 0.11;
@@ -213,7 +320,10 @@ export function createPropView(kind: PropKind): PropView {
     group,
     setState(next: PropState) {
       state = next;
-      if (kind === 'breaker' || kind === 'mains') {
+      if (feature === 'valve' || feature === 'isolation') {
+        lampMat.color.setHex(next === 'active' ? LAMP_ON : LAMP_OFF);
+        if (lever) lever.rotation.z = next === 'active' ? Math.PI/2 : 0;
+      } else if (kind === 'breaker' || kind === 'mains' || feature === 'light') {
         lampMat.color.setHex(state === 'active' ? LAMP_ON : LAMP_OFF);
         if (lever) lever.rotation.x = state === 'active' ? 0.5 : -0.5;
       } else if (kind === 'exit') {
@@ -222,8 +332,24 @@ export function createPropView(kind: PropKind): PropView {
         group.visible = state !== 'open';
       }
     },
+    setCells(count) {
+      sockets.forEach((socket, index) => socket.color.setHex(index < count ? 0x7dd6a2 : 0x67472e));
+    },
+    setEffect(value) {
+      action = value;
+      if (plasma) {
+        if (feature === 'alarm-car' || feature === 'car') plasma.color.setHex(value > 0 ? 0xffb835 : 0x7d2a1a);
+        else plasma.opacity = feature === 'steam' ? value * .22 : value;
+      }
+      if ((feature === 'shutter' || feature === 'rollup') && effectModel) effectModel.position.y = value * 2.45;
+    },
     update(dt) {
+      if (feature === 'steam' && effectModel && action > 0) effectModel.rotation.z += dt * .25;
       if (!hinge) return;
+      if (feature === 'car' || feature === 'alarm-car') {
+        hinge.rotation.z += ((state === 'open' ? .9 : 0) - hinge.rotation.z) * Math.min(1, dt*9);
+        return;
+      }
       const target = state === 'open' ? -Math.PI / 2 : 0;
       const difference = target - hinge.rotation.y;
       hinge.rotation.y = Math.abs(difference) < 0.004 ? target : hinge.rotation.y + difference * Math.min(1, dt * 12);

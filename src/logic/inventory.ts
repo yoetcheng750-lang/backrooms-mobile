@@ -2,7 +2,7 @@
  * 背包与道具。数据驱动，容量有限，支持堆叠。
  */
 
-export type ItemId = 'flashlight' | 'battery' | 'almond_water' | 'key' | 'keycard' | 'archive';
+export type ItemId = 'flashlight' | 'battery' | 'almond_water' | 'key' | 'keycard' | 'archive' | 'chocolate' | 'wrench' | 'power_cell';
 
 export interface ItemDef {
   readonly id: ItemId;
@@ -18,6 +18,9 @@ export interface ItemDef {
 }
 
 export const ITEMS: Record<ItemId, ItemDef> = {
+  power_cell: { id: 'power_cell', name: '任务电池', short: '供电', stack: 12, usable: false, consume: 0 },
+  chocolate: { id: 'chocolate', name: '巧克力棒', short: '巧克力', stack: 4, usable: true, consume: 1 },
+  wrench: { id: 'wrench', name: '重型管钳', short: '管钳', stack: 1, usable: false, consume: 0 },
   flashlight: { id: 'flashlight', name: '手电筒', short: '手电', stack: 1, usable: true, consume: 0 },
   battery: { id: 'battery', name: '电池', short: '电池', stack: 4, usable: true, consume: 1 },
   almond_water: { id: 'almond_water', name: '杏仁水', short: '杏仁', stack: 3, usable: true, consume: 1 },
@@ -83,6 +86,7 @@ export function addItem(inv: InventoryState, id: ItemId, count = 1): number {
 
 /** 移除指定数量，返回是否全部移除成功 */
 export function removeItem(inv: InventoryState, id: ItemId, count = 1): boolean {
+  if (!hasItem(inv, id, count)) return false;
   let need = count;
   for (let i = 0; i < inv.slots.length; i += 1) {
     const slot = inv.slots[i];

@@ -16,6 +16,7 @@ export interface MazeGrid {
   cells: Uint8Array;
   spawn: GridPoint;
   exits: GridPoint[];
+  warehouseExit?: { gate: GridPoint; control: GridPoint };
 }
 
 /** 数字表示正方形，也可分别指定宽高。每个维度至少为 16 格。 */
@@ -126,8 +127,32 @@ function center(band: Band): number {
   return band.start + Math.floor((band.end - band.start) / 2);
 }
 
+function serviceGrid(w: number, h: number, seed: number): MazeGrid {
+  const random = mulberry32(seed);
+  const cells = new Uint8Array(w * h);
+  const carve = (x: number, y: number) => {
+    if (x > 0 && y > 0 && x < w - 1 && y < h - 1) cells[y * w + x] = FLOOR;
+  };
+  const left = Math.floor(w * .20) + Math.floor(random() * 4);
+  const right = Math.floor(w * .78) - Math.floor(random() * 5);
+  const rows = [0.18,.39,.61,.80].map(fraction => Math.floor(h * fraction));
+  for (const [i, y] of rows.entries()) {
+    for (let x = left; x <= right; x += 1) carve(x,y);
+    const end = i % 2 === 0 ? right : left;
+    const next = rows[i+1];
+    if (next) for (let vy=y; vy<=next; vy+=1) carve(end,vy);
+    for (let room=0;room<3;room+=1) {
+      const x = left + 4 + Math.floor((right - left - 8) * (room+.45)/3 + random() * 2);
+      const direction = room % 2 === i % 2 ? -1 : 1;
+      for (let depth=1;depth<=4;depth+=1) carve(x,y+direction*depth);
+      for (let depth=4;depth<=6;depth+=1) for (let offset=-1;offset<=1;offset+=1) carve(x+offset,y+direction*depth);
+    }
+  }
+  return { w,h,cells,spawn:{ x:left,y:rows[0]! },exits:[{ x:left,y:rows.at(-1)! }] };
+}
+
 /** 使用 seed 的低 32 位生成地图。相同 seed 与尺寸得到相同结果。 */
-export function generate(seed: number, size: MazeSize, style: MazeStyle = 'lobby'): MazeGrid {
+export function generate(seed: number, size: MazeSize, style: MazeStyle = 'lobby', reserveRepairWing = true): MazeGrid {
   const { w, h } = typeof size === "number" ? { w: size, h: size } : size;
 
   if (!Number.isSafeInteger(seed)) {
@@ -143,6 +168,18 @@ export function generate(seed: number, size: MazeSize, style: MazeStyle = 'lobby
     throw new RangeError("地图宽高必须是至少 16 格的整数，且总格数不能超过 2³¹−1");
   }
 
+  if (style === 'warehouse' && reserveRepairWing && w >= 48 && h >= 48) {
+    const inner = generate(seed, { w: w - 7, h }, style, false);
+    const cells = new Uint8Array(w*h);
+    for (let y=0;y<h;y+=1) cells.set(inner.cells.subarray(y*inner.w,(y+1)*inner.w),y*w);
+    const y = Math.floor(h*.65);
+    const gate = { x: inner.w-1, y };
+    const control = { x: inner.w-2, y:y-1 };
+    cells[gate.y*w+gate.x] = FLOOR;
+    for (let row=y-2;row<=y+2;row+=1) for (let x=inner.w;x<=w-2;x+=1) cells[row*w+x] = FLOOR;
+    return { w,h,cells,spawn:inner.spawn,exits:[{ x:w-2,y }],warehouseExit:{ gate,control } };
+  }
+  if (style === 'service' && w >= 44 && h >= 52) return serviceGrid(w, h, seed);
   const random = mulberry32(seed);
   const xLayout = layoutAxis(w, random, style);
   const yLayout = layoutAxis(h, random, style);

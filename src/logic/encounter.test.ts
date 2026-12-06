@@ -76,3 +76,19 @@ it('开阔路面上，全速奔跑的玩家能拉开实际追逐距离', () => {
   expect(enemy.mode).toBe('chase');
   expect(player.x - enemy.x).toBeGreaterThan(initialGap + 0.6);
 });
+
+it('真正游玩时只在 20–50 米的视野外刷新，并且不会回收追逐中的实体', () => {
+  const grid = openArena();
+  const player = { x: 46.5, z: 46.5 };
+  const encounter = createEncounter(grid, 42, undefined, () => .25, 'hound');
+  const entity = encounter.advance(60, player, 0)!;
+  expect(entity).toBeDefined();
+  const distance = Math.hypot(entity.x - player.x, entity.z - player.z);
+  expect(distance).toBeGreaterThanOrEqual(20);
+  expect(distance).toBeLessThanOrEqual(50);
+  expect((entity.x-player.x)/distance).toBeLessThanOrEqual(.68);
+  entity.mode = 'chase';
+  expect(encounter.advance(1, {x: 190,z:190}, 0)).toBe(entity);
+  entity.mode = 'patrol';
+  expect(encounter.advance(1, {x: 190,z:190}, 0)).toBeUndefined();
+});

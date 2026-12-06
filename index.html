@@ -178,6 +178,7 @@
                 <button type="button" data-sharpness="standard">标准</button>
                 <button type="button" data-sharpness="soft">柔</button>
               </div>
+              <label class="ui-row">动态模糊 <select id="motionBlur"><option value="0">关闭</option><option value="0.35">低</option><option value="0.75">高</option></select></label>
             </div>
             <p class="ui-row__note">轻量 FXAA 常驻；默认柔和档只做很轻的边缘柔化，不影响 HUD 字体和按钮。</p>
             <p class="ui-row__note">自动随画质预设。高画质使用本地 2K 墙面与地毯。</p>
@@ -445,6 +446,7 @@
     <p class="level-name">THE LOBBY</p>
   </div>
 
+  <output id="survivalStatus" hidden></output>
   <canvas id="sanityOverlay" aria-hidden="true" hidden></canvas>
   <section id="deathTape" class="screen death-tape hidden" aria-labelledby="deathTitle">
     <div class="death-tape__set">
@@ -453,6 +455,7 @@
         <div class="death-tape__signal" aria-hidden="true"></div>
         <div class="death-tape__marks" aria-hidden="true"><span id="deathMode">▶ PLAY</span><span>SP <span id="deathCounter">00:00:00</span></span></div>
         <h2 id="deathTitle" lang="en">M.E.G. MEMBER DECEASED</h2>
+        <p id="deathReason"></p>
       </div>
       <div class="death-tape__cabinet" aria-hidden="true"><span></span></div>
       <div class="death-tape__actions">

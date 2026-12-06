@@ -24,18 +24,19 @@ export function createSanityOverlay(canvas: HTMLCanvasElement) {
   }
 
   return {
-    render(sanity: number, dt: number) {
+    render(sanity: number, dt: number, collapse = 0) {
       if (sanity > LOW_SANITY_THRESHOLD || !ctx || !artwork.naturalWidth) {
         if (!canvas.hidden) hide();
         return;
       }
 
       canvas.hidden = false;
+      canvas.style.opacity = collapse > 0 ? String(Math.min(1, .68 + collapse * .32)) : '';
       const cycle = Math.floor(elapsed / CYCLE);
       const time = elapsed % CYCLE;
       elapsed += dt;
       const reduced = reducedMotion.matches;
-      if (!reduced && time >= FLASH_DURATION) {
+      if (!reduced && collapse < .15 && time >= FLASH_DURATION) {
         if (canvas.dataset.flash !== undefined) {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           delete canvas.dataset.flash;
@@ -53,12 +54,21 @@ export function createSanityOverlay(canvas: HTMLCanvasElement) {
       const severity = 1 - sanity / LOW_SANITY_THRESHOLD;
       const place = reduced ? 6 : cycle % POSITIONS.length;
       const [x, y] = POSITIONS[place]!;
-      const envelope = reduced ? 0.5 : Math.min(1, time / 0.13, (FLASH_DURATION - time) / 0.19);
+      const envelope = reduced ? 0.5 : Math.max(collapse * .58, Math.max(0, Math.min(1, time / 0.13, (FLASH_DURATION - time) / 0.19)));
       const size = Math.min(width * 0.23, height * (0.41 + severity * 0.08));
       const faceHeight = size * SMILER_CROP.height / SMILER_CROP.width;
       ctx.globalAlpha = (0.55 + severity * 0.42) * envelope;
       ctx.drawImage(artwork, SMILER_CROP.x, SMILER_CROP.y, SMILER_CROP.width, SMILER_CROP.height,
         width * x - size / 2, height * y - faceHeight / 2, size, faceHeight);
+      const copies = reduced ? Math.ceil(collapse * 2) : Math.floor(collapse * 11);
+      for (let index=0; index<copies; index+=1) {
+        const px = ((index * .382 + cycle * .115) % 1) * .85 + .06;
+        const py = ((index * .73 + .23) % 1) * .78 + .10;
+        const w = size * (.40 + (index % 3) * .19);
+        ctx.globalAlpha = collapse * (.24 + (index % 4) * .14);
+        ctx.drawImage(artwork, SMILER_CROP.x, SMILER_CROP.y, SMILER_CROP.width, SMILER_CROP.height,
+          width*px-w/2, height*py-w*.4,w,w*SMILER_CROP.height/SMILER_CROP.width);
+      }
       if (envelope > 0) canvas.dataset.flash = String(place);
     },
     hide,

@@ -9,6 +9,8 @@ type LoopRole = 'hum' | 'chase';
 interface Loop {
   source: AudioBufferSourceNode;
   gain: GainNode;
+  stereo?: StereoPannerNode;
+  level?: number;
 }
 
 export function createEventAudio(context: AudioContext, output: AudioNode) {
@@ -61,10 +63,13 @@ export function createEventAudio(context: AudioContext, output: AudioNode) {
     const gain = context.createGain();
     gain.gain.setValueAtTime(0, now);
     gain.gain.linearRampToValueAtTime(role === 'hum' ? 1 : 0.84, now + (role === 'hum' ? 0.32 : 0.06));
-    source.connect(gain).connect(output);
-    source.onended = () => { source.disconnect(); gain.disconnect(); };
+    const stereo = role === 'hum' && typeof context.createStereoPanner === 'function' ? context.createStereoPanner() : undefined;
+    source.connect(gain);
+    if (stereo) gain.connect(stereo).connect(output);
+    else gain.connect(output);
+    source.onended = () => { source.disconnect(); gain.disconnect(); stereo?.disconnect(); };
     source.start(now);
-    loops[role] = { source, gain };
+    loops[role] = { source, gain, stereo };
   }
 
   function stopLoop(role: LoopRole): void {
@@ -86,6 +91,18 @@ export function createEventAudio(context: AudioContext, output: AudioNode) {
   }
 
   return {
+    profile(sanity: number, chaseMix: number, yaw: number) {
+      const hum = loops.hum;
+      const chase = loops.chase;
+      const now = context.currentTime;
+      if (hum?.stereo) hum.stereo.pan.setTargetAtTime(Math.sin(now * .72 - yaw) * .67, now, .15);
+      for (const [loop, gain] of [[hum, sanity === 0 ? 1 : .26 + (1 - sanity * 2) ** 1.4 * .61],
+        [chase, Math.max(0, Math.min(1, chaseMix)) * .84]] as const) {
+        if (!loop || Math.abs((loop.level ?? -1) - gain) < .02) continue;
+        loop.level = gain;
+        loop.gain.gain.setTargetAtTime(gain, now, .12);
+      }
+    },
     setHum: (active: boolean) => setLoop('hum', active),
     setChase: (active: boolean) => setLoop('chase', active),
     playExecution(kind?: EntityKind): boolean {

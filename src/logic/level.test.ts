@@ -20,14 +20,15 @@ describe('关卡生成', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('生成两个配电箱、一个总闸、一个出口', () => {
+  it('生成两个配电箱、一个总闸和预设出口候选', () => {
     const grid = makeGrid();
     const spawn = grid.spawn;
     const level = createLevel0(grid, spawn.x, spawn.y, 3);
 
     expect(level.props.filter((p) => p.kind === 'breaker')).toHaveLength(2);
     expect(level.props.filter((p) => p.kind === 'mains')).toHaveLength(1);
-    expect(level.props.filter((p) => p.kind === 'exit')).toHaveLength(1);
+    expect(level.exitOptions.length).toBeGreaterThan(0);
+    expect(level.props.filter((p) => p.kind === 'exit').every(p => p.dynamic)).toBe(true);
     expect(level.props.filter((p) => p.kind === 'locker').length).toBeGreaterThan(0);
   });
 

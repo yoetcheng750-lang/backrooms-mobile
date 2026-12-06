@@ -38,6 +38,7 @@ export function createDeathTape(source: HTMLCanvasElement) {
       let index = 0;
       const startedAt = performance.now();
       mode.textContent = '▶ PLAY';
+      target.parentElement?.classList.remove('ended');
 
       function draw(frame: Frame): void {
         ctx!.drawImage(frame.image, 0, 0, target.width, target.height);
@@ -46,6 +47,7 @@ export function createDeathTape(source: HTMLCanvasElement) {
       function freeze(): void {
         draw(frames.at(-1)!);
         mode.textContent = 'Ⅱ PAUSE';
+        target.parentElement?.classList.add('ended');
         frames.length = 0;
       }
 

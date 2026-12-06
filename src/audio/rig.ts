@@ -5,7 +5,7 @@ import { createFootsteps } from './footsteps';
 import { createDangerAudio, type ThreatPosition } from './danger';
 
 /** Procedural environment and interaction layers mixed with the recorded samples. */
-export type AudioCue = 'switch' | 'door' | 'locker' | 'paper' | 'battery' | 'power' | 'blocked' | 'empty';
+export type AudioCue = 'switch' | 'door' | 'locker' | 'paper' | 'battery' | 'power' | 'blocked' | 'empty' | 'pipe' | 'steam' | 'alarm' | 'exit';
 
 export interface AudioLampSource {
   readonly x: number;
@@ -40,6 +40,8 @@ export interface AudioState {
   lights?: readonly AudioLampSource[];
   hidden?: boolean;
   sanityLost?: boolean;
+  sanity?: number;
+  chaseMix?: number;
 }
 
 export interface AudioRig {
@@ -48,7 +50,7 @@ export interface AudioRig {
   setVolume(value: number): void;
   setPaused(value: boolean): void;
   stopFootsteps(): void;
-  cue(name: AudioCue): void;
+  cue(name: AudioCue, point?: { x: number; z: number }): void;
   update(dt: number, state: AudioState): void;
   /** 被抓的那一下：低频重击 + 噪声爆裂 */
   impact(kind?: EntityKind): void;
@@ -78,6 +80,8 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
   let danger: ReturnType<typeof createDangerAudio> | null = null;
   let beatTimer = 0;
   let metalTimer = 12;
+  let previousLampOutput = 1;
+  let lastLampKey = '';
   let running = false;
   let disposed = false;
 
@@ -403,10 +407,52 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
 
     stopFootsteps() { footsteps?.reset(); },
 
-    cue(name) {
+    cue(name, point) {
       if (!ctx || !normalMix || !running || paused) return;
       const now = ctx.currentTime;
+      const position = point ? { ...point, y: 1.1 } : undefined;
       switch (name) {
+        case 'pipe':
+          thump(ctx, normalMix, now, .48);
+          for (let index = 0; index < 3; index += 1) {
+            const context = ctx;
+            window.setTimeout(() => {
+              if (ctx === context && normalMix && !paused)
+                noiseBurst(context, normalMix, .35, 1900-index*310, 9, .20/(index+1), 'bandpass', 0, position);
+            }, 105 * index);
+          }
+          break;
+        case 'steam':
+          noiseBurst(ctx, normalMix, .72, 2100, 1.3, .31, 'highpass', 0, position);
+          break;
+        case 'alarm':
+        case 'exit': {
+          const pitches = name === 'alarm' ? [510, 640, 510] : [670, 890, 1040];
+          for (const [index, pitch] of pitches.entries()) {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            let pan: PannerNode | undefined;
+            if (position) {
+              pan = ctx.createPanner();
+              pan.positionX.value = position.x;
+              pan.positionY.value = position.y;
+              pan.positionZ.value = position.z;
+              pan.refDistance = 3;
+              pan.panningModel = 'HRTF';
+              gain.connect(pan).connect(normalMix);
+            } else gain.connect(normalMix);
+            const start = now + index * .19;
+            osc.type = name === 'alarm' ? 'triangle' : 'sine';
+            osc.frequency.value = pitch;
+            osc.connect(gain);
+            gain.gain.setValueAtTime(0, start);
+            gain.gain.linearRampToValueAtTime(name === 'alarm' ? .21 : .28, start+.028);
+            gain.gain.linearRampToValueAtTime(0, start+.16);
+            osc.start(start); osc.stop(start+.17);
+            osc.onended = () => { osc.disconnect(); gain.disconnect(); pan?.disconnect(); };
+          }
+          break;
+        }
         case 'blocked':
           noiseBurst(ctx, normalMix, 0.105, 390, 1.45, 0.08);
           break;
@@ -447,10 +493,19 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         normalMix.gain.setTargetAtTime(lost ? 0.16 : 1, ctx.currentTime, 0.11);
         if (lost) danger?.reset();
       }
-      events?.setHum(lost);
-      events?.setChase(!lost && !state.hidden && state.mode === 'chase');
+      const sanity = state.sanity ?? (lost ? 0 : 1);
+      const chaseMix = state.chaseMix ?? (state.mode === 'chase' && !state.hidden ? 1 : 0);
+      events?.setHum(sanity <= .5);
+      events?.setChase(!lost && chaseMix > .012);
+      events?.profile(sanity, chaseMix, state.listener?.yaw ?? 0);
       updateListener(ctx, state.listener);
       hum?.update(dt, state.lights, state.powered ?? false, state.stress);
+      const lamp = state.lights?.find(light => light.distance < 8 && !light.walls);
+      const lampKey = lamp ? `${lamp.x},${lamp.z}` : '';
+      if (lamp && lampKey === lastLampKey && previousLampOutput - lamp.output > .25)
+        noiseBurst(ctx, normalMix, .12, 2100, 2, .075, 'highpass', 0, lamp);
+      lastLampKey = lampKey;
+      previousLampOutput = lamp?.output ?? 1;
 
       if (pressureGain) {
         const target = state.stress * (state.mode === 'chase' ? 0.045 : 0.021);

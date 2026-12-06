@@ -1,9 +1,9 @@
 import { HEARING_THRESHOLD, hears, type SoundEvent } from './hearing';
 import { CELL_SIZE_METERS, findPath, isWalkable, neighbors, type GridPoint, type MazeGrid } from './maze';
 
-export type EntityKind = 'bacteria' | 'wanderer';
+export type EntityKind = 'bacteria' | 'wanderer' | 'hound' | 'skinstealer';
 
-export type EntityMode = 'dormant' | 'patrol' | 'investigate' | 'chase' | 'grab';
+export type EntityMode = 'dormant' | 'patrol' | 'investigate' | 'chase' | 'grab' | 'search';
 
 export interface EntityConfig {
   readonly patrolSpeed: number;
@@ -36,6 +36,12 @@ export const DEFAULT_ENTITY: EntityConfig = {
   directPursuitRange: 15,
 };
 
+export function entityConfig(kind: EntityKind, lit: boolean): EntityConfig {
+  if (kind === 'hound') return { ...DEFAULT_ENTITY, hearingRadius: 40, sightRadius: 13, patrolSpeed: 1.65, chaseSpeed: 4.95, investigateThreshold: 0.22 };
+  if (kind === 'skinstealer') return { ...DEFAULT_ENTITY, hearingRadius: 22, sightRadius: lit ? 18 : 25, memoryTime: 6 };
+  return DEFAULT_ENTITY;
+}
+
 export interface EntityState {
   readonly kind: EntityKind;
   x: number;
@@ -56,6 +62,7 @@ export interface EntityState {
   seed: number;
   /** 刷新后的短暂巡逻保护，不参与追逐与抓取。 */
   spawnProtection: number;
+  searchTime?: number;
 }
 
 export interface StepInfo {
@@ -245,6 +252,7 @@ export function stepEntity(
   /** 可选：额外的声音事件（开关、门、总闸等），会一并参与听觉判定 */
   extraSounds: readonly SoundEvent[] = [],
   concealed = false,
+  hideExit?: { x: number; z: number },
 ): StepInfo {
   const distance = Math.hypot(player.x - state.x, player.z - state.z);
   const selfCell = entityCell(state);
@@ -253,6 +261,38 @@ export function stepEntity(
     y: Math.floor(player.z / CELL_SIZE_METERS),
   };
 
+  if (concealed && hideExit && (state.mode === 'chase' || state.mode === 'search')) {
+    const near = Math.hypot(state.x - hideExit.x, state.z - hideExit.z);
+    state.searchTime = (state.searchTime ?? 0) + dt;
+    state.mode = 'search';
+    if (state.searchTime < 4.5) {
+      if (near > 1.25) {
+        state.repel -= dt;
+        if (state.repel <= 0) {
+          state.repel = 0.6;
+          state.path = findPath(grid, selfCell, { x: Math.floor(hideExit.x / CELL_SIZE_METERS), y: Math.floor(hideExit.z / CELL_SIZE_METERS) });
+          state.pathIndex = 0;
+        }
+        followPath(state, config.patrolSpeed, dt);
+      }
+    } else {
+      if (state.repel <= 0 || !state.path.length) {
+        const known = pickPatrolTarget(grid, selfCell, lcg(++state.seed));
+        state.path = known ? findPath(grid, selfCell, known) : [];
+        state.pathIndex = 0;
+        state.repel = 4;
+      }
+      state.repel -= dt;
+      followPath(state, config.patrolSpeed, dt);
+      if (near > 10) {
+        state.mode = 'patrol';
+        state.alert = state.memory = 0;
+        state.lastKnown = null;
+      }
+    }
+    return { mode: state.mode, distance, grabbed: false };
+  }
+  state.searchTime = 0;
   const sees = !concealed && distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell) &&
     worldLineClear(grid, state.x, state.z, player.x, player.z);
   const previousMode = state.mode;
@@ -300,7 +340,7 @@ export function stepEntity(
     if (previousMode === 'chase' || state.alert >= config.chaseThreshold) state.memory = config.memoryTime;
   } else if (hearsSomething && heardAt) {
     // 声音只引来查看，不建立长期记忆；定位是模糊的
-    state.alert = Math.min(1, state.alert + dt * 1.6 * heardStrength);
+    state.alert = Math.min(1, Math.max(state.alert + dt * 1.6 * heardStrength, heardStrength > 0.23 ? config.investigateThreshold + 0.12 : 0));
     if (state.memory <= 0 && onFloor(heardAt)) state.lastKnown = heardAt;
   } else if (state.memory <= 0) {
     state.alert = Math.max(0, state.alert - dt * config.alertDecay);

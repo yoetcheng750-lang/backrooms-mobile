@@ -238,3 +238,14 @@ it('凹室中的玩家即使距离近也不会被直接抓取', () => {
   const player = { x: entity.x + 0.7, z: entity.z };
   expect(stepEntity(grid, entity, player, 0, 1 / 30, undefined, [], true).grabbed).toBe(false);
 });
+
+it('藏匿时实体保留搜寻状态，不能隔着洞口抓住玩家', () => {
+  const grid = { w: 12, h: 12, cells: new Uint8Array(144).fill(1), spawn: { x: 2, y: 2 }, exits: [] };
+  const enemy = createEntity(grid);
+  enemy.mode = 'chase';
+  for (let frame=0;frame<60;frame+=1) {
+    const result = stepEntity(grid, enemy, {x:8,z:7.5}, 1, 1/60, undefined, [], true, {x:7.5,z:7.5});
+    expect(result.grabbed).toBe(false);
+  }
+  expect(enemy.mode).toBe('search');
+});

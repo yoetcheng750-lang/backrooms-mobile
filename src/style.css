@@ -1375,3 +1375,20 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 #sanityOverlay[hidden] { display: none; }
+
+#survivalStatus {
+  position: fixed; z-index: 26; top: 13%; left: 50%; translate: -50% 0;
+  max-width: 53vw; padding: .38em .75em; border: 1px solid #ada5904d; border-radius: 6px;
+  background: #25211de0; color: #f2d1a6; font-size: clamp(10px, 2.7vmin, 14px);
+  text-align: center; pointer-events: none;
+}
+#survivalStatus[hidden], #hud.hidden ~ #survivalStatus { display: none; }
+#deathReason { position: absolute; left: 4%; right: 4%; bottom: 3%; margin: 0; color: #ffe3c5;
+  text-align: center; font-size: clamp(10px, 2.3vmin, 15px); text-shadow: 0 2px 3px #000; }
+.death-tape h2 { margin-bottom: 10%; }
+.death-tape__tube.ended .death-tape__frame { opacity: .08; }
+.death-tape__tube.ended { background: #171e56; }
+.death-tape__tube.ended .death-tape__signal { opacity: .55; }
+#hud button, #questPanel, .hud-panel { border-color: #b6a98b38; }
+#questPanel, .hud-panel { background-color: #24241dc4; backdrop-filter: blur(4px); }
+#motionBlur { color: #e4dfcf; background: #29261f; border: 1px solid #68614d; }

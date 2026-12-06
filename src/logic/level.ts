@@ -1,3 +1,4 @@
+import type { Operation } from './operations';
 import { CELL_SIZE_METERS, isWalkable, type MazeGrid } from './maze';
 
 /** 格子中心的世界坐标 */
@@ -36,6 +37,9 @@ export interface PropDef {
   readonly radius: number;
   readonly wall?: WallMount;
   /** 储物柜/档案的内容；配电箱等为 undefined */
+  readonly feature?: Operation;
+  readonly circuit?: string;
+  readonly dynamic?: boolean;
   readonly loot?: readonly { id: ItemId; count: number }[];
   /** 面板上显示的名字 */
   readonly name: string;
@@ -50,6 +54,7 @@ export interface LevelDef {
   readonly hideSpots: readonly HideSpot[];
   /** 出口所在位置（用于结算判定） */
   readonly exitId: string;
+  readonly exitOptions: readonly string[];
 }
 
 /** Level 0 的主线任务：数据，不是硬编码逻辑 */
@@ -59,7 +64,8 @@ export const LEVEL0_QUESTS: readonly QuestDef[] = [
     title: '任务目标',
     steps: [
       { id: 'breakers', text: '寻找并开启配电箱', need: 2 },
-      { id: 'mains', text: '恢复区域供电', requires: ['breakers'] },
+      { id: 'cells', text: '向总闸装入三块任务电池', need: 3, requires: ['breakers'] },
+      { id: 'mains', text: '启动总闸', requires: ['cells'] },
       { id: 'escape', text: '找到出口并离开', requires: ['mains'] },
     ],
   },
@@ -135,6 +141,7 @@ export function placeLevel(
   const cells: Cell[] = [];
   for (const [key, dist] of reach) {
     const [x, y] = key.split(',').map(Number) as [number, number];
+    if (grid.warehouseExit && (x >= grid.warehouseExit.gate.x || (x === grid.warehouseExit.control.x && y === grid.warehouseExit.control.y))) continue;
     const { x: wx, z: wz } = centerOf(x, y);
     const sides = WALL_DIRECTIONS.filter(([dx, dz]) => !isWalkable(grid, x + dx, y + dz));
     const side = sides.length ? sides[((seed + x * 11 + y * 19) >>> 0) % sides.length] : undefined;
@@ -286,7 +293,7 @@ export function validateLevel(
   grid: MazeGrid,
   spawnX: number,
   spawnY: number,
-  level: Pick<LevelDef, 'props' | 'exitId'> & Partial<Pick<LevelDef, 'hideSpots'>>,
+  level: Pick<LevelDef, 'props' | 'exitId'> & Partial<Pick<LevelDef, 'hideSpots' | 'id' | 'exitOptions'>>,
 ): LevelValidation {
   const reach = reachableCells(grid, spawnX, spawnY);
   const problems: string[] = [];
@@ -296,7 +303,7 @@ export function validateLevel(
     const cellX = Math.floor(prop.x / CELL_SIZE_METERS);
     const cellY = Math.floor(prop.z / CELL_SIZE_METERS);
     const cell = `${cellX},${cellY}`;
-    if (prop.kind !== 'archive') {
+    if (prop.kind !== 'archive' && prop.feature !== 'rollup') {
       const wall = prop.wall;
       if (!wall || wall.gx !== cellX || wall.gy !== cellY || Math.abs(wall.dx) + Math.abs(wall.dz) !== 1 ||
           isWalkable(grid, wall.gx + wall.dx, wall.gy + wall.dz)) {
@@ -332,27 +339,136 @@ export function validateLevel(
     }
   }
 
-  const requiredIds = ['breaker-1', 'breaker-2', 'mains', level.exitId];
-  for (const id of requiredIds) {
+  const mode = level.id ?? 'level-0';
+  for (const id of requiredObjectives(mode, level.exitId)) {
     if (!level.props.some((prop) => prop.id === id)) problems.push(`缺少任务物件：${id}`);
   }
-  const breakers = level.props.filter((p) => p.kind === 'breaker');
-  if (breakers.length !== 2) problems.push(`配电箱数量异常（当前 ${breakers.length}，需要 2）`);
-  if (level.props.filter((prop) => prop.kind === 'mains').length !== 1) problems.push('总闸数量异常');
+  if (level.exitOptions) {
+    const total = level.props.reduce((sum, prop) => sum + (prop.loot ?? []).reduce((n, item) => n + (item.id === 'power_cell' ? item.count : 0), 0), 0);
+    if (total < 3) problems.push('任务电池不足');
+    if (!level.exitOptions.length) problems.push('总闸附近无可用出口');
+    if (mode === 'level-2' && !level.props.some((prop) => prop.loot?.some((item) => item.id === 'wrench'))) problems.push('缺少重型管钳');
+  }
 
   return { ok: problems.length === 0, problems };
 }
 
+export function requiredObjectives(levelId: string, exitId = 'exit'): string[] {
+  if (levelId === 'level-1') return ['mains', 'light-1', 'light-2', 'light-3', exitId];
+  if (levelId === 'level-2') return ['mains', 'isolation-1', 'isolation-2', exitId];
+  return ['breaker-1', 'breaker-2', 'mains', exitId];
+}
+
+const PARKING_STEPS: QuestDef['steps'] = [
+  { id: 'cells', text: '从车辆、木箱和维修柜搜寻任务电池，并装入卷帘门电源', need: 3 },
+  { id: 'mains', text: '启动卷帘门并避开机械噪声', requires: ['cells'] },
+  { id: 'escape', text: '卷帘门升起后前往 Level 2 入口', requires: ['mains'] },
+];
+const PIPE_STEPS: QuestDef['steps'] = [
+  { id: 'isolation', text: '手持重型管钳关闭两处主回路隔离阀', need: 2 },
+  { id: 'cells', text: '向应急系统装入三块任务电池', need: 3, requires: ['isolation'] },
+  { id: 'mains', text: '启动应急供电', requires: ['cells'] },
+  { id: 'escape', text: '高压过载前找到逃生门', requires: ['mains'] },
+];
+
 export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map: PlayableLevel, seed = 1): LevelDef {
-  const { props, exitId } = placeLevel(grid, spawnX, spawnY, seed, map.supplies);
+  const generated = placeLevel(grid, spawnX, spawnY, seed, map.supplies);
+  const props = generated.props.filter((prop) => prop.kind !== 'exit');
+  if (grid.warehouseExit) {
+    const { gate, control } = grid.warehouseExit;
+    const center = centerOf(control.x, control.y);
+    const main = props.findIndex(p => p.id === 'mains');
+    if (main >= 0) props[main] = { ...props[main]!, x:center.x+1.36,z:center.z,
+      wall:{gx:control.x,gy:control.y,dx:1,dz:0} };
+    props.push({ id:'rollup', kind:'locker', feature:'rollup', name:'维修区卷帘门',
+      ...centerOf(gate.x,gate.y), radius:2 });
+  }
+  const reach = reachableCells(grid, spawnX, spawnY);
+  const occupied = new Set(props.map((p) => `${Math.floor(p.x / CELL_SIZE_METERS)},${Math.floor(p.z / CELL_SIZE_METERS)}`));
+  const wallCandidates = [...reach.entries()].flatMap(([key, dist]) => {
+      const [x, y] = key.split(',').map(Number) as [number, number];
+      const side = WALL_DIRECTIONS.find(([dx, dz]) => !isWalkable(grid, x + dx, y + dz));
+      if (!side) return [];
+      const { x: wx, z: wz } = centerOf(x, y);
+      return [{ key, x, y, wx, wz, dist, wall: { gx: x, gy: y, dx: side[0], dz: side[1] } }];
+  });
+  const depth = Math.max(...reach.values());
+  function availableWalls() { return wallCandidates.filter(cell => !occupied.has(cell.key)); }
+  function add(id: string, name: string, feature: Operation, fraction: number, loot?: PropDef['loot'], circuit?: string): void {
+    const candidates = availableWalls().filter(c => !grid.warehouseExit || c.x < grid.warehouseExit.gate.x);
+    candidates.sort((a,b) => Math.abs(a.dist - depth * fraction) - Math.abs(b.dist - depth * fraction));
+    const cell = candidates[(seed >>> 0) % Math.max(1, Math.min(6, candidates.length))];
+    if (!cell) return;
+    occupied.add(cell.key);
+    props.push({ id, name, feature, circuit, kind: 'locker', radius: 2.5, ...wallPosition(cell, 0.32), loot });
+  }
+
+  const stock = { id: 'power_cell', count: 1 } as const;
+  const snack = { id: 'chocolate', count: 1 } as const;
+  const parking = map.id === 'level-1';
+  const pipes = map.id === 'level-2';
+  if (parking || pipes) {
+    const main = props.findIndex((prop) => prop.id === 'mains');
+    if (main >= 0) props[main] = { ...props[main]!, name: parking ? '卷帘门控制器' : '应急控制系统', feature: parking && !grid.warehouseExit ? 'shutter' : undefined };
+    const oldBreakers = props.filter(({ kind }) => kind === 'breaker');
+    for (const [i, p] of oldBreakers.entries()) {
+      const index = props.indexOf(p);
+      props[index] = { ...p, id: parking ? `light-${i + 1}` : `isolation-${i + 1}`, kind: 'locker',
+        name: parking ? `区域照明 ${i + 1}` : `主回路隔离阀 ${i + 1}`, feature: parking ? 'light' : 'isolation', circuit: String(i + 1) };
+    }
+  }
+  if (parking) {
+    add('light-3', '维修区照明', 'light', 0.75, undefined, '3');
+    for (let i = 1; i <= 10; i += 1) {
+      const alarm = (seed + i) % 3 === 0;
+      add(`car-${i}`, alarm ? '有防盗灯的废车' : '废车后备箱', alarm ? 'alarm-car' : 'car',
+        0.13 + i * 0.048, i === 2 || i === 5 ? [stock, snack] : [i % 2 ? snack : { id: 'almond_water', count: 1 }]);
+    }
+    add('stock-crate', '仓储维修木箱', 'crate', 0.48, [stock, { id: 'almond_water', count: 1 }]);
+  } else if (pipes) {
+    add('wrench-cache', '维修柜 · 重型管钳', 'crate', 0.06, [{ id: 'wrench', count: 1 }, snack]);
+    for (let i = 1; i <= 4; i += 1) {
+      add(`valve-${i}`, `截止阀 ${i}`, 'valve', i * 0.14, undefined, String(i));
+      add(`steam-${i}`, `高压喷口 ${i}`, 'steam', i * 0.14 + 0.025, undefined, String(i));
+      add(`pipe-${i}`, '可敲击的回声管', 'pipe', i * 0.15 + 0.015);
+    }
+    add('anomaly', '异常死路', 'anomaly', 0.91);
+  }
+  const supply = props.filter((p) => p.kind === 'locker' && !p.feature);
+  for (const [i, p] of supply.entries()) {
+    const amount = i === 0 ? (parking ? 2 : 3) : i <= 4 ? 1 : 0;
+    props[props.indexOf(p)] = { ...p, ...(parking && i === 0 ? { name:'维修应急电池柜' } : {}),
+      loot: [...(pipes && i > 1 && p.id !== 'locker-4' ? (p.loot ?? []).filter((item) => item.id !== 'almond_water') : p.loot ?? []),
+        ...(amount ? [{ ...stock, count: amount }] : []), ...(!pipes && i % 3 === 0 ? [snack] : [])] };
+  }
+
+  const main = props.find((p) => p.id === 'mains');
+  const exitOptions: string[] = [];
+  if (main) {
+    const routes = reachableCells(grid, Math.floor(main.x / CELL_SIZE_METERS), Math.floor(main.z / CELL_SIZE_METERS));
+    const candidates = availableWalls().filter(c => {
+      const meters = Math.hypot(c.wx - main.x, c.wz - main.z);
+      const steps = routes.get(c.key) ?? Infinity;
+      return meters <= 15 && meters >= 3 && steps <= 10 && (!grid.warehouseExit || c.x > grid.warehouseExit.gate.x);
+    }).sort((a,b) => a.x - b.x || a.y - b.y);
+    if (candidates.length) {
+      const offset = seed % candidates.length;
+      for (const cell of [...candidates.slice(offset), ...candidates.slice(0, offset)].slice(0, 8)) {
+        const id = exitOptions.length ? `exit-${exitOptions.length + 1}` : 'exit';
+        exitOptions.push(id);
+        props.push({ id, kind: 'exit', ...wallPosition(cell, 0.12), radius: 2.8, name: '逃生门', dynamic: true });
+      }
+    }
+  }
   const hideSpots = generateHideSpots(grid, spawnX, spawnY, seed, props.flatMap((prop) => prop.wall ? [prop.wall] : []));
   return {
     id: map.id,
     name: `${map.code} · ${map.name}`,
-    quests: LEVEL0_QUESTS.map((quest) => ({ ...quest, id: questIdFor(map) })),
+    quests: [{ id: questIdFor(map), title: '任务目标', steps: parking ? PARKING_STEPS : pipes ? PIPE_STEPS : LEVEL0_QUESTS[0]!.steps }],
     props,
     hideSpots,
-    exitId,
+    exitId: 'exit',
+    exitOptions,
   };
 }
 

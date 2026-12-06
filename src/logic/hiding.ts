@@ -20,10 +20,10 @@ export interface HideSpot {
   readonly yaw: number;
 }
 
-export const NICHE_WIDTH = 1.14;
-export const NICHE_HEIGHT = 1.16;
+export const NICHE_WIDTH = 0.82;
+export const NICHE_HEIGHT = 0.84;
 export const NICHE_DEPTH = 1.25;
-export const NICHE_EYE_HEIGHT = 0.82;
+export const NICHE_EYE_HEIGHT = 0.65;
 
 const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 const SPAWN_CLEARANCE_CELLS = 4;

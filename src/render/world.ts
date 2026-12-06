@@ -1,3 +1,5 @@
+import type { DeathCause } from '../logic/operations';
+import type { EntityKind } from '../logic/entity';
 import {
   ACESFilmicToneMapping,
   AdditiveBlending,
@@ -65,6 +67,7 @@ export interface EntityView {
   z: number;
   yaw: number;
   mode: string;
+  kind?: EntityKind;
 }
 
 export interface WorldRender {
@@ -80,6 +83,14 @@ export interface WorldRender {
   toggleTorch?(): boolean;
   /** 更新某个关卡物件的表现 */
   setPropState(id: string, state: PropState): void;
+  setPropVisible(id: string, visible: boolean): void;
+  setPropEffect(id: string, effect: number): void;
+  setPropCells(id: string, cells: number): void;
+  setCircuits(circuits: ReadonlyMap<string, number>): void;
+  setEmergency(value: boolean, heat: number): void;
+  setSecondary(entity?: EntityView): void;
+  setSubject(cause?: DeathCause): void;
+  setMotionBlur(value: number): void;
   /** True only when the requested prop has a visible, non-empty scene view. */
   hasProp(id: string): boolean;
   /** 供电恢复：全部灯管拉满 */
@@ -223,7 +234,7 @@ export function createWorld(init: WorldInit): WorldRender {
   const nicheLiningMat = new MeshStandardMaterial({ color: 0x454235, roughness: 1, metalness: 0, side: DoubleSide });
   const nicheBackMat = new MeshStandardMaterial({ color: 0x24231d, emissive: 0x080806, emissiveIntensity: 0.22, roughness: 1, metalness: 0, side: DoubleSide });
   const exit = propDefs.find((prop) => prop.kind === 'exit' && prop.wall);
-  const opening = exit?.wall;
+  const opening = exit?.dynamic ? undefined : exit?.wall;
   const doorway = opening ? new Mesh(createDoorway(WALL_HEIGHT), wallMat) : undefined;
   const backing = opening ? new Mesh(createDoorwayBacking(), new MeshBasicMaterial({ color: 0x0c0a08 })) : undefined;
 
@@ -478,6 +489,25 @@ export function createWorld(init: WorldInit): WorldRender {
   const lampOrder = lamps.map((_, index) => index);
   const activeLamps: Array<Lamp | undefined> = [];
   const faultyLamps = lamps.flatMap((lamp, index) => lamp.flicker ? [index] : []);
+  let circuits: ReadonlyMap<string, number> = new Map();
+  const circuitControls = propDefs.filter(p => p.feature === 'light');
+  const lampCircuit = new Map(lamps.flatMap(lamp => {
+    const nearest = circuitControls.reduce<PropDef | undefined>((best, current) => !best ||
+      (lamp.x-current.x)**2+(lamp.z-current.z)**2 < (lamp.x-best.x)**2+(lamp.z-best.z)**2 ? current : best, undefined);
+    return nearest ? [[lamp, nearest.id] as const] : [];
+  }));
+  function outputFor(lamp: Lamp): number {
+    const id = lampCircuit.get(lamp);
+    return lampOutput(lamp, elapsed) * (id && (circuits.get(id) ?? 0) <= 0 ? .32 : 1);
+  }
+  const beamGeometry = new CylinderGeometry(.22, 1.55, 2.1, 9, 1, true);
+  const beamMaterial = new MeshBasicMaterial({ color: theme.lamp, blending: AdditiveBlending, transparent: true, opacity: .019, depthWrite: false, side: DoubleSide });
+  const beams = lights.slice(0, 4).map(() => {
+    const beam = new Mesh(beamGeometry, beamMaterial);
+    beam.visible = false;
+    scene.add(beam);
+    return beam;
+  });
   const lampColor = glassMat.color.clone();
   const lastLampOutputs = new Float32Array(lamps.length).fill(1);
   // Initialize instance colors before animating only the deterministic faulty subset.
@@ -514,17 +544,25 @@ export function createWorld(init: WorldInit): WorldRender {
       const light = lights[i]!;
       if (!lamp) {
         light.intensity = 0;
+        if (beams[i]) beams[i]!.visible = false;
         continue;
       }
       light.position.set(lamp.x, WALL_HEIGHT - 0.22, lamp.z);
-      light.intensity = (powered ? 14 : 7.5) * lampOutput(lamp, elapsed);
+      const output = outputFor(lamp);
+      light.intensity = (powered ? 14 : 7.5) * output;
+      light.color.setHex(emergency ? 0xff593b : theme.lamp);
+      if (emergency) light.intensity *= .6 + .22 * Math.sin(elapsed * 4);
+      if (beams[i]) {
+        beams[i]!.visible = output > .68 && quality.shortEdge > 540;
+        beams[i]!.position.set(lamp.x, 1.64, lamp.z);
+      }
     }
   }
 
   // ---- 关卡物件 ----
   const propViews = new Map<string, PropView>();
   for (const def of propDefs) {
-    const view = createPropView(def.kind);
+    const view = createPropView(def.kind, def.feature, def.dynamic);
     view.group.position.set(def.x, 0, def.z);
     if (def.wall) view.group.rotation.y = Math.atan2(-def.wall.dx, -def.wall.dz);
     view.group.traverse((mesh) => { if (mesh instanceof Mesh) mesh.castShadow = mesh.receiveShadow = true; });
@@ -539,6 +577,46 @@ export function createWorld(init: WorldInit): WorldRender {
   let previousEntity: { x: number; z: number } | undefined;
   let facing = Number.NaN;
   scene.add(entityGroup);
+  let extra: EntityView | undefined;
+  let subject: DeathCause | undefined;
+  let motionBlur = 0.35;
+  let emergency = false;
+  let heat = 0;
+  let previousYaw: number | undefined;
+  const secondaryGeometry = new BoxGeometry(.28,.75,.22);
+  const secondaryMaterial = new MeshStandardMaterial({ color: 0x403b3a, roughness: .9 });
+  const houndMaterial = secondaryMaterial.clone();
+  houndMaterial.color.setHex(0x4a3229);
+  const actorGroups = [secondaryMaterial, houndMaterial].map(material => {
+    const group = new Group();
+    const pieces = Array.from({ length: 6 }, () => {
+      const piece = new Mesh(secondaryGeometry, material);
+      group.add(piece);
+      return piece;
+    });
+    scene.add(group);
+    return { group, pieces };
+  });
+  function placeSecondary(target: EntityView | undefined, movement: number, slot: number): void {
+    const { group: secondary, pieces } = actorGroups[slot]!;
+    secondary.visible = !!target;
+    if (!target) return;
+    const hound = target.kind === 'hound';
+    secondary.position.set(target.x, 0, target.z);
+    secondary.rotation.y = -target.yaw - Math.PI/2;
+    pieces[0]!.scale.set(hound ? 1.6 : 1.55, .8, hound ? 4.6 : 1.1);
+    pieces[0]!.position.set(0,hound ? .62 : 1.35,0);
+    pieces[1]!.scale.set(hound ? 1.1 : .83,.37,hound ? 1.8 : 1);
+    pieces[1]!.position.set(0,hound ? .69 : 1.84,hound ? .62 : 0);
+    for (let index=0; index<4; index+=1) {
+      const side=index%2 ? -1 : 1;
+      const fore=index<2;
+      const piece=pieces[index+2]!;
+      piece.scale.set(.58,hound ? .66 : (fore ? .95 : 1.05),.75);
+      piece.position.set(side*(hound ? .19 : (fore ? .32 : .14)),hound ? .3 : (fore ? 1.24 : .48),hound ? (fore ? .35 : -.34) : 0);
+      piece.rotation.x=Math.sin(elapsed*(target.mode==='chase'?15:6)+index*2.9)*movement;
+    }
+  }
 
   const nightmareTexture = new TextureLoader().load(SMILER_SOURCE, (texture) => {
     const { x, y, width, height } = SMILER_CROP;
@@ -626,7 +704,7 @@ export function createWorld(init: WorldInit): WorldRender {
       z: lamp.z,
       distance,
       walls: countWalls(grid, x, z, lamp.x, lamp.z),
-      output: lampOutput(lamp, elapsed),
+      output: outputFor(lamp),
     }));
   }
 
@@ -635,7 +713,7 @@ export function createWorld(init: WorldInit): WorldRender {
     getAudioLights,
     isNightmareLit(x, z, observer, yaw, pitch) {
       const radius = powered ? 6.5 : 5;
-      if (lamps.some((lamp) => (lamp.x - x) ** 2 + (lamp.z - z) ** 2 < radius ** 2 * lampOutput(lamp, elapsed) &&
+      if (lamps.some((lamp) => (lamp.x - x) ** 2 + (lamp.z - z) ** 2 < radius ** 2 * outputFor(lamp) &&
         countWalls(grid, x, z, lamp.x, lamp.z) === 0)) return true;
       if (!torchOn) return false;
       const dx = x - observer.x;
@@ -684,12 +762,18 @@ export function createWorld(init: WorldInit): WorldRender {
         const faceYaw = distance > 0.001 ? Math.atan2(dz, dx) : yaw;
         const turn = Math.atan2(Math.sin(faceYaw - yaw), Math.cos(faceYaw - yaw)) * motion.turn;
         const drag = motion.pull * Math.max(0, distance - 1.16) / Math.max(distance, 0.01);
-        const shake = (Math.sin(dying * 29) + Math.sin(dying * 42) * 0.32) * motion.shake;
+        const shake = (Math.sin(dying * (subject === 'hound' ? 47 : 29)) + Math.sin(dying * 42) * 0.32) * motion.shake;
         camera.position.set(state.x + dx * drag, EYE_HEIGHT + bobOffset(state) - motion.pull * 0.15, state.z + dz * drag);
         camera.rotation.set(pitch * (1 - motion.turn) + motion.turn * 0.38 + shake * 0.085,
           -(yaw + turn) - Math.PI / 2 + shake * 0.054, Math.sin(dying * 23) * motion.shake * 0.14);
         camera.fov = baseFov + motion.shake * 9;
         camera.updateProjectionMatrix();
+      } else if (dying > 0) {
+        const progress = Math.min(1, dying / 1.6);
+        const direction = subject === 'steam' ? -1 : 1;
+        const sway = Math.sin(dying * (subject === 'anomaly' ? 40 : 19)) * .09 * (1-progress);
+        camera.position.set(state.x, EYE_HEIGHT - progress * .82, state.z);
+        camera.rotation.set(pitch + direction * progress * .57, -yaw - Math.PI/2 + sway, progress * .20);
       } else {
         const hidden = Math.max(0, Math.min(1, hideBlend));
         const eyeHeight = EYE_HEIGHT + bobOffset(state) * (1 - hidden) + (NICHE_EYE_HEIGHT - EYE_HEIGHT) * hidden;
@@ -707,7 +791,10 @@ export function createWorld(init: WorldInit): WorldRender {
       placeLights(state);
 
       // 除了明确休眠，实体始终参与渲染（之前会莫名消失）
-      const visible = !!entity && entity.mode !== 'dormant';
+      const visible = !!entity && entity.mode !== 'dormant' && entity.kind !== 'hound' && entity.kind !== 'skinstealer';
+      const others = (dying > 0 ? [entity] : [entity, extra]).filter(e => e?.kind === 'hound' || e?.kind === 'skinstealer');
+      placeSecondary(others.find(e => e?.kind === 'skinstealer'), dying ? .6 : .45, 0);
+      placeSecondary(others.find(e => e?.kind === 'hound'), dying ? .6 : .45, 1);
       entityGroup.visible = visible;
       entityContact.visible = visible;
       if (visible && entity) {
@@ -741,8 +828,8 @@ export function createWorld(init: WorldInit): WorldRender {
       glassMat.color.setHex(powered ? theme.bake : theme.lamp);
       if (glasses.instanceColor) {
         let lampColorsChanged = false;
-        for (const index of faultyLamps) {
-          const output = lampOutput(lamps[index]!, elapsed);
+        for (const index of circuitControls.length ? lamps.keys() : faultyLamps) {
+          const output = outputFor(lamps[index]!);
           if (Math.abs(output - lastLampOutputs[index]!) < 0.01) continue;
           lastLampOutputs[index] = output;
           lampColor.setScalar(output);
@@ -761,11 +848,28 @@ export function createWorld(init: WorldInit): WorldRender {
       torch.position.x = 0.16 + Math.sin(elapsed * 21) * shake;
       torch.position.y = -0.12 + Math.cos(elapsed * 17) * shake;
 
+      const rotation = previousYaw === undefined ? 0 : Math.abs(Math.sin(yaw - previousYaw)) / Math.max(dt, .02);
+      previousYaw = yaw;
+      post.setHeat(heat);
+      post.setAnalog(elapsed, style === 'lobby' ? 1 : .42,
+        reducedMotion.matches ? 0 : motionBlur * Math.min(1, state.actualSpeed / 9 + rotation * .19 + (dying > 0 ? .8 : 0)),
+        dying > 0 && !entity ? Math.min(.83, dying * .5) : 0);
       post.render(scene, camera, exposure, stress, hideBlend);
     },
     setPropState(id: string, state: PropState) {
       propViews.get(id)?.setState(state);
     },
+    setPropVisible(id, visible) {
+      const view = propViews.get(id);
+      if (view) view.group.visible = visible;
+    },
+    setPropEffect(id, value) { propViews.get(id)?.setEffect(value); },
+    setPropCells(id, value) { propViews.get(id)?.setCells(value); },
+    setCircuits(next) { circuits = next; },
+    setEmergency(value, effect) { emergency = value; heat = effect; },
+    setSecondary(entity) { extra = entity; },
+    setSubject(cause) { subject = cause; },
+    setMotionBlur(value) { motionBlur = value; },
     hasProp(id: string) {
       const view = propViews.get(id);
       return !!view && view.group.parent === scene && view.group.visible && view.group.children.length > 0;
@@ -825,6 +929,11 @@ export function createWorld(init: WorldInit): WorldRender {
       lobbyLighting.dispose();
       torch.shadow.dispose();
       entityModel.dispose();
+      beamGeometry.dispose();
+      beamMaterial.dispose();
+      secondaryGeometry.dispose();
+      secondaryMaterial.dispose();
+      houndMaterial.dispose();
       nightmareTexture.dispose();
       nightmareMaterial.dispose();
       delete canvas.dataset.nightmare;

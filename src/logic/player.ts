@@ -2,6 +2,7 @@ import { CELL_SIZE_METERS } from './maze';
 import type { GridPoint, MazeGrid } from './maze';
 
 /** 玩家碰撞体半径（米）。后室走廊 3 米宽，0.3 米够过门。 */
+export const CHOCOLATE_SECONDS = 12;
 export const PLAYER_RADIUS = 0.3;
 
 export type MoveMode = 'idle' | 'walk' | 'jog' | 'run' | 'crouch';
@@ -52,6 +53,7 @@ export interface PlayerInput {
 }
 
 export interface PlayerState {
+  chocolate?: number;
   /** 世界坐标（米），玩家中心点 */
   x: number;
   z: number;
@@ -242,7 +244,9 @@ export function stepPlayer(
     if (state.exhausted && state.stamina >= config.staminaRunResume) state.exhausted = false;
     const running = input.sprint && hasMovement && !input.crouch && !state.exhausted && state.stamina > 0;
     state.mode = running ? 'run' : regularMode;
-    const target = running ? config.runSpeed : regularSpeed;
+    const fueled = (state.chocolate ?? 0) > 0;
+    const target = (running ? config.runSpeed : regularSpeed) * (fueled ? 1.1 : 1);
+    if (fueled) state.chocolate = Math.max(0, state.chocolate! - sub);
     const beforeX = state.x;
     const beforeZ = state.z;
     if (len > 1e-6) {
@@ -294,7 +298,7 @@ export function stepPlayer(
     distance += moved;
     state.bob += moved * config.bobRate;
     if (running && moved > MOVING_SPEED * sub) {
-      state.stamina = Math.max(0, state.stamina - config.staminaRun * sub);
+      state.stamina = Math.max(0, state.stamina - config.staminaRun * sub * 0.5 * (fueled ? 2 / 3 : 1));
       if (state.stamina === 0) {
         state.exhausted = true;
         state.mode = regularMode;
@@ -303,7 +307,7 @@ export function stepPlayer(
       const regen = moved <= MOVING_SPEED * sub || regularMode === 'idle' || regularMode === 'crouch'
         ? config.staminaIdleRegen
         : walking ? config.staminaWalkRegen : config.staminaJogRegen;
-      state.stamina = Math.min(1, state.stamina + regen * sub);
+      state.stamina = Math.min(1, state.stamina + regen * sub * 0.5);
     }
   }
 

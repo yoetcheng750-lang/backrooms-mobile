@@ -1,3 +1,4 @@
+import type { OperationSave } from './operations';
 import type { InventoryState, ItemStack, TorchState } from './inventory';
 
 /**
@@ -16,6 +17,7 @@ export interface SaveSnapshot {
   /** 关卡 id（level-0 等） */
   levelId: string;
   sanity?: number;
+  operation?: OperationSave;
   /** 玩家位置与朝向 */
   player: { x: number; z: number; yaw: number; pitch: number };
   /** 背包 */
