@@ -410,11 +410,14 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
   flyLift = 0;
   const tuning = { graceSeconds: diff.graceSeconds, spawnProtectionSeconds: diff.spawnProtectionSeconds };
+  // 实体分配（按层）：
+  //   Level 0 —— 只有细菌
+  //   Level 1 —— 狗 + 细菌
+  //   Level 2 —— 狗 + 梦魇（梦魇是独立的夜间遭遇，不占第二个 encounter 槽位）
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
     map.id === 'level-0' ? 'bacteria' : 'hound', tuning);
-  const secondEncounter = map.id !== 'level-0'
-    ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'skinstealer',
-      map.id === 'level-2' ? { ...tuning, graceSeconds: tuning.graceSeconds + 18 } : tuning)
+  const secondEncounter = map.id === 'level-1'
+    ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'bacteria', tuning)
     : undefined;
   let secondEntity: EntityState | undefined;
   const nightmare = nightmareEnabled(map.id, runDifficultyId)

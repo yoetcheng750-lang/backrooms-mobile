@@ -57,8 +57,10 @@ it('三关 96 个种子，任务物资和预设门可走到，总闸附近的门
 }, 20_000);
 
 it('蒸汽在压力、预警、喷射、冷却四个阶段循环', () => {
-  expect([2,5.5,7,9.5,10.1].map(t => steamPhase(t,0,false))).toEqual(['pressure','warning','jet','cooldown','pressure']);
-  expect(steamPhase(4.5,0,true)).toBe('jet');
+  // 周期 11s，压力 6s、预警 1.4s、喷射 1.2s、冷却 2.4s
+  expect([2, 6.5, 8.5, 10.3, 11.5].map(t => steamPhase(t, 0, false)))
+    .toEqual(['pressure', 'warning', 'jet', 'cooldown', 'pressure']);
+  expect(steamPhase(4.5, 0, true)).toBe('jet');
 });
 
 it('扣任务电池失败时不会部分扣除，也不会消耗手电电池', () => {

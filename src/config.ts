@@ -30,8 +30,8 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     spawnProtectionSeconds: 6,
     speedScale: 0.9,
     senseScale: 0.8,
-    escapeSeconds: 60,
-    steamDamagePerSecond: 0.45,
+    escapeSeconds: 90,
+    steamDamagePerSecond: 0.24,
     sanityDrain: 0.6,
   },
   standard: {
@@ -42,8 +42,8 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     spawnProtectionSeconds: 4,
     speedScale: 1,
     senseScale: 1,
-    escapeSeconds: 45,
-    steamDamagePerSecond: 0.68,
+    escapeSeconds: 60,
+    steamDamagePerSecond: 0.34,
     sanityDrain: 1,
   },
   nightmare: {
@@ -55,8 +55,8 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     // 只比玩家冲刺（5.4）略慢一点：原地对拼必死，绕拐角才有机会
     speedScale: 1.06,
     senseScale: 1.22,
-    escapeSeconds: 32,
-    steamDamagePerSecond: 0.95,
+    escapeSeconds: 45,
+    steamDamagePerSecond: 0.5,
     sanityDrain: 1.5,
   },
 };
@@ -65,19 +65,22 @@ export const GAME_CONFIG = {
   operations: {
     batteriesRequired: 3,
     shutterSeconds: 15,
-    escapeSeconds: 45,
+    // 兜底值（实际按难度取 DIFFICULTIES[*].escapeSeconds）
+    escapeSeconds: 60,
     lightSeconds: 42,
     lightRecharge: 25,
     steamReach: 7,
     steamWallInset: 0.32,
     steamLaneHalfWidth: 0.73,
-    steamCycleSeconds: 10,
+    // 原来是 10 秒周期、1.6 秒喷射。喷射期每秒扣 0.68 血，等于站进去 1.5 秒就死，
+    // 玩家来不及判断节奏。改成周期 11 秒、喷射 1.2 秒、伤害 0.34。
+    steamCycleSeconds: 11,
     steamEmergencyCycleSeconds: 6.7,
     steamCycleStep: 0.8,
     steamPhaseOffset: 1.81,
     steamPressureTail: 5,
     steamWarningTail: 3.6,
-    steamJetTail: 1.6,
+    steamJetTail: 1.2,
   },
   encounter: {
     graceSeconds: 60,

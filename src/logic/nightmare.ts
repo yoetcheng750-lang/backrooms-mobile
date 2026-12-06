@@ -3,8 +3,8 @@ import type { WorldPosition } from './encounter';
 import { countWalls } from './hearing';
 import { CELL_SIZE_METERS, isWalkable, type MazeGrid } from './maze';
 
-const MIN_DISTANCE = 8;
-const MAX_DISTANCE = 15;
+const MIN_DISTANCE = 7;
+const MAX_DISTANCE = 16;
 const SEARCH_CELLS = Math.ceil(MAX_DISTANCE / CELL_SIZE_METERS);
 const GAZE_COS = Math.cos(12 * Math.PI / 180);
 const KILL_DISTANCE = 1.6;
@@ -21,8 +21,10 @@ interface NightmareObserver extends WorldPosition {
   readonly eyeY: number;
 }
 
-export function nightmareEnabled(level: string, difficulty: DifficultyId): boolean {
-  return level === 'level-2' && difficulty !== 'calm';
+export function nightmareEnabled(level: string, _difficulty: DifficultyId): boolean {
+  // 之前要求「不是最低难度」才出现，低难度下整关完全没有梦魇 ——
+  // 玩家看到的就是「以前有，现在没了」。Level 2 一律启用。
+  return level === 'level-2';
 }
 
 function facing(observer: NightmareObserver, point: WorldPosition): number {
@@ -73,7 +75,8 @@ export function createNightmare(grid: MazeGrid, grace: number, high: boolean, ra
           if (!isWalkable(grid, x, y)) continue;
           const point = { x: (x + 0.5) * CELL_SIZE_METERS, z: (y + 0.5) * CELL_SIZE_METERS };
           const meters = Math.hypot(point.x - observer.x, point.z - observer.z);
-          if (meters < MIN_DISTANCE || meters > MAX_DISTANCE || facing(observer, point) < 0.88) continue;
+          // 0.88 ≈ 正前方 28° 内，草丛外的位置全被判掉，实际很难刷出。放宽到 0.55 ≈ 57°。
+          if (meters < MIN_DISTANCE || meters > MAX_DISTANCE || facing(observer, point) < 0.55) continue;
           if (countWalls(grid, observer.x, observer.z, point.x, point.z) || isLit(point)) continue;
           candidates.push(point);
         }
