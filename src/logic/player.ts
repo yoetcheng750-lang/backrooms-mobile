@@ -226,6 +226,7 @@ export function stepPlayer(
 
   if (!Number.isFinite(dt) || dt <= 0) return { hitX, hitZ, speed: state.actualSpeed };
 
+  const noclipNow = input.noclip === true;
   const steps = Math.min(12, Math.max(1, Math.ceil(dt / MAX_SUBSTEP)));
   const sub = dt / steps;
 
@@ -294,11 +295,9 @@ export function stepPlayer(
     // 先记录可由玩家推动的距离，排除读档纠正初始穿模造成的位移。
     const intendedDistance = Math.hypot(state.vx, state.vz) * sub;
     // 上帝模式直接位移，不做圆形墙体解算
-    const noclip = input.noclip === true;
-
     // X 轴
     state.x += state.vx * sub;
-    if (!noclip) {
+    if (!noclipNow) {
       const resolvedX = resolveCircle(grid, state, config.radius);
       if (resolvedX.hitX) {
         state.vx = 0;
@@ -308,7 +307,7 @@ export function stepPlayer(
 
     // Z 轴
     state.z += state.vz * sub;
-    if (!noclip) {
+    if (!noclipNow) {
       const resolvedZ = resolveCircle(grid, state, config.radius);
       if (resolvedZ.hitZ) {
         state.vz = 0;
@@ -337,12 +336,14 @@ export function stepPlayer(
   }
 
   // 上帝模式飞行：只在 noclip 下生效，松开立刻停住（不保留惯性，避免飞上去下不来）。
-  if (input.noclip) {
-    const lift = input.lift ?? 0;
+  if (noclipNow) {
+    // lift 必须做有限性检查：NaN 会一路污染到相机 y，整屏黑掉且再也落不下来。
+    const rawLift = input.lift ?? 0;
+    const lift = Number.isFinite(rawLift) ? Math.max(-1, Math.min(1, rawLift)) : 0;
     if (lift !== 0) {
-      state.flyY = (state.flyY ?? 0) + lift * FLY_SPEED * dt;
+      const base = Number.isFinite(state.flyY) ? state.flyY! : 0;
       // 上限 220 米、下限 -60 米：够飞到天上和地下，又不会飞进数值深渊
-      state.flyY = Math.max(-60, Math.min(220, state.flyY));
+      state.flyY = Math.max(-60, Math.min(220, base + lift * FLY_SPEED * dt));
     }
   } else if (state.flyY) {
     // 关掉上帝模式时不要瞬间落地：平滑降回地面。

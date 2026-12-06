@@ -61,8 +61,12 @@ export function createEncounter(
   /** 难度覆盖：未传则用 GAME_CONFIG 的默认值 */
   tuning?: { graceSeconds: number; spawnProtectionSeconds: number },
 ) {
-  const grace = tuning?.graceSeconds ?? SPAWN_GRACE_SECONDS;
-  const protection = tuning?.spawnProtectionSeconds ?? GAME_CONFIG.encounter.spawnProtectionSeconds;
+  // `??` 挡不住 NaN：NaN 会让 elapsed < nextAttempt 恒为假，
+  // 每次 advance 都跑一遍全图选点，手机上直接掉帧。
+  const finite = (v: number | undefined, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  const grace = finite(tuning?.graceSeconds, SPAWN_GRACE_SECONDS);
+  const protection = finite(tuning?.spawnProtectionSeconds, GAME_CONFIG.encounter.spawnProtectionSeconds);
   let elapsed = 0;
   let nextAttempt = grace;
   let entity: EntityState | undefined;

@@ -46,6 +46,26 @@ const params = new URLSearchParams(location.search);
 const GOD_MODE_CODE = 'chr2012';
 /** 开发者·上帝模式：由指令码解锁，开启后穿墙移动 */
 let godMode = false;
+
+/**
+ * 一次「运行」的统计：从菜单开始游戏到通关或退出。
+ * 放在模块级是为了跨层累积 —— 通关进入下一层时 begin() 会重新执行，
+ * 如果统计写在 begin() 里，Level 0 捡的东西到结算页就全丢了。
+ */
+const runStats = {
+  /** 累计游玩毫秒（各层用时相加） */
+  elapsedMs: 0,
+  deathCount: 0,
+  itemsFound: 0,
+  propsOpened: 0,
+};
+
+function resetRunStats(): void {
+  runStats.elapsedMs = 0;
+  runStats.deathCount = 0;
+  runStats.itemsFound = 0;
+  runStats.propsOpened = 0;
+}
 /** 飞行升降输入：1 上升 / -1 下降 / 0 悬停（松开即停） */
 let flyLift = 0;
 /** 由 begin() 注册：上帝模式切换时用来刷新蹲下键的文案与状态 */
@@ -187,6 +207,10 @@ function showError(stage: string, error: unknown): void {
 
 function showMenuScreen(heading: string, buttonText: string, tipText: string): void {
   showScreen('menu');
+  // begin() 一进来就把菜单音乐关了（setActive(false) + halt）。
+  // 如果之后场景启动失败走 showError 回菜单，没有任何地方把音乐放回来，
+  // 表现为「主菜单永久静音」。这里兜一下：只要不在局内，就确保菜单曲在放。
+  if (!running) playMenuMusic();
   // 只有通关结算会重新填这块；其它入口（启动、返回菜单）先清掉，避免残留上一局成绩
   document.getElementById('runSummary')?.classList.add('hidden');
   const title = menu.querySelector('h1')!;
@@ -255,7 +279,9 @@ function showLoading(stage: string, progress: number): void {
 let currentSaveId: string | null = null;
 const recentDefeats = new Map<string, PreviousEncounter>();
 
-async function begin(slot: SaveSlot | null = null): Promise<void> {
+async function begin(slot: SaveSlot | null = null, continuingRun = false): Promise<void> {
+  // 从菜单进来的才是一次新运行；通关推进下一层要保留已累计的成绩
+  if (!continuingRun) resetRunStats();
   if (running) return;
 
   // 用存档里的种子重建地图，保证读档后是同一张图
@@ -349,7 +375,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const operation = slot?.snapshot.operation;
   let cells = Math.floor(finiteRange(operation?.cells, 0, BATTERIES_REQUIRED));
   let shutter = finiteRange(operation?.shutter, 0, SHUTTER_SECONDS);
-  let escape = operation?.escape === undefined ? undefined : finiteRange(operation.escape, ESCAPE_SECONDS, ESCAPE_SECONDS, -120);
+  // 本局难度在进入关卡时定格：设置在游戏中途改动只影响下一局，
+  // 结算页要显示这一局真正生效的档位。
+  const runDifficultyId = settings.difficulty ?? 'standard';
+  const diff = DIFFICULTIES[runDifficultyId];
+  // 上限用本局难度的时间窗，读档回来的旧值也要按新窗口收进来
+  const escapeWindow = diff.escapeSeconds;
+  let escape = operation?.escape === undefined ? undefined : finiteRange(operation.escape, escapeWindow, escapeWindow, -120);
   let zeroElapsed = finiteRange(operation?.zeroElapsed, 0, SANITY_COUNTDOWN);
   let health = finiteRange(operation?.health, 1, 1);
   let worldAge = 0;
@@ -376,10 +408,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   player.chocolate = finiteRange(operation?.chocolate, 0, CHOCOLATE_SECONDS);
   hudSession.player = player;
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
-  // 本局难度在进入关卡时定格：设置在游戏中途改动只影响下一局，
-  // 结算页要显示这一局真正生效的档位。
-  const runDifficultyId = settings.difficulty ?? 'standard';
-  const diff = DIFFICULTIES[runDifficultyId];
+  flyLift = 0;
   const tuning = { graceSeconds: diff.graceSeconds, spawnProtectionSeconds: diff.spawnProtectionSeconds };
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
     map.id === 'level-0' ? 'bacteria' : map.id === 'level-1' ? 'hound' : 'wanderer', tuning);
@@ -406,7 +435,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   refreshSanity();
   let entity: EntityState | undefined;
   canvas.dataset.encounter = 'protected';
-  entityDebugText = '出生保护 · 60s';
+  entityDebugText = `出生保护 · ${Math.ceil(diff.graceSeconds)}s`;
   document.getElementById('hudLevel')!.textContent = level.name;
   let initializedWorld: WorldRender | undefined;
   let exitTimer = 0;
@@ -692,7 +721,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           } else {
             // Level 0 拉闸 / Level 2 启动应急供电：重物落下 + 电流回响
             audio.cue('power', def);
-            if (map.id === 'level-2') escape = ESCAPE_SECONDS;
+            if (map.id === 'level-2') escape = diff.escapeSeconds;
             revealExit();
           }
           // 供电恢复会惊动实体
@@ -735,7 +764,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           const added = addItem(inventory, entry.id, entry.count);
           if (added > 0) {
             gained.push(`${ITEMS[entry.id].name}${added > 1 ? ` ×${added}` : ''}`);
-            itemsFound += added;
+            runStats.itemsFound += added;
           }
           if (added < entry.count) pending.push({ id: entry.id, count: entry.count - added });
         }
@@ -746,7 +775,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         } else {
           remainingLoot.delete(def.id);
           setProp(def.id, 'open');
-          propsOpened += 1;
+          runStats.propsOpened += 1;
           notify(`获得 ${gained.join('、')}`, 'good');
         }
 
@@ -1033,15 +1062,15 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
     // 评级：零死亡 + 快通关最好，死得多或拖得久往下掉
     let grade = 'S';
-    if (deathCount > 0) grade = 'A';
-    if (deathCount >= 2 || seconds > 900) grade = 'B';
-    if (deathCount >= 4 || seconds > 1500) grade = 'C';
+    if (runStats.deathCount > 0) grade = 'A';
+    if (runStats.deathCount >= 2 || seconds > 900) grade = 'B';
+    if (runStats.deathCount >= 4 || seconds > 1500) grade = 'C';
 
     const rows: Array<[string, string]> = [
       ['用时', timeText],
-      ['死亡', deathCount === 0 ? '一次都没有' : `${deathCount} 次`],
-      ['拾取物资', `${itemsFound} 件`],
-      ['开启容器', `${propsOpened} 个`],
+      ['死亡', runStats.deathCount === 0 ? '一次都没有' : `${runStats.deathCount} 次`],
+      ['拾取物资', `${runStats.itemsFound} 件`],
+      ['开启容器', `${runStats.propsOpened} 个`],
       ['难度', diffLabel],
     ];
     box.innerHTML = rows
@@ -1051,7 +1080,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }
 
   function finishLevel(): void {
-    const seconds = Math.floor((performance.now() - startedAt) / 1000);
+    // 累加本层用时后按整次运行结算
+  runStats.elapsedMs += performance.now() - startedAt;
+  const seconds = Math.floor(runStats.elapsedMs / 1000);
     const next = map.id === 'level-0' ? 'level-1' : map.id === 'level-1' ? 'level-2' : undefined;
     const saveId = currentSaveId;
     const active = saveId ? getSave(saveId) : null;
@@ -1063,7 +1094,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           snapshot: { seed, levelId: next, sanity, player: { x: 0, z: 0, yaw: 0, pitch: 0 },
             inventory: { slots: nextInventory, selected: inventory.selected }, torch: { ...torch },
             quest: { id: questIdFor(nextMap), steps: [] }, archives: [] } });
-        if (advanced) { stop(false); void begin(getSave(active.id)); return; }
+        if (advanced) { stop(false); void begin(getSave(active.id), true); return; }
         notify('无法写入存档，已保留关卡进度。请再次推门。', 'warn');
         cleared = false;
         exitTimer = 0;
@@ -1136,6 +1167,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const hideCooldowns = new Map<string, number>();
 
   refreshCrouchUi = updateCrouchButton;
+  // 初始化时先刷一次：否则蹲下键文字会留着上一局的「离开」/「进入中」
+  updateCrouchButton();
   exitHidingForFlight = () => {
     if (activeHideSpot && !hideTransition) toggleCrouchOrHide();
   };
@@ -1275,10 +1308,6 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   let yaw = Number.isFinite(savedYaw) ? savedYaw : facing;
   let pitch = Number.isFinite(savedPitch) ? Math.max(-1.2, Math.min(1.2, savedPitch)) : 0;
   let dying = 0; // 0 = 活着；>0 = 死亡镜头进度（秒）
-  // 本局统计：通关结算用
-  let deathCount = 0;
-  let itemsFound = 0;
-  let propsOpened = 0;
   let hudElapsed = 0;
   let hudFrames = 0;
 
@@ -1328,6 +1357,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     updateGameSensitivity = null;
     updateGameVolume = null;
     applyGameQuality = null;
+    // 这两个回调闭包持有这一局的 activeHideSpot / toggleCrouchOrHide，
+    // 不清掉的话，从菜单改上帝模式会去操作一个已经结束的会话。
+    refreshCrouchUi = undefined;
+    exitHidingForFlight = undefined;
+    // 升降输入也要归零：死亡时 HUD 隐藏，pointerup 不一定触发，
+    // 残留的 flyLift=1 会带进下一局让人一进关就自动上浮。
+    flyLift = 0;
     applyGameShadows = null;
     applyGameSharpness = null;
     activeQuality = null;
@@ -1351,8 +1387,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const deathTape = createDeathTape(canvas);
   function beginDeath(cause: DeathCause): void {
     if (dying > 0 || exitTimer) return;
-    deathCount += 1;
+    runStats.deathCount += 1;
     dangerReason = cause;
+    // 每次处决都从空录像开始，避免上一局被打断后残留的帧串进来
+    deathTape.reset();
     dying = 0.0001;
     showScreen('cutscene');
     audio.impact(cause === 'bacteria' ? 'bacteria' : undefined);
@@ -1472,7 +1510,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         audio.cue('steam', source);
       }
       if (!hiding && phase === 'jet' && reach > 0 && reach < GAME_CONFIG.operations.steamLaneLength &&
-          Math.abs(px * dz - pz * dx) < GAME_CONFIG.operations.steamLaneHalfWidth && countWalls(activeGrid, player.x, player.z, source.x, source.z) === 0) health -= delta * GAME_CONFIG.operations.steamDamagePerSecond;
+          Math.abs(px * dz - pz * dx) < GAME_CONFIG.operations.steamLaneHalfWidth && countWalls(activeGrid, player.x, player.z, source.x, source.z) === 0) health -= delta * diff.steamDamagePerSecond;
     }
     world.setEmergency(emergency, heat);
     if (anomaly && !hiding) {
@@ -1516,8 +1554,6 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     try {
       if (frameTime > 0) {
         const dt = Math.min(frameTime, 0.1);
-        // 帧内缓存（梦魇明暗判定）必须在这一帧任何查询之前失效
-        world.beginFrame();
         if (dying > 0) {
           dying += dt;
           const creature = dangerReason === 'bacteria' || dangerReason === 'hound' || dangerReason === 'skinstealer' || dangerReason === 'wanderer';
@@ -1545,7 +1581,11 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         advanceHideTransition(dt);
         const hiding = !!activeHideSpot || !!hideTransition;
         const before = { x: player.x, z: player.z };
-        const result = hiding ? { hitX: false, hitZ: false, speed: 0 } : stepPlayer(activeGrid, player, {
+        // 上帝模式下不冻结移动：godMode 下蹲下键被拿去当下降键，
+        // 无法再触发退出躲藏；如果再跳过 stepPlayer，飞行和移动都会失灵，
+        // 人就永久卡在洞里。这里让上帝模式始终走正常移动分支。
+        const frozenByHiding = hiding && !godMode;
+        const result = frozenByHiding ? { hitX: false, hitZ: false, speed: 0 } : stepPlayer(activeGrid, player, {
           forward: input.state.forward,
           strafe: input.state.strafe,
           yaw,
@@ -1616,7 +1656,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
             active.lastKnown = { x: player.x, z: player.z };
           }
           const event = stepEntity(activeGrid, active, player, loudness, dt, entityConfig(active.kind, lit, diff),
-            interactionSounds, concealed, concealed ? lastHideExit : undefined);
+            interactionSounds, concealed, concealed ? lastHideExit : undefined, player.flyY ?? 0);
           if (event.grabbed && !exitTimer) {
             const start = (active === secondEntity ? secondEncounter : encounter)?.spawn;
             if (start) recentDefeats.set(encounterKey, { spawnedAt: start, caughtAt: { x: player.x, z: player.z } });
@@ -2896,7 +2936,9 @@ function bindSettings(): void {
       settings.godUnlocked = true;
       godMode = true;
       settings.godMode = true;
-      persistSettings();
+      // 这里不能走 persistSettings：它会关掉设置面板，
+      // 用户就看不到刚解锁出来的上帝模式面板和提示了。
+      markSettingsChanged();
       syncGodUi();
       if (hint) hint.textContent = '指令码正确，上帝模式已开启。';
       ensureSfx().play('toggle');
@@ -2968,7 +3010,7 @@ function bindSettings(): void {
     settings.godUnlocked = false;
     const input = document.getElementById('devCodeInput') as HTMLInputElement | null;
     if (input) input.value = '';
-    persistSettings();
+    markSettingsChanged();
     syncGodUi();
     ensureSfx().play('click');
   });
@@ -2977,7 +3019,7 @@ function bindSettings(): void {
     if (settings.godUnlocked !== true) return;
     godMode = !godMode;
     settings.godMode = godMode;
-    persistSettings();
+    markSettingsChanged();
     syncGodUi();
     ensureSfx().play('toggle');
   });
@@ -3018,6 +3060,9 @@ function bindSettings(): void {
     settings.fpsCap = 120;
     settings.sharpness = 'soft';
     settings.soundDirection = false;
+    // 这两项之前漏了：点「恢复默认」后难度和动态模糊还停在玩家改过的值
+    settings.difficulty = 'standard';
+    settings.motionBlur = 0.35;
     applyGameSharpness?.(settings.sharpness);
     debugMode = false;
     updateGameSensitivity?.(settings.sensitivity / 100);

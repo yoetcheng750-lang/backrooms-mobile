@@ -19,6 +19,11 @@ export function createDeathTape(source: HTMLCanvasElement) {
   }
 
   return {
+    /** 开始一次新的处决：清掉上一局的帧与节流时间。
+     *  freeze/disposer 里虽然也清，但如果这一局在播录像之前就被打断
+     *  （切后台、退出、WebGL context 丢失），残留帧会让下一局采不满、
+     *  播出来还是上一局的画面。所以进处决时也要清一次。 */
+    reset,
     capture(time: number, final = false): void {
       if ((!final && time - frameTime < CAPTURE_INTERVAL) || frames.length >= MAX_FRAMES) return;
       if (!source.width || !source.height) return;

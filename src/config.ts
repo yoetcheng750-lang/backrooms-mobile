@@ -11,9 +11,10 @@ export interface DifficultyPreset {
   readonly note: string;
   readonly graceSeconds: number;
   readonly spawnProtectionSeconds: number;
-  readonly chaseSpeed: number;
-  readonly sightRadius: number;
-  readonly hearingRadius: number;
+  /** 实体速度倍率（追逐与巡逻同时缩放，保留各怪物的相对差异） */
+  readonly speedScale: number;
+  /** 实体感知半径倍率（视野与听觉同时缩放） */
+  readonly senseScale: number;
   readonly escapeSeconds: number;
   readonly steamDamagePerSecond: number;
   /** 理智消耗速度倍率（1 = 原速） */
@@ -27,9 +28,8 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     note: '保护 120 秒，追得慢，容错高',
     graceSeconds: 120,
     spawnProtectionSeconds: 6,
-    chaseSpeed: 4.2,
-    sightRadius: 16,
-    hearingRadius: 18,
+    speedScale: 0.9,
+    senseScale: 0.8,
     escapeSeconds: 60,
     steamDamagePerSecond: 0.45,
     sanityDrain: 0.6,
@@ -40,9 +40,8 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     note: '原始参数',
     graceSeconds: 60,
     spawnProtectionSeconds: 4,
-    chaseSpeed: 4.65,
-    sightRadius: 20,
-    hearingRadius: 24,
+    speedScale: 1,
+    senseScale: 1,
     escapeSeconds: 45,
     steamDamagePerSecond: 0.68,
     sanityDrain: 1,
@@ -53,9 +52,9 @@ export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
     note: '保护 20 秒，追得快，理智掉得凶',
     graceSeconds: 20,
     spawnProtectionSeconds: 2,
-    chaseSpeed: 5.25,
-    sightRadius: 25,
-    hearingRadius: 30,
+    // 只比玩家冲刺（5.4）略慢一点：原地对拼必死，绕拐角才有机会
+    speedScale: 1.06,
+    senseScale: 1.22,
     escapeSeconds: 32,
     steamDamagePerSecond: 0.95,
     sanityDrain: 1.5,

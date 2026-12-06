@@ -87,13 +87,16 @@ export function addItem(inv: InventoryState, id: ItemId, count = 1): number {
     if (remaining <= 0) return wanted;
   }
 
-  return count - remaining;
+  return wanted - remaining;
 }
 
 /** 移除指定数量，返回是否全部移除成功 */
 export function removeItem(inv: InventoryState, id: ItemId, count = 1): boolean {
-  if (!hasItem(inv, id, count)) return false;
-  let need = count;
+  // 负数会让下面的循环"减去负数"变成加物品；小数会留下 count 为小数的碎堆。
+  if (!Number.isFinite(count) || count <= 0) return false;
+  const want = Math.floor(count);
+  if (!hasItem(inv, id, want)) return false;
+  let need = want;
   for (let i = 0; i < inv.slots.length; i += 1) {
     const slot = inv.slots[i];
     if (!slot || slot.id !== id) continue;

@@ -162,11 +162,27 @@ export function createMusic(
     }, WATCH_INTERVAL_MS);
   }
 
+  /**
+   * 被自动播放策略挡住时挂一次性的点击重试。
+   * 监听器要能被 halt / dispose 主动摘掉 —— 否则进关卡时挂上的监听
+   * 会在回菜单后仍然存在，用户任意一次点击就把关卡 BGM 从暂停处捞起来，
+   * 和菜单 BGM 叠在一起。
+   */
+  let pendingResume: (() => void) | undefined;
+
+  function disarmGesture(): void {
+    if (!pendingResume) return;
+    window.removeEventListener('pointerdown', pendingResume, true);
+    pendingResume = undefined;
+    armed = false;
+  }
+
   function armGesture(): void {
     if (armed) return;
     armed = true;
     const resume = (): void => {
       window.removeEventListener('pointerdown', resume, true);
+      pendingResume = undefined;
       armed = false;
       // 进游戏之后不再因为点击把音乐捞回来
       if (!active) return;
@@ -176,6 +192,7 @@ export function createMusic(
         void audio.play().then(() => fadeTo(target)).catch(() => {});
       }
     };
+    pendingResume = resume;
     window.addEventListener('pointerdown', resume, true);
   }
 
@@ -208,6 +225,7 @@ export function createMusic(
       }, 760);
     },
     halt() {
+      disarmGesture();
       if (fadeTimer) window.clearInterval(fadeTimer);
       if (pauseTimer) window.clearTimeout(pauseTimer);
       if (watchTimer) window.clearInterval(watchTimer);
@@ -223,6 +241,7 @@ export function createMusic(
     setActive(next: boolean) {
       active = next;
       if (!next) {
+        disarmGesture();
         if (fadeTimer) window.clearInterval(fadeTimer);
         if (watchTimer) window.clearInterval(watchTimer);
         fadeTimer = 0;
@@ -239,6 +258,7 @@ export function createMusic(
       if (players[current] && !players[current]!.paused) fadeTo(target, 300);
     },
     dispose() {
+      disarmGesture();
       if (fadeTimer) window.clearInterval(fadeTimer);
       if (pauseTimer) window.clearTimeout(pauseTimer);
       if (watchTimer) window.clearInterval(watchTimer);

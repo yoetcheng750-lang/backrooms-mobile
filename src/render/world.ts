@@ -72,8 +72,6 @@ export interface EntityView {
 }
 
 export interface WorldRender {
-  /** 每帧最开头调用一次，用于让帧内缓存失效 */
-  beginFrame(): void;
   readonly camera: PerspectiveCamera;
   setQuality(preset: QualityPreset, textures: BakedLibrary): void;
   setShadows(value: ShadowQuality): void;
@@ -516,10 +514,32 @@ export function createWorld(init: WorldInit): WorldRender {
     tubes.setColorAt(index * 2 + 1, lampColor);
   }
   let lastLightCell = -1;
-  // isNightmareLit 的帧内缓存：stamp 记录写入世代，整帧只递增一次世代号即可整体失效
-  const litStamp = new Uint32Array(grid.w * grid.h);
-  const litResult = new Uint8Array(grid.w * grid.h);
-  let litGeneration = 1;
+  // 灯按格建索引：isNightmareLit 每次只查候选点附近几格里的灯。
+  // 之前是遍历全部灯（Level 0 约 2000 盏），而夜魇一次搜索要试 121 个格子。
+  const lampByCell = new Map<number, Lamp[]>();
+  for (const lamp of lamps) {
+    const cx = Math.floor(lamp.x / CELL_SIZE_METERS);
+    const cy = Math.floor(lamp.z / CELL_SIZE_METERS);
+    const key = cy * grid.w + cx;
+    const bucket = lampByCell.get(key);
+    if (bucket) bucket.push(lamp); else lampByCell.set(key, [lamp]);
+  }
+  /** 遍历 (x,z) 附近半径内的灯；返回 true 表示回调提前要求停止 */
+  function someLampNear(x: number, z: number, radiusMeters: number, visit: (lamp: Lamp) => boolean): boolean {
+    const reach = Math.ceil(radiusMeters / CELL_SIZE_METERS) + 1;
+    const cx = Math.floor(x / CELL_SIZE_METERS);
+    const cy = Math.floor(z / CELL_SIZE_METERS);
+    for (let gy = cy - reach; gy <= cy + reach; gy += 1) {
+      if (gy < 0 || gy >= grid.h) continue;
+      for (let gx = cx - reach; gx <= cx + reach; gx += 1) {
+        if (gx < 0 || gx >= grid.w) continue;
+        const bucket = lampByCell.get(gy * grid.w + gx);
+        if (!bucket) continue;
+        for (const lamp of bucket) if (visit(lamp)) return true;
+      }
+    }
+    return false;
+  }
   function placeLights(state: PlayerState): void {
     const gx = Math.floor(state.x / CELL_SIZE_METERS);
     const gy = Math.floor(state.z / CELL_SIZE_METERS);
@@ -713,33 +733,16 @@ export function createWorld(init: WorldInit): WorldRender {
   }
 
   return {
-    /** 每帧最开头调用一次：推进明暗判定缓存的世代号，让上一帧结果整体失效。
-     *  必须在任何 isNightmareLit 调用之前执行 —— 之前放在 render() 里，
-     *  而调用方在 render() 之前就查询了，导致缓存一直在用上一帧的结论。 */
-    beginFrame() {
-      litGeneration = litGeneration >= 0xffffffff ? 1 : litGeneration + 1;
-    },
     camera,
     getAudioLights,
     isNightmareLit(x, z, observer, yaw, pitch) {
       // 梦魇每 2 秒会在 11x11 格里逐个试位置（最多 121 次），
       // 而每次都要扫上千盏灯 + 若干次 countWalls，峰值二十多万次运算。
       // 按格子做帧内缓存：同一帧内同一个格子只算一次。
-      // 上帝模式能飞出地图范围，这时格子坐标可能为负或超出 grid：
-      // 越界下标在 TypedArray 上读回 undefined、写入被静默丢弃，
-      // 不会崩但缓存永远命中不了。越界时干脆绕过缓存。
-      const cellX = Math.floor(x / CELL_SIZE_METERS);
-      const cellY = Math.floor(z / CELL_SIZE_METERS);
-      const cached = cellX >= 0 && cellX < grid.w && cellY >= 0 && cellY < grid.h;
-      const cacheKey = cached ? cellY * grid.w + cellX : -1;
-      if (cached && litStamp[cacheKey] === litGeneration) return litResult[cacheKey] === 1;
       const radius = powered ? 6.5 : 5;
-      if (lamps.some((lamp) => (lamp.x - x) ** 2 + (lamp.z - z) ** 2 < radius ** 2 * outputFor(lamp) &&
+      if (someLampNear(x, z, radius, (lamp) =>
+        (lamp.x - x) ** 2 + (lamp.z - z) ** 2 < radius ** 2 * outputFor(lamp) &&
         countWalls(grid, x, z, lamp.x, lamp.z) === 0)) {
-        if (cached) {
-          litStamp[cacheKey] = litGeneration;
-          litResult[cacheKey] = 1;
-        }
         return true;
       }
       let lit = false;
@@ -750,10 +753,6 @@ export function createWorld(init: WorldInit): WorldRender {
         lit = distance < torch.distance &&
           (Math.cos(yaw) * dx + Math.sin(yaw) * dz) * Math.cos(pitch) >= distance * Math.cos(torch.angle) &&
           countWalls(grid, observer.x, observer.z, x, z) === 0;
-      }
-      if (cached) {
-        litStamp[cacheKey] = litGeneration;
-        litResult[cacheKey] = lit ? 1 : 0;
       }
       return lit;
     },

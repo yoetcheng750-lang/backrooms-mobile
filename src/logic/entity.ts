@@ -55,27 +55,41 @@ const SKINSTEALER_DARK: EntityConfig = Object.freeze({
  *
  * 难度非标准时返回对应的预生成变体（模块加载时算好，运行时零分配）。
  */
+/**
+ * 难度按**倍率**调整，不是绝对值。
+ * 用绝对值会把 hound 与 skinstealer 的差异抹平（它们本来速度、视野、听觉各不相同），
+ * 倍率则保留相对手感，只在整体上收紧或放宽。
+ */
+export interface EntityTuning {
+  readonly speedScale: number;
+  readonly senseScale: number;
+}
+
 const DIFFICULTY_CACHE = new Map<string, EntityConfig>();
 
-function scaled(base: EntityConfig, chaseSpeed: number, sightRadius: number, hearingRadius: number): EntityConfig {
-  const key = `${base.chaseSpeed}|${base.sightRadius}|${base.hearingRadius}|${chaseSpeed}|${sightRadius}|${hearingRadius}`;
+function scaled(kind: EntityKind, lit: boolean, base: EntityConfig, tuning: EntityTuning): EntityConfig {
+  const key = `${kind}|${lit ? 1 : 0}|${tuning.speedScale}|${tuning.senseScale}`;
   const cached = DIFFICULTY_CACHE.get(key);
   if (cached) return cached;
-  const next: EntityConfig = { ...base, chaseSpeed, sightRadius, hearingRadius };
+  const next: EntityConfig = Object.freeze({
+    ...base,
+    patrolSpeed: base.patrolSpeed * tuning.speedScale,
+    chaseSpeed: base.chaseSpeed * tuning.speedScale,
+    // 窃皮者的明暗差异是通过两个不同的 base 配置（LIT / DARK）各带不同
+    // sightRadius 实现的，这里按倍率缩放即可，不需要单独字段。
+    sightRadius: base.sightRadius * tuning.senseScale,
+    hearingRadius: base.hearingRadius * tuning.senseScale,
+  });
   DIFFICULTY_CACHE.set(key, next);
   return next;
 }
 
-export function entityConfig(
-  kind: EntityKind,
-  lit: boolean,
-  tuning?: { chaseSpeed: number; sightRadius: number; hearingRadius: number },
-): EntityConfig {
+export function entityConfig(kind: EntityKind, lit: boolean, tuning?: EntityTuning): EntityConfig {
   const base = kind === 'hound' ? HOUND_ENTITY
     : kind === 'skinstealer' ? (lit ? SKINSTEALER_LIT : SKINSTEALER_DARK)
     : DEFAULT_ENTITY;
   if (!tuning) return base;
-  return scaled(base, tuning.chaseSpeed, tuning.sightRadius, tuning.hearingRadius);
+  return scaled(kind, lit, base, tuning);
 }
 
 export interface EntityState {
@@ -289,8 +303,13 @@ export function stepEntity(
   extraSounds: readonly SoundEvent[] = [],
   concealed = false,
   hideExit?: { x: number; z: number },
+  /** 玩家离地高度（上帝模式飞行）：非 0 时实体够不到，也听不清 */
+  playerLift = 0,
 ): StepInfo {
-  const distance = Math.hypot(player.x - state.x, player.z - state.z);
+  // 原来是纯 2D 距离：飞到 200 米正上方，水平距离≈0，照样被抓住。
+  // 这里把高度差并进来。
+  const lift = Number.isFinite(playerLift) ? Math.abs(playerLift) : 0;
+  const distance = Math.hypot(player.x - state.x, player.z - state.z, lift);
   const selfCell = entityCell(state);
   const playerCell: GridPoint = {
     x: Math.floor(player.x / CELL_SIZE_METERS),
@@ -330,7 +349,7 @@ export function stepEntity(
     return { mode: state.mode, distance, grabbed: false };
   }
   state.searchTime = 0;
-  const sees = !concealed && distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell) &&
+  const sees = lift < 2.5 && !concealed && distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell) &&
     worldLineClear(grid, state.x, state.z, player.x, player.z);
   const previousMode = state.mode;
   const spawnProtected = state.spawnProtection > 0;
@@ -342,7 +361,7 @@ export function stepEntity(
   const onFloor = (point: { x: number; z: number }): boolean =>
     isWalkable(grid, Math.floor(point.x / CELL_SIZE_METERS), Math.floor(point.z / CELL_SIZE_METERS));
 
-  if (!spawnProtected && !concealed && playerLoudness > 0.01) {
+  if (!spawnProtected && !concealed && lift < 2.5 && playerLoudness > 0.01) {
     const result = hears(
       grid,
       { x: player.x, z: player.z, kind: 'step', intensity: playerLoudness },

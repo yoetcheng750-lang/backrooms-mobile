@@ -327,6 +327,9 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     }
   }
 
+  /** 卷帘门音效的重复触发闸门（音频时间戳） */
+  let shutterUntil = 0;
+
   function thump(context: AudioContext, out: GainNode, at: number, strength: number): void {
     const osc = context.createOscillator();
     osc.type = 'sine';
@@ -505,6 +508,9 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           // 卷帘门：先一声重链条拉动，之后按节拍重复金属摩擦，
           // noiseBurst 用的是指数包络，单条长音两秒就听不见了，
           // 所以拆成 7 段 0.9 秒的短促摩擦，间隔 1.4 秒，覆盖开门的前 9 秒。
+          // 9 秒窗口内重复触发会叠成两串，用时间戳短路掉。
+          if (now < shutterUntil) break;
+          shutterUntil = now + 9.2;
           thump(ctx, normalMix, now, 0.42);
           for (let index = 0; index < 7; index += 1) {
             const context = ctx;
@@ -513,7 +519,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
               noiseBurst(context, normalMix, 0.9, 660 + (index % 3) * 90, 1.35,
                 0.075, 'bandpass', 0.03, position);
               noiseBurst(context, normalMix, 0.7, 295, 1.1, 0.05, 'lowpass', 0.03, position);
-              if (index === 6) thump(context, normalMix!, 0, 0.30);
+              if (index === 6) thump(context, normalMix!, context.currentTime, 0.30);
             }, 1400 * index);
           }
           break;
