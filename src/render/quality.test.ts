@@ -23,5 +23,5 @@ it('阴影单独覆盖画质，自动档随画质选择并保留远景距离', (
   expect(resolveShadows('auto', QUALITY_PRESETS.medium).map).toBe(768);
   expect(resolveShadows('auto', QUALITY_PRESETS.high).map).toBe(1536);
   expect(resolveShadows('high', QUALITY_PRESETS.low).map).toBe(1536);
-  expect(QUALITY_PRESETS.high.fogFar).toBeGreaterThan(80);
+  expect(QUALITY_PRESETS.high.fogFar).toBe(75);
 });

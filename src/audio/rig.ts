@@ -5,6 +5,23 @@ import { createDangerAudio, type ThreatPosition } from './danger';
 /** Procedural environment and interaction layers mixed with the recorded samples. */
 export type AudioCue = 'switch' | 'door' | 'locker' | 'paper' | 'battery' | 'power' | 'blocked' | 'empty';
 
+export interface AudioLampSource {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly distance: number;
+  readonly walls: number;
+  readonly output: number;
+}
+
+export interface AudioListenerPosition {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly pitch: number;
+}
+
 export interface AudioState {
   /** 玩家速度（米/秒） */
   speed: number;
@@ -17,6 +34,9 @@ export interface AudioState {
   movement?: MoveMode;
   exhausted?: boolean;
   threat?: ThreatPosition;
+  listener?: AudioListenerPosition;
+  lights?: readonly AudioLampSource[];
+  hidden?: boolean;
 }
 
 export interface AudioRig {
@@ -41,9 +61,10 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
   let volume = Math.max(0, Math.min(1, options.volume ?? 0.85));
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
-  let humGain: GainNode | null = null;
+  let hum: ReturnType<typeof startHum> | null = null;
   let airGain: GainNode | null = null;
   let pressureGain: GainNode | null = null;
+  let ventGain: GainNode | null = null;
   let paused = false;
   let noise: AudioBuffer | null = null;
 
@@ -61,31 +82,110 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     return buffer;
   }
 
-  function startHum(context: AudioContext, out: GainNode): GainNode {
-    const gain = context.createGain();
-    gain.gain.value = 0.028;
-
-    const saw = context.createOscillator();
-    saw.type = 'sawtooth';
-    saw.frequency.value = 100;
-
-    const sine = context.createOscillator();
-    sine.type = 'sine';
-    sine.frequency.value = 49.6;
-
+  function startHum(context: AudioContext, out: GainNode) {
     const filter = context.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = 165;
     filter.Q.value = 0.8;
 
+    const saw = context.createOscillator();
+    saw.type = 'sawtooth';
+    saw.frequency.value = 100;
+    const sine = context.createOscillator();
+    sine.type = 'sine';
+    sine.frequency.value = 49.6;
     saw.connect(filter);
     sine.connect(filter);
-    filter.connect(gain);
-    gain.connect(out);
 
+    const branches = Array.from({ length: 3 }, () => {
+      const gain = context.createGain();
+      gain.gain.value = 0;
+      const panner = typeof context.createPanner === 'function' ? context.createPanner() : null;
+      if (panner) {
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'inverse';
+        panner.refDistance = 4;
+        panner.maxDistance = 38;
+        panner.rolloffFactor = 0.35;
+        gain.connect(panner).connect(out);
+      } else gain.connect(out);
+      filter.connect(gain);
+      return { gain, panner };
+    });
+
+    // 没有可定位灯源时保留极轻的室内电气底色。
+    const fallback = context.createGain();
+    fallback.gain.value = 0.007;
+    filter.connect(fallback).connect(out);
     saw.start();
     sine.start();
-    return gain;
+
+    let recorded: AudioBufferSourceNode | undefined;
+    let recordedGain: GainNode | undefined;
+    const controller = new AbortController();
+    void fetch(`${import.meta.env.BASE_URL}audio/hum/fluorescent-loop.ogg`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error('可选荧光灯录音不存在');
+        return response.arrayBuffer();
+      })
+      .then((bytes) => context.decodeAudioData(bytes))
+      .then((buffer) => {
+        if (controller.signal.aborted || context.state === 'closed') return;
+        recorded = context.createBufferSource();
+        recorded.buffer = buffer;
+        recorded.loop = true;
+        const recordedFilter = context.createBiquadFilter();
+        recordedFilter.type = 'lowpass';
+        recordedFilter.frequency.value = 180;
+        recordedGain = context.createGain();
+        recordedGain.gain.value = 0.12;
+        recorded.connect(recordedFilter).connect(recordedGain).connect(out);
+        recorded.start();
+      })
+      .catch(() => { /* 未提供真实录音时完全使用程序合成层。 */ });
+
+    return {
+      update(dt: number, lights: readonly AudioLampSource[] | undefined, powered: boolean, stress: number) {
+        const selected = (lights ?? []).slice(0, 3);
+        let flicker = 0;
+        let weightSum = 0;
+        for (let i = 0; i < branches.length; i += 1) {
+          const branch = branches[i]!;
+          const light = selected[i];
+          if (!light) {
+            branch.gain.gain.setTargetAtTime(0, context.currentTime, 0.16);
+            continue;
+          }
+          const attenuation = 1 / (1 + light.distance * 0.16);
+          const wallAttenuation = 0.72 ** light.walls;
+          const weight = attenuation * wallAttenuation;
+          const output = Math.max(0, Math.min(1, light.output));
+          const level = (powered ? 0.052 : 0.039) * weight * (0.42 + output * 0.58);
+          branch.gain.gain.setTargetAtTime(level, context.currentTime, 0.12);
+          if (branch.panner) {
+            const p = branch.panner;
+            const t = context.currentTime;
+            p.positionX.setTargetAtTime(light.x, t, 0.06);
+            p.positionY.setTargetAtTime(light.y, t, 0.06);
+            p.positionZ.setTargetAtTime(light.z, t, 0.06);
+          }
+          flicker += (1 - output) * weight;
+          weightSum += weight;
+        }
+        const flickerAmount = weightSum > 0 ? flicker / weightSum : 0;
+        const baseHz = 100 + flickerAmount * 2.1 + stress * 0.45;
+        saw.frequency.setTargetAtTime(baseHz, context.currentTime, 0.2);
+        sine.frequency.setTargetAtTime(49.6 + flickerAmount * 0.48, context.currentTime, 0.2);
+        filter.frequency.setTargetAtTime(155 + flickerAmount * 58, context.currentTime, 0.25);
+        fallback.gain.setTargetAtTime(selected.length ? 0.0025 : 0.008 + stress * 0.002, context.currentTime, 0.2);
+        if (recordedGain) recordedGain.gain.setTargetAtTime(selected.length ? 0.1 : 0.055, context.currentTime, 0.3);
+        void dt;
+      },
+      dispose() {
+        controller.abort();
+        try { saw.stop(); sine.stop(); recorded?.stop(); } catch { /* 已停止的节点无需再次处理。 */ }
+      },
+    };
   }
 
   function startLayers(context: AudioContext, out: GainNode): void {
@@ -100,6 +200,18 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     airGain.gain.value = 0.019;
     air.connect(filter).connect(airGain).connect(out);
     air.start();
+
+    const vent = context.createBufferSource();
+    vent.buffer = noise;
+    vent.loop = true;
+    const ventFilter = context.createBiquadFilter();
+    ventFilter.type = 'bandpass';
+    ventFilter.frequency.value = 680;
+    ventFilter.Q.value = 0.28;
+    ventGain = context.createGain();
+    ventGain.gain.value = 0.0048;
+    vent.connect(ventFilter).connect(ventGain).connect(out);
+    vent.start();
 
     const rumble = context.createOscillator();
     rumble.type = 'triangle';
@@ -119,6 +231,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     peak: number,
     type: BiquadFilterType = 'bandpass',
     pan = 0,
+    position?: { x: number; y: number; z: number },
   ): void {
     if (!noise) return;
     const source = context.createBufferSource();
@@ -131,6 +244,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     filter.Q.value = q;
 
     const gain = context.createGain();
+    let spatialNode: AudioNode | undefined;
     const now = context.currentTime;
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(peak, now + 0.012);
@@ -138,13 +252,63 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
 
     source.connect(filter);
     filter.connect(gain);
-    if (pan) {
+    if (position && typeof context.createPanner === 'function') {
+      const panner = context.createPanner();
+      panner.panningModel = 'HRTF';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 1.4;
+      panner.maxDistance = 25;
+      panner.rolloffFactor = 1.05;
+      const t = context.currentTime;
+      if (panner.positionX) {
+        panner.positionX.setTargetAtTime(position.x, t, 0.04);
+        panner.positionY.setTargetAtTime(position.y, t, 0.04);
+        panner.positionZ.setTargetAtTime(position.z, t, 0.04);
+      } else if (typeof panner.setPosition === 'function') {
+        panner.setPosition(position.x, position.y, position.z);
+      }
+      spatialNode = panner;
+      gain.connect(panner).connect(out);
+    } else if (pan && typeof context.createStereoPanner === 'function') {
       const stereo = context.createStereoPanner();
       stereo.pan.value = Math.max(-1, Math.min(1, pan));
+      spatialNode = stereo;
       gain.connect(stereo).connect(out);
     } else gain.connect(out);
+    source.onended = () => {
+      source.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+      spatialNode?.disconnect();
+    };
     source.start(now, Math.random() * 0.8);
     source.stop(now + duration + 0.02);
+  }
+
+  function updateListener(context: AudioContext, listener: AudioListenerPosition | undefined): void {
+    if (!listener) return;
+    const audioListener = context.listener;
+    const now = context.currentTime;
+    const set = (param: AudioParam | undefined, value: number) => param?.setTargetAtTime(value, now, 0.035);
+    set(audioListener.positionX, listener.x);
+    set(audioListener.positionY, listener.y);
+    set(audioListener.positionZ, listener.z);
+    const cosPitch = Math.cos(listener.pitch);
+    const fx = Math.cos(listener.yaw) * cosPitch;
+    const fy = Math.sin(listener.pitch);
+    const fz = Math.sin(listener.yaw) * cosPitch;
+    set(audioListener.forwardX, fx);
+    set(audioListener.forwardY, fy);
+    set(audioListener.forwardZ, fz);
+    set(audioListener.upX, -Math.cos(listener.yaw) * Math.sin(listener.pitch));
+    set(audioListener.upY, Math.cos(listener.pitch));
+    set(audioListener.upZ, -Math.sin(listener.yaw) * Math.sin(listener.pitch));
+    if (!audioListener.positionX && typeof audioListener.setPosition === 'function') {
+      audioListener.setPosition(listener.x, listener.y, listener.z);
+    }
+    if (!audioListener.forwardX && typeof audioListener.setOrientation === 'function') {
+      audioListener.setOrientation(fx, fy, fz, 0, 1, 0);
+    }
   }
 
   function thump(context: AudioContext, out: GainNode, at: number, strength: number): void {
@@ -195,7 +359,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         master.connect(context.destination);
         footsteps = createFootsteps(context, master, noise);
         danger = createDangerAudio(context, master, noise);
-        humGain = startHum(context, master);
+        hum = startHum(context, master);
         startLayers(context, master);
         // 进场提示音：一声低沉闷响，确认真的出声了
         thump(context, master, context.currentTime, 0.8);
@@ -260,20 +424,18 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     update(dt: number, state: AudioState) {
       if (!ctx || !master || !running || paused) return;
 
-      // 灯管嗡鸣随压力轻微变亮
-      if (humGain) {
-        const target = (state.powered ? 0.034 : 0.023) + state.stress * 0.014;
-        humGain.gain.value += (target - humGain.gain.value) * Math.min(1, dt * 3);
-      }
+      updateListener(ctx, state.listener);
+      hum?.update(dt, state.lights, state.powered ?? false, state.stress);
 
       if (pressureGain) {
         const target = state.stress * (state.mode === 'chase' ? 0.045 : 0.021);
         pressureGain.gain.value += (target - pressureGain.gain.value) * Math.min(1, dt * 2);
       }
-      if (airGain) airGain.gain.value = 0.018 + 0.005 * Math.sin(ctx.currentTime * 0.25);
+      if (airGain) airGain.gain.value = 0.015 + 0.0035 * Math.sin(ctx.currentTime * 0.23);
+      if (ventGain) ventGain.gain.value = 0.0038 + 0.0011 * Math.sin(ctx.currentTime * 0.11 + 1.2);
 
-      footsteps?.update(dt, state.speed, state.movement ?? 'idle');
-      danger?.update(dt, state.threat, state.mode === 'chase', state.exhausted ?? false);
+      footsteps?.update(dt, state.hidden ? 0 : state.speed, state.hidden ? 'idle' : (state.movement ?? 'idle'));
+      danger?.update(dt, state.threat, state.mode === 'chase', state.exhausted ?? false, state.hidden ?? false);
 
       // 心跳：追逐时最明显
       if (state.stress > 0.18) {
@@ -294,10 +456,17 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       metalTimer -= dt;
       if (metalTimer <= 0) {
         metalTimer = 11 + Math.random() * 17;
-        noiseBurst(ctx, master, 0.44, 1250 + Math.random() * 850, 5, 0.035, 'bandpass', Math.random() * 1.6 - 0.8);
+        const angle = Math.random() * Math.PI * 2;
+        const distance = 7 + Math.random() * 8;
+        const position = state.listener ? {
+          x: state.listener.x + Math.cos(angle) * distance,
+          y: 1.15,
+          z: state.listener.z + Math.sin(angle) * distance,
+        } : undefined;
+        noiseBurst(ctx, master, 0.44, 1050 + Math.random() * 950, 5, 0.035, 'bandpass', Math.random() * 1.6 - 0.8, position);
         if (Math.random() > 0.55) {
           window.setTimeout(() => {
-            if (ctx && master && !paused) noiseBurst(ctx, master, 0.4, 900 + Math.random() * 900, 5, 0.012, 'highpass');
+            if (ctx && master && !paused) noiseBurst(ctx, master, 0.4, 820 + Math.random() * 820, 5, 0.012, 'highpass', 0, position);
           }, 260 + Math.random() * 380);
         }
       }
@@ -320,7 +489,9 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       footsteps = null;
       danger?.dispose();
       danger = null;
-      humGain = airGain = pressureGain = null;
+      hum?.dispose();
+      hum = null;
+      airGain = ventGain = pressureGain = null;
       master = null;
       if (ctx && ctx.state !== 'closed') {
         void ctx.close().catch(() => {});

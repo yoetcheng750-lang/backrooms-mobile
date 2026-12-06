@@ -1,7 +1,7 @@
 export const QUALITY_PRESETS = {
   low: { label: '低 · 简化阴影', shortEdge: 540, textureSize: 512, lights: 2, fogFar: 52, hdr: false },
   medium: { label: '中 · 720P', shortEdge: 720, textureSize: 1024, lights: 3, fogFar: 70, hdr: false },
-  high: { label: '高 · 1080P', shortEdge: 1080, textureSize: 2048, lights: 4, fogFar: 92, hdr: true },
+  high: { label: '高 · 1080P', shortEdge: 1080, textureSize: 2048, lights: 4, fogFar: 75, hdr: true },
 } as const;
 
 export type QualityLevel = keyof typeof QUALITY_PRESETS;
@@ -34,3 +34,6 @@ export function renderSize(width: number, height: number, shortEdge: number, gpu
     height: Math.max(1, Math.floor(height * scale + 1e-6)),
   };
 }
+
+/** Post-process edge sharpness preset; FXAA remains enabled for all three. */
+export type ImageSharpness = 'sharp' | 'standard' | 'soft';

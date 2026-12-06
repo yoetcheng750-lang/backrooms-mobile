@@ -171,7 +171,16 @@
                 <button type="button" data-shadow="high">高</button>
               </div>
             </div>
-            <p class="ui-row__note">自动随画质预设。高画质使用本地 2K 墙面与地毯。局内关闭设置后生效。</p>
+            <div class="ui-row">
+              <span class="ui-row__label">画面锐度</span>
+              <div class="ui-seg" id="sharpnessGroup">
+                <button type="button" data-sharpness="sharp">锐</button>
+                <button type="button" data-sharpness="standard">标准</button>
+                <button type="button" data-sharpness="soft">柔</button>
+              </div>
+            </div>
+            <p class="ui-row__note">轻量 FXAA 常驻；默认柔和档只做很轻的边缘柔化，不影响 HUD 字体和按钮。</p>
+            <p class="ui-row__note">自动随画质预设。高画质使用本地 2K 墙面与地毯。</p>
           </div>
 
           <!-- 音频 -->
@@ -186,7 +195,11 @@
               <input id="musicVolume" class="ui-range" type="range" min="0" max="100" step="5" />
               <span class="ui-row__value" id="musicVolumeValue">100%</span>
             </div>
-            <p class="ui-row__note">环境音与实体低吼跟随主音量。</p>
+            <div class="ui-row">
+              <span class="ui-row__label">声音方向提示</span>
+              <label class="ui-check"><input id="soundDirectionToggle" type="checkbox" /><span>屏幕边缘显示实体方向</span></label>
+            </div>
+            <p class="ui-row__note">环境底噪、通风声、荧光灯电气嗡鸣与实体追逐声均跟随主音量。方向提示默认关闭。</p>
           </div>
 
           <!-- 操作 -->
@@ -288,6 +301,7 @@
 
   <!-- 游戏内 HUD（按设计稿重排） -->
   <div id="hud" class="hidden" data-mode="full">
+    <div id="soundDirection" aria-hidden="true"></div>
     <div class="hud-info">
       <!-- 左上：层级与状态 -->
       <div class="hud-status">

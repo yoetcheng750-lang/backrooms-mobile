@@ -28,7 +28,8 @@ import {
   getSave, listSaves, setActiveSave, updateSave, type SaveSlot,
 } from './logic/save';
 import { createWorld, type WorldRender } from './render/world';
-import { QUALITY_PRESETS, type QualityLevel, type ShadowQuality } from './render/quality';
+import { QUALITY_PRESETS, type ImageSharpness, type QualityLevel, type ShadowQuality } from './render/quality';
+import { canEnterHideSpot, type HideSpot } from './logic/hiding';
 import { GRAB_DURATION } from './render/grab';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
@@ -41,6 +42,8 @@ interface Settings {
   sensitivity: number; // 30–200 percent
   volume: number; // 0 ~ 1
   musicVolume: number; // 0 ~ 1
+  sharpness: ImageSharpness;
+  soundDirection: boolean;
   /** 帧率上限，30 / 60 / 90 / 120 */
   fpsCap: number;
 }
@@ -56,6 +59,7 @@ function boundedSetting(value: unknown, fallback: number, min: number, max: numb
 function loadSettings(): Settings {
   const fallback: Settings = {
     quality: 'high', shadows: 'auto', sensitivity: 100, volume: 0.85, musicVolume: 1, fpsCap: 120,
+    sharpness: 'soft', soundDirection: false,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -71,6 +75,8 @@ function loadSettings(): Settings {
       sensitivity: boundedSetting(parsed.sensitivity, fallback.sensitivity, 30, 200),
       volume: boundedSetting(parsed.volume, fallback.volume, 0, 1),
       musicVolume: boundedSetting(parsed.musicVolume, fallback.musicVolume, 0, 1),
+      sharpness: parsed.sharpness === 'sharp' || parsed.sharpness === 'standard' || parsed.sharpness === 'soft' ? parsed.sharpness : fallback.sharpness,
+      soundDirection: typeof parsed.soundDirection === 'boolean' ? parsed.soundDirection : fallback.soundDirection,
       fpsCap: FPS_CAPS.includes(parsed.fpsCap ?? 0) ? parsed.fpsCap! : fallback.fpsCap,
     };
   } catch {
@@ -111,12 +117,15 @@ const menu = document.querySelector<HTMLElement>('#menu')!;
 const hud = document.querySelector<HTMLElement>('#hud')!;
 const hudFps = document.querySelector<HTMLElement>('#hudFps')!;
 const hudState = document.querySelector<HTMLElement>('#hudState')!;
+const soundDirection = document.querySelector<HTMLElement>('#soundDirection');
 const tip = document.querySelector<HTMLElement>('#bootTip')!;
 const meta = document.querySelector<HTMLElement>('#meta')!;
 const errorBox = document.querySelector<HTMLElement>('#err')!;
 
-let grid: MazeGrid | null = null;
-let level: LevelDef | null = null;
+// 只在地图生成并通过校验后赋值；失败分支直接 return，不存在读到空值的路径。
+// 用明确赋值断言而非 `| null`，避免 TypeScript 对模块级变量的保守收窄使下游处处报错。
+let grid!: MazeGrid;
+let level!: LevelDef;
 let running = false;
 let exitCurrent: (() => boolean) | null = null;
 let pauseGameAudio: ((paused: boolean) => void) | null = null;
@@ -132,6 +141,7 @@ let updateGameVolume: ((volume: number) => void) | null = null;
 let applyGameQuality: ((quality: QualityLevel) => Promise<void>) | null = null;
 let activeQuality: QualityLevel | null = null;
 let applyGameShadows: ((value: ShadowQuality) => void) | null = null;
+let applyGameSharpness: ((value: ImageSharpness) => void) | null = null;
 let deathSaveId: string | null = null;
 
 function showError(stage: string, error: unknown): void {
@@ -262,15 +272,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     return;
   }
 
-  // 生成与校验均已通过：此处 grid 与 level 必定非空（失败分支已 return）
-  const activeGrid: MazeGrid = grid as MazeGrid;
-  const activeLevel: LevelDef = level as LevelDef;
-
 
   running = true;
   currentSaveId = slot?.id ?? null;
   setActiveSave(currentSaveId);
   showScreen('loading');
+  const activeGrid = grid;
 
   stopMenuScene();
   music?.setActive(false);
@@ -278,7 +285,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   errorBox.classList.remove('show');
   errorBox.textContent = '';
 
-  const quests = new QuestLog(activeLevel.quests);
+  const quests = new QuestLog(level.quests);
   const inventory = createInventory();
   const archives = new Set(Array.isArray(slot?.snapshot.archives) ? slot.snapshot.archives : []);
   const torch: TorchState = createTorch();
@@ -286,7 +293,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   hudSession.inventory = inventory;
   hudSession.archives = archives;
-  hudSession.props = activeLevel.props;
+  hudSession.props = level.props;
   hudSession.grid = activeGrid;
 
   hudSession.getTorchCharge = () => torch.charge;
@@ -302,14 +309,14 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const session = new AbortController();
   const sig = session.signal;
 
-  const player = createPlayer(activeGrid);
+  const player = createPlayer(grid);
   hudSession.player = player;
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey));
   let entity: EntityState | undefined;
   canvas.dataset.encounter = 'protected';
   entityDebugText = '出生保护 · 60s';
-  document.getElementById('hudLevel')!.textContent = activeLevel.name;
+  document.getElementById('hudLevel')!.textContent = level.name;
   let initializedWorld: WorldRender | undefined;
   let exitTimer = 0;
   const timers = new Set<number>();
@@ -361,15 +368,17 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
     initializedWorld = createWorld({
       canvas,
-      grid: activeGrid,
+      grid,
       quality: QUALITY_PRESETS[initialQuality],
       shadows: settings.shadows,
       style: map.style,
       renderer,
       context: glContext,
       library: bakedLibrary,
-      props: activeLevel.props,
+      props: level.props,
+      hideSpots: level.hideSpots,
     });
+    initializedWorld.setSharpness(settings.sharpness);
     const missingObjectiveViews = requiredObjectiveIds.filter((id) => !initializedWorld!.hasProp(id));
     if (missingObjectiveViews.length > 0) {
       throw new Error(`任务物件已生成但未能加入场景：${missingObjectiveViews.join('、')}`);
@@ -393,6 +402,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   const world = initializedWorld;
   applyGameShadows = world.setShadows;
+  applyGameSharpness = world.setSharpness;
   const device = renderer;
   applyGameQuality = async (selected) => {
     if (!device || selected === activeQuality || sig.aborted) return;
@@ -445,7 +455,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     world.setPropState(id, state);
   };
 
-  for (const def of activeLevel.props) {
+  for (const def of level.props) {
     const item: Interactable = {
       id: def.id,
       x: def.x,
@@ -701,7 +711,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       else if (step.progress > 0) quests.advance(snap.quest.id, step.id, step.progress);
     }
     const savedBreakers = quests.get(questId)?.steps.find((step) => step.def.id === 'breakers')?.progress ?? 0;
-    const breakerIds = activeLevel.props.filter((prop) => prop.kind === 'breaker').map((prop) => prop.id);
+    const breakerIds = level.props.filter((prop) => prop.kind === 'breaker').map((prop) => prop.id);
     const progressFallback = new Set(breakerIds.slice(0, savedBreakers));
     const activeBreakers = breakerIds.filter((id) =>
       snap.propStates?.[id] === 'active' ||
@@ -712,7 +722,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       setProp('mains', 'active');
       world.setPowered(true);
     }
-    for (const prop of activeLevel.props) {
+    for (const prop of level.props) {
       if (prop.kind !== 'locker' && prop.kind !== 'archive') continue;
       if (snap.propStates?.[prop.id] === 'open' || archives.has(prop.id)) {
         setProp(prop.id, 'open');
@@ -819,6 +829,83 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const crouchButton = document.getElementById('btnCrouch');
   const torchButton = document.getElementById('btnTorch');
   let crouching = false;
+  let activeHideSpot: HideSpot | null = null;
+  let hideBlend = 0;
+  let hideTransition: { spot: HideSpot; entering: boolean; elapsed: number; fromX: number; fromZ: number; fromYaw: number } | null = null;
+  let crouchKeyWasDown = false;
+  const hideCooldowns = new Map<string, number>();
+
+  function updateCrouchButton(): void {
+    crouchButton?.classList.toggle('on', crouching || !!activeHideSpot || !!hideTransition);
+    const label = hideTransition ? (hideTransition.entering ? '进入中' : '离开中') : activeHideSpot ? '离开' : '蹲下';
+    const span = crouchButton?.querySelector('span');
+    if (span) span.textContent = label;
+    crouchButton?.setAttribute('aria-label', label);
+    crouchButton?.setAttribute('aria-pressed', String(crouching || !!activeHideSpot || !!hideTransition));
+  }
+
+  function toggleCrouchOrHide(): void {
+    if (hideTransition) return;
+    if (activeHideSpot) {
+      hideTransition = { spot: activeHideSpot, entering: false, elapsed: 0, fromX: player.x, fromZ: player.z, fromYaw: yaw };
+      crouching = false;
+      audio.cue('door');
+      updateCrouchButton();
+      return;
+    }
+    const spot = level.hideSpots.find((candidate) => canEnterHideSpot(player, yaw, candidate));
+    if (spot) {
+      if ((hideCooldowns.get(spot.id) ?? 0) > 0) {
+        notify('这个洞口还未冷却', 'warn');
+        return;
+      }
+      hideTransition = { spot, entering: true, elapsed: 0, fromX: player.x, fromZ: player.z, fromYaw: yaw };
+      crouching = true;
+      audio.cue('locker');
+      updateCrouchButton();
+      return;
+    }
+    crouching = !crouching;
+    updateCrouchButton();
+  }
+
+  function advanceHideTransition(dt: number): void {
+    for (const [id, remaining] of hideCooldowns) {
+      const next = Math.max(0, remaining - dt);
+      if (next === 0) hideCooldowns.delete(id);
+      else hideCooldowns.set(id, next);
+    }
+    if (!hideTransition) return;
+    const transition = hideTransition;
+    transition.elapsed = Math.min(0.5, transition.elapsed + dt);
+    const progress = transition.elapsed / 0.5;
+    const eased = progress * progress * (3 - 2 * progress);
+    const toX = transition.entering ? transition.spot.insideX : transition.spot.entryX;
+    const toZ = transition.entering ? transition.spot.insideZ : transition.spot.entryZ;
+    player.x = transition.fromX + (toX - transition.fromX) * eased;
+    player.z = transition.fromZ + (toZ - transition.fromZ) * eased;
+    player.vx = player.vz = player.actualSpeed = 0;
+    hideBlend = transition.entering ? eased : 1 - eased;
+    if (transition.entering) {
+      const delta = Math.atan2(Math.sin(transition.spot.yaw - transition.fromYaw), Math.cos(transition.spot.yaw - transition.fromYaw));
+      yaw = transition.fromYaw + delta * eased;
+    } else {
+      const delta = Math.atan2(Math.sin(transition.fromYaw - transition.spot.yaw), Math.cos(transition.fromYaw - transition.spot.yaw));
+      yaw = transition.spot.yaw + delta * eased;
+    }
+    if (progress >= 1) {
+      if (transition.entering) {
+        activeHideSpot = transition.spot;
+        hideBlend = 1;
+      } else {
+        hideCooldowns.set(transition.spot.id, 20);
+        activeHideSpot = null;
+        hideBlend = 0;
+      }
+      hideTransition = null;
+      updateCrouchButton();
+    }
+  }
 
   crouchButton?.classList.remove('on');
   function setTorchOn(on: boolean): void {
@@ -831,10 +918,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   if (!torch.on) world.toggleTorch?.();
   setTorchOn(torch.on);
 
-  crouchButton?.addEventListener('click', () => {
-    crouching = !crouching;
-    crouchButton.classList.toggle('on', crouching);
-  }, { signal: sig });
+  crouchButton?.addEventListener('click', toggleCrouchOrHide, { signal: sig });
   torchButton?.addEventListener('click', () => {
     if (torch.charge > 0) {
       setTorchOn(!torch.on);
@@ -909,6 +993,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     updateGameVolume = null;
     applyGameQuality = null;
     applyGameShadows = null;
+    applyGameSharpness = null;
     activeQuality = null;
     exitCurrent = null;
     pauseGameAudio = null;
@@ -980,7 +1065,11 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const look = input.takeLook();
         yaw += look.yaw;
         pitch = Math.max(-1.2, Math.min(1.2, pitch + look.pitch));
-        const result = stepPlayer(activeGrid, player, {
+        if (input.state.crouch && !crouchKeyWasDown) toggleCrouchOrHide();
+        crouchKeyWasDown = !!input.state.crouch;
+        advanceHideTransition(dt);
+        const hiding = !!activeHideSpot || !!hideTransition;
+        const result = hiding ? { hitX: false, hitZ: false, speed: 0 } : stepPlayer(activeGrid, player, {
           forward: input.state.forward,
           strafe: input.state.strafe,
           yaw,
@@ -989,17 +1078,29 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         }, dt);
 
         // 蹲着几乎没声，跑动最响
-        const loudness = player.crouching
+        const loudness = hiding ? 0 : player.crouching
           ? (result.speed < 0.2 ? 0 : 0.12)
           : (result.speed < 0.3 ? 0 : Math.min(1, result.speed / DEFAULT_PLAYER_CONFIG.runSpeed));
         if (!entity) {
-          entity = encounter.advance(frameTime, player);
+          entity = encounter.advance(dt, player);
           if (entity) canvas.dataset.encounter = 'active';
         }
         const info = entity ? stepEntity(activeGrid, entity, player, loudness, dt, undefined, interactionSounds) : undefined;
         interactionSounds.length = 0;
         const dist = entity ? Math.hypot(entity.x - player.x, entity.z - player.z) : Infinity;
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
+        if (soundDirection) {
+          if (settings.soundDirection && entity && dist <= 25 && dist > 0.1) {
+            const angle = Math.atan2(entity.z - player.z, entity.x - player.x) - yaw;
+            const nx = Math.sin(angle);
+            const ny = -Math.cos(angle);
+            soundDirection.style.display = 'block';
+            soundDirection.style.left = `${50 + nx * 43}%`;
+            soundDirection.style.top = `${50 + ny * 39}%`;
+            soundDirection.style.transform = `translate(-50%, -50%) rotate(${Math.atan2(nx, -ny) * 180 / Math.PI}deg)`;
+            soundDirection.style.opacity = String(0.12 + (1 - dist / 25) * 0.24);
+          } else soundDirection.style.display = 'none';
+        }
 
         interactTick += 1;
         if (interactTick % 2 === 0) {
@@ -1033,7 +1134,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
         refreshStamina();
 
-        world.render(player, yaw, pitch, entity, dt);
+        world.render(player, yaw, pitch, entity, dt, 0, hideBlend);
         audio.update(dt, {
           speed: result.speed,
           stress,
@@ -1041,8 +1142,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           powered,
           movement: player.mode,
           exhausted: player.exhausted,
+          hidden: hiding,
+          listener: { x: player.x, y: 1.62 - hideBlend * 1.02, z: player.z, yaw, pitch },
+          lights: world.getAudioLights(player.x, player.z),
           threat: entity ? {
             distance: dist,
+            x: entity.x, y: 1.22, z: entity.z,
+            behind: Math.cos(Math.atan2(entity.z - player.z, entity.x - player.x) - yaw) < 0,
             pan: Math.sin(Math.atan2(entity.z - player.z, entity.x - player.x) - yaw),
             walls: dist <= 40 ? countWalls(activeGrid, player.x, player.z, entity.x, entity.z) : 2,
           } : undefined,
@@ -2012,6 +2118,13 @@ function syncSettingsUi(): void {
   const sensitivity = document.getElementById('sensitivity') as HTMLInputElement | null;
   const volumeInput = document.getElementById('volume') as HTMLInputElement | null;
   const musicInput = document.getElementById('musicVolume') as HTMLInputElement | null;
+  const directionToggle = document.getElementById('soundDirectionToggle') as HTMLInputElement | null;
+  document.querySelectorAll<HTMLButtonElement>('#sharpnessGroup [data-sharpness]').forEach((button) => {
+    const selected = button.dataset.sharpness === settings.sharpness;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+  if (directionToggle) directionToggle.checked = settings.soundDirection;
 
   if (sensitivity) sensitivity.value = String(Math.round(settings.sensitivity));
   if (volumeInput) volumeInput.value = String(Math.round(settings.volume * 100));
@@ -2038,6 +2151,7 @@ function bindSettings(): void {
   const sensitivity = document.getElementById('sensitivity') as HTMLInputElement | null;
   const volumeInput = document.getElementById('volume') as HTMLInputElement | null;
   const musicInput = document.getElementById('musicVolume') as HTMLInputElement | null;
+  const directionToggle = document.getElementById('soundDirectionToggle') as HTMLInputElement | null;
 
   syncSettingsUi();
 
@@ -2067,6 +2181,20 @@ function bindSettings(): void {
     const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-quality]');
     if (!button?.dataset.quality) return;
     settings.quality = button.dataset.quality as QualityLevel;
+    syncSettingsUi();
+    markSettingsChanged();
+  });
+
+  document.getElementById('sharpnessGroup')?.addEventListener('click', (event) => {
+    const value = (event.target as Element | null)?.closest<HTMLElement>('[data-sharpness]')?.dataset.sharpness;
+    if (value !== 'sharp' && value !== 'standard' && value !== 'soft') return;
+    settings.sharpness = value;
+    applyGameSharpness?.(value);
+    syncSettingsUi();
+    markSettingsChanged();
+  });
+  directionToggle?.addEventListener('change', () => {
+    settings.soundDirection = directionToggle.checked;
     syncSettingsUi();
     markSettingsChanged();
   });
@@ -2145,6 +2273,9 @@ function bindSettings(): void {
     settings.volume = 0.85;
     settings.musicVolume = 1;
     settings.fpsCap = 120;
+    settings.sharpness = 'soft';
+    settings.soundDirection = false;
+    applyGameSharpness?.(settings.sharpness);
     debugMode = false;
     updateGameSensitivity?.(settings.sensitivity / 100);
     updateGameVolume?.(settings.volume);

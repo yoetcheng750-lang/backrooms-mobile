@@ -7,6 +7,7 @@ function centerOf(x: number, y: number): { x: number; z: number } {
 import type { ItemId } from './inventory';
 import type { QuestDef } from './quest';
 import { openLevels, questIdFor, type PlayableLevel } from './levels';
+import { generateHideSpots, type HideSpot } from './hiding';
 
 /**
  * 关卡定义：数据驱动。
@@ -45,6 +46,8 @@ export interface LevelDef {
   readonly name: string;
   readonly quests: readonly QuestDef[];
   readonly props: readonly PropDef[];
+  /** 可蹲入的真实墙体凹室。 */
+  readonly hideSpots: readonly HideSpot[];
   /** 出口所在位置（用于结算判定） */
   readonly exitId: string;
 }
@@ -283,7 +286,7 @@ export function validateLevel(
   grid: MazeGrid,
   spawnX: number,
   spawnY: number,
-  level: Pick<LevelDef, 'props' | 'exitId'>,
+  level: Pick<LevelDef, 'props' | 'exitId'> & Partial<Pick<LevelDef, 'hideSpots'>>,
 ): LevelValidation {
   const reach = reachableCells(grid, spawnX, spawnY);
   const problems: string[] = [];
@@ -316,6 +319,17 @@ export function validateLevel(
     if (!reach.has(`${cellX},${cellY}`)) problems.push('出口不可达');
   }
 
+  for (const [index, spot] of (level.hideSpots ?? []).entries()) {
+    const wall = spot.wall;
+    if (!reach.has(`${wall.gx},${wall.gy}`)) problems.push(`躲藏点 ${spot.id} 不在可达区域`);
+    if (isWalkable(grid, wall.gx + wall.dx, wall.gy + wall.dz)) problems.push(`躲藏点 ${spot.id} 面向通道而不是墙面`);
+    if (Math.abs(wall.dx) + Math.abs(wall.dz) !== 1) problems.push(`躲藏点 ${spot.id} 的墙面方向无效`);
+    if ((reach.get(`${wall.gx},${wall.gy}`) ?? Infinity) < 4) problems.push(`躲藏点 ${spot.id} 太靠近出生点`);
+    if ((level.hideSpots ?? []).slice(0, index).some((other) => other.wall.gx === wall.gx && other.wall.gy === wall.gy && other.wall.dx === wall.dx && other.wall.dz === wall.dz)) {
+      problems.push(`躲藏点 ${spot.id} 与另一个洞口重叠`);
+    }
+  }
+
   const requiredIds = ['breaker-1', 'breaker-2', 'mains', level.exitId];
   for (const id of requiredIds) {
     if (!level.props.some((prop) => prop.id === id)) problems.push(`缺少任务物件：${id}`);
@@ -329,11 +343,13 @@ export function validateLevel(
 
 export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map: PlayableLevel, seed = 1): LevelDef {
   const { props, exitId } = placeLevel(grid, spawnX, spawnY, seed, map.supplies);
+  const hideSpots = generateHideSpots(grid, spawnX, spawnY, seed, props.flatMap((prop) => prop.wall ? [prop.wall] : []));
   return {
     id: map.id,
     name: `${map.code} · ${map.name}`,
     quests: LEVEL0_QUESTS.map((quest) => ({ ...quest, id: questIdFor(map) })),
     props,
+    hideSpots,
     exitId,
   };
 }

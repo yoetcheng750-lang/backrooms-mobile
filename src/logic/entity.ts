@@ -30,7 +30,7 @@ export const DEFAULT_ENTITY: EntityConfig = {
   investigateThreshold: 0.35,
   chaseThreshold: 0.85,
   repathInterval: 0.32,
-  memoryTime: 4.5,
+  memoryTime: 4.0,
   directPursuitRange: 15,
 };
 
@@ -51,6 +51,8 @@ export interface EntityState {
   repel: number;
   grabbed: boolean;
   seed: number;
+  /** 刷新后的短暂巡逻保护，不参与追逐与抓取。 */
+  spawnProtection: number;
 }
 
 export interface StepInfo {
@@ -78,7 +80,7 @@ function cellWorld(gx: number, gy: number): { x: number; z: number } {
   return { x: (gx + 0.5) * CELL_SIZE_METERS, z: (gy + 0.5) * CELL_SIZE_METERS };
 }
 
-export function createEntity(grid: MazeGrid, at?: GridPoint, seed = 1): EntityState {
+export function createEntity(grid: MazeGrid, at?: GridPoint, seed = 1, spawnProtection = 0): EntityState {
   const fallback = isWalkable(grid, grid.spawn.x, grid.spawn.y) ? grid.spawn : { x: 1, y: 1 };
   const cell = at ?? fallback;
   const { x, z } = cellWorld(cell.x, cell.y);
@@ -95,6 +97,7 @@ export function createEntity(grid: MazeGrid, at?: GridPoint, seed = 1): EntitySt
     repel: 0,
     grabbed: false,
     seed: seed >>> 0,
+    spawnProtection: Math.max(0, spawnProtection),
   };
 }
 
@@ -241,12 +244,14 @@ export function stepEntity(
   const sees = distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell) &&
     worldLineClear(grid, state.x, state.z, player.x, player.z);
   const previousMode = state.mode;
+  const spawnProtected = state.spawnProtection > 0;
+  if (spawnProtected) state.spawnProtection = Math.max(0, state.spawnProtection - dt);
 
   // 听觉：脚步声 + 额外声源，都要经过墙体衰减
   let heardStrength = 0;
   let heardAt: { x: number; z: number } | null = null;
 
-  if (playerLoudness > 0.01) {
+  if (!spawnProtected && playerLoudness > 0.01) {
     const result = hears(
       grid,
       { x: player.x, z: player.z, kind: 'step', intensity: playerLoudness },
@@ -260,7 +265,7 @@ export function stepEntity(
     }
   }
 
-  for (const sound of extraSounds) {
+  for (const sound of spawnProtected ? [] : extraSounds) {
     const result = hears(grid, sound, state.x, state.z, Math.round(dt * 1000) + 7);
     if (result.strength > heardStrength && result.distance <= config.hearingRadius) {
       heardStrength = result.strength;
@@ -271,7 +276,11 @@ export function stepEntity(
   const hearsSomething = heardAt !== null && heardStrength > HEARING_THRESHOLD;
 
   // ---- 感知与记忆 ----
-  if (sees) {
+  if (spawnProtected) {
+    state.alert = 0;
+    state.memory = 0;
+    state.lastKnown = null;
+  } else if (sees) {
     state.alert = Math.min(1, state.alert + dt * 3.2);
     state.lastKnown = { x: player.x, z: player.z };
     if (previousMode === 'chase' || state.alert >= config.chaseThreshold) state.memory = config.memoryTime;
@@ -279,21 +288,23 @@ export function stepEntity(
     // 声音只引来查看，不建立长期记忆；定位是模糊的
     state.alert = Math.min(1, state.alert + dt * 1.6 * heardStrength);
     state.lastKnown = heardAt;
-  } else {
+  } else if (state.memory <= 0) {
     state.alert = Math.max(0, state.alert - dt * config.alertDecay);
   }
 
   if (state.memory > 0) state.memory = Math.max(0, state.memory - dt);
 
   // ---- 抓取判定 ----
-  if (distance <= config.grabRadius && sees) {
+  if (!spawnProtected && distance <= config.grabRadius && sees) {
     state.mode = 'grab';
     state.grabbed = true;
     return { mode: state.mode, distance, grabbed: true };
   }
 
   // ---- 状态机 ----
-  if (state.memory > 0 || (sees && state.alert >= config.chaseThreshold)) {
+  if (spawnProtected) {
+    state.mode = 'patrol';
+  } else if (state.memory > 0 || (sees && state.alert >= config.chaseThreshold)) {
     state.mode = 'chase';
   } else if (state.alert >= config.investigateThreshold) {
     state.mode = 'investigate';

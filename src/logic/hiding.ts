@@ -1,0 +1,131 @@
+import { CELL_SIZE_METERS, isWalkable, type GridPoint, type MazeGrid } from './maze';
+
+export interface HideWall {
+  readonly gx: number;
+  readonly gy: number;
+  readonly dx: number;
+  readonly dz: number;
+}
+
+export interface HideSpot {
+  readonly id: string;
+  readonly wall: HideWall;
+  /** 玩家应停在墙前的可行走位置。 */
+  readonly entryX: number;
+  readonly entryZ: number;
+  /** 墙体凹室内部的位置，位于不可行走墙格中。 */
+  readonly insideX: number;
+  readonly insideZ: number;
+  /** 面向破洞的朝向。 */
+  readonly yaw: number;
+}
+
+const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+const SPAWN_CLEARANCE_CELLS = 4;
+const SPOT_SEPARATION_CELLS = 3;
+
+function distancesFrom(grid: MazeGrid, startX: number, startY: number): Map<string, number> {
+  const result = new Map<string, number>();
+  if (!isWalkable(grid, startX, startY)) return result;
+  const queue: GridPoint[] = [{ x: startX, y: startY }];
+  result.set(`${startX},${startY}`, 0);
+  for (let head = 0; head < queue.length; head += 1) {
+    const current = queue[head]!;
+    const distance = result.get(`${current.x},${current.y}`)!;
+    for (const [dx, dz] of DIRECTIONS) {
+      const x = current.x + dx;
+      const y = current.y + dz;
+      const key = `${x},${y}`;
+      if (!isWalkable(grid, x, y) || result.has(key)) continue;
+      result.set(key, distance + 1);
+      queue.push({ x, y });
+    }
+  }
+  return result;
+}
+
+function hash(seed: number, x: number, y: number, direction: number): number {
+  let value = (seed >>> 0) ^ Math.imul(x + 1, 0x9e3779b1) ^ Math.imul(y + 1, 0x85ebca6b);
+  value ^= Math.imul(direction + 1, 0xc2b2ae35);
+  value ^= value >>> 16;
+  value = Math.imul(value, 0x7feb352d);
+  value ^= value >>> 15;
+  return value >>> 0;
+}
+
+/**
+ * 在出生点可达区域的墙面上生成真实凹室锚点。
+ * 数量约为每 27 个可走格一个；使用 seed 保证同一地图可重复生成。
+ */
+export function generateHideSpots(
+  grid: MazeGrid,
+  spawnX: number,
+  spawnY: number,
+  seed = 1,
+  blockedWalls: readonly HideWall[] = [],
+): HideSpot[] {
+  const distances = distancesFrom(grid, spawnX, spawnY);
+  if (!distances.size) return [];
+  const blocked = new Set(blockedWalls.map((wall) => `${wall.gx},${wall.gy},${wall.dx},${wall.dz}`));
+  const candidates: Array<{ gx: number; gy: number; dx: number; dz: number; score: number }> = [];
+
+  for (const [key] of distances) {
+    const [gx, gy] = key.split(',').map(Number) as [number, number];
+    const distance = distances.get(key)!;
+    if (distance < SPAWN_CLEARANCE_CELLS) continue;
+    for (const [index, [dx, dz]] of DIRECTIONS.entries()) {
+      if (isWalkable(grid, gx + dx, gy + dz)) continue;
+      if (blocked.has(`${gx},${gy},${dx},${dz}`)) continue;
+      candidates.push({ gx, gy, dx, dz, score: hash(seed, gx, gy, index) });
+    }
+  }
+
+  candidates.sort((a, b) => a.score - b.score || a.gy - b.gy || a.gx - b.gx);
+  const target = Math.max(1, Math.floor(distances.size / 27));
+  const selected: typeof candidates = [];
+
+  for (const candidate of candidates) {
+    if (selected.some((other) => Math.max(Math.abs(other.gx - candidate.gx), Math.abs(other.gy - candidate.gy)) < SPOT_SEPARATION_CELLS)) continue;
+    selected.push(candidate);
+    if (selected.length >= target) break;
+  }
+
+  return selected.map(({ gx, gy, dx, dz }, index) => {
+    const cx = (gx + 0.5) * CELL_SIZE_METERS;
+    const cz = (gy + 0.5) * CELL_SIZE_METERS;
+    const wallX = cx + dx * CELL_SIZE_METERS / 2;
+    const wallZ = cz + dz * CELL_SIZE_METERS / 2;
+    return {
+      id: `hide-${index + 1}`,
+      wall: { gx, gy, dx, dz },
+      entryX: cx + dx * 0.88,
+      entryZ: cz + dz * 0.88,
+      insideX: wallX + dx * 0.82,
+      insideZ: wallZ + dz * 0.82,
+      yaw: Math.atan2(dz, dx),
+    };
+  });
+}
+
+/** 靠近洞口并面向洞口才允许进入。角度容差约 55°。 */
+export function canEnterHideSpot(
+  player: { x: number; z: number },
+  yaw: number,
+  spot: HideSpot,
+  maxDistance = 1.3,
+): boolean {
+  const distance = Math.hypot(spot.entryX - player.x, spot.entryZ - player.z);
+  if (distance > maxDistance) return false;
+  const facing = Math.atan2(spot.wall.dz, spot.wall.dx);
+  const difference = Math.atan2(Math.sin(facing - yaw), Math.cos(facing - yaw));
+  return Math.abs(difference) <= (55 * Math.PI) / 180;
+}
+
+/** 以平滑曲线推进进洞/出洞动画；progress 为 0..1。 */
+export function interpolateHidePosition(spot: HideSpot, progress: number, entering: boolean): { x: number; z: number } {
+  const p = Math.max(0, Math.min(1, progress));
+  const eased = p * p * (3 - 2 * p);
+  const from = entering ? { x: spot.entryX, z: spot.entryZ } : { x: spot.insideX, z: spot.insideZ };
+  const to = entering ? { x: spot.insideX, z: spot.insideZ } : { x: spot.entryX, z: spot.entryZ };
+  return { x: from.x + (to.x - from.x) * eased, z: from.z + (to.z - from.z) * eased };
+}

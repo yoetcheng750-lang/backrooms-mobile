@@ -117,11 +117,42 @@ describe('感知与状态机', () => {
     run(grid, entity, player, 1, 1.5);
     expect(entity.mode).toBe('chase');
 
-    // 玩家瞬移走远并保持安静
+    // 玩家瞬移走远并保持安静：警觉度先落到 investigate 区间，耗尽后才回 patrol
     run(grid, entity, cellCenter(22, 9), 0, 6);
+    expect(entity.mode).toBe('investigate');
+    run(grid, entity, cellCenter(22, 9), 0, 20);
     expect(entity.mode).toBe('patrol');
     expect(entity.alert).toBe(0);
   });
+});
+
+it('实体刷新后 4 秒内保持巡逻，不进入追逐或抓取', () => {
+  const grid = makeGrid(24, 10);
+  const entity = createEntity(grid, { x: 2, y: 5 }, 17, 4);
+  // 玩家站在远处：保护期内实体仍会巡逻推进，放太近会在保护结束时已贴脸
+  const player = cellCenter(20, 5);
+  run(grid, entity, player, 1, 3.9);
+  expect(entity.mode).toBe('patrol');
+  expect(entity.grabbed).toBe(false);
+  run(grid, entity, player, 1, 0.2);
+  expect(entity.spawnProtection).toBe(0);
+  // 保护解除后不再受保护限制：该距离下可能已进入追逐，也可能仍在收拢，
+  // 但绝不应在保护刚结束时完成抓取。
+  expect(entity.mode).not.toBe('grab');
+  expect(entity.grabbed).toBe(false);
+});
+
+it('玩家躲进墙格后，记忆计时结束先转入调查而不是立即巡逻', () => {
+  const grid = makeGrid(20, 10, (gx) => gx === 7);
+  const entity = createEntity(grid, { x: 3, y: 5 }, 19);
+  entity.mode = 'chase';
+  entity.alert = 1;
+  entity.memory = DEFAULT_ENTITY.memoryTime;
+  entity.lastKnown = cellCenter(6, 5);
+  const hiddenPlayer = cellCenter(7, 5); // 实体墙格：视线检查会判定遮挡
+  run(grid, entity, hiddenPlayer, 0, DEFAULT_ENTITY.memoryTime + 0.08);
+  expect(entity.mode).toBe('investigate');
+  expect(entity.lastKnown).toEqual(cellCenter(6, 5));
 });
 
 describe('移动', () => {

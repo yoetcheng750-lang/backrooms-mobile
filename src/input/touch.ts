@@ -73,6 +73,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
     state.forward = keyboardMoving ? forward : stickForward;
     state.strafe = keyboardMoving ? strafe : stickStrafe;
     state.sprint = sprintToggled || keys.has('ShiftLeft') || keys.has('ShiftRight');
+    state.crouch = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('ControlRight');
     runButton?.classList.toggle('on', state.sprint);
     runButton?.setAttribute('aria-pressed', String(state.sprint));
   }

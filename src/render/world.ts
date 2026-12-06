@@ -6,6 +6,7 @@ import {
   HemisphereLight,
   BoxGeometry,
   Fog,
+  Group,
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
@@ -23,13 +24,15 @@ import { CELL_SIZE_METERS, type MazeGrid, type MazeStyle } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import type { BakedLibrary } from './bakeTextures';
 import type { PropDef } from '../logic/level';
+import type { HideSpot } from '../logic/hiding';
+import type { AudioLampSource } from '../audio/rig';
 import { createTendril } from './tendril';
 import { createDoorway, createDoorwayBacking, DOOR_FRAME_WIDTH } from './doorway';
 import { createPropView, type PropState, type PropView } from './props';
 import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
 import { createPostFX } from './post';
 import { createRenderDevice } from './device';
-import { QUALITY_PRESETS, renderSize, resolveShadows, type QualityPreset, type ShadowQuality } from './quality';
+import { QUALITY_PRESETS, renderSize, resolveShadows, type QualityPreset, type ShadowQuality, type ImageSharpness } from './quality';
 import { countWalls } from '../logic/hearing';
 import { createLobbyLighting, lampOutput, lampSeed, type CeilingLamp } from './lobbyLighting';
 import { grabPose } from './grab';
@@ -61,7 +64,9 @@ export interface WorldRender {
   readonly camera: PerspectiveCamera;
   setQuality(preset: QualityPreset, textures: BakedLibrary): void;
   setShadows(value: ShadowQuality): void;
-  render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying?: number): void;
+  setSharpness(value: ImageSharpness): void;
+  render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying?: number, hideBlend?: number): void;
+  getAudioLights(x: number, z: number): AudioLampSource[];
   /** 手电筒开关 */
   toggleTorch?(): boolean;
   /** 更新某个关卡物件的表现 */
@@ -120,6 +125,8 @@ export interface WorldInit {
   library?: BakedLibrary;
   /** 关卡物件 */
   props?: readonly PropDef[];
+  /** 真实可进入的墙体凹室 */
+  hideSpots?: readonly HideSpot[];
 }
 
 export function createWorld(init: WorldInit): WorldRender {
@@ -198,6 +205,13 @@ export function createWorld(init: WorldInit): WorldRender {
   ceilMat.normalScale.setScalar(0.42);
 
   const propDefs = init.props ?? [];
+  const hideSpots = init.hideSpots ?? [];
+  const hideSpotByKey = new Map(hideSpots.map((spot) => [`${spot.wall.gx},${spot.wall.gy},${spot.wall.dx},${spot.wall.dz}`, spot]));
+  const hideNiches: Group[] = [];
+  const nicheGeometry = new BoxGeometry(1, 1, 1);
+  const nicheFrameMat = new MeshStandardMaterial({ color: 0x726a51, roughness: 0.96, metalness: 0.02 });
+  const nicheLiningMat = new MeshStandardMaterial({ color: 0x37352b, roughness: 1, metalness: 0 });
+  const nicheBackMat = new MeshStandardMaterial({ color: 0x080908, roughness: 1, metalness: 0 });
   const exit = propDefs.find((prop) => prop.kind === 'exit' && prop.wall);
   const opening = exit?.wall;
   const doorway = opening ? new Mesh(createDoorway(WALL_HEIGHT), wallMat) : undefined;
@@ -246,11 +260,11 @@ export function createWorld(init: WorldInit): WorldRender {
   const floors = new InstancedMesh(tile, floorMat, floorCount);
   const ceilings = new InstancedMesh(tile, ceilMat, floorCount);
   const wallTile = new PlaneGeometry(CELL_SIZE_METERS, WALL_HEIGHT);
-  const walls = new InstancedMesh(wallTile, wallMat, wallCount - Number(!!opening));
+  const walls = new InstancedMesh(wallTile, wallMat, wallCount - Number(!!opening) - hideSpots.length);
   wallMat.shadowSide = DoubleSide;
   const trimGeo = new BoxGeometry(CELL_SIZE_METERS, 0.11, 0.036);
   const trimMat = new MeshStandardMaterial({ color: theme.shade, roughness: 0.82 });
-  const trims = new InstancedMesh(trimGeo, trimMat, wallCount + Number(!!opening));
+  const trims = new InstancedMesh(trimGeo, trimMat, wallCount + Number(!!opening) - hideSpots.length);
 
   const dummy = new Object3D();
   const tint = wallMat.color.clone();
@@ -306,6 +320,33 @@ export function createWorld(init: WorldInit): WorldRender {
           }
           dummy.scale.x = 1;
           scene.add(doorway, backing);
+          continue;
+        }
+        const hideSpot = hideSpotByKey.get(`${gx},${gy},${edge.dx},${edge.dz}`);
+        if (hideSpot) {
+          const niche = new Group();
+          const addPart = (x: number, y: number, z: number, sx: number, sy: number, sz: number, material: MeshStandardMaterial) => {
+            const part = new Mesh(nicheGeometry, material);
+            part.position.set(x, y, z);
+            part.scale.set(sx, sy, sz);
+            part.castShadow = true;
+            part.receiveShadow = true;
+            niche.add(part);
+          };
+          // 门洞边框在墙面，内衬和背板向墙体内部延伸，形成真正可进入的凹室。
+          addPart(-0.69, 0.98, 0.035, 0.16, 1.96, 0.18, nicheFrameMat);
+          addPart(0.69, 0.98, 0.035, 0.16, 1.96, 0.18, nicheFrameMat);
+          addPart(0, 1.91, 0.035, 1.38, 0.16, 0.18, nicheFrameMat);
+          addPart(0, 0.075, 0.035, 1.38, 0.15, 0.2, nicheFrameMat);
+          addPart(-0.57, 0.56, -0.62, 0.1, 0.98, 1.28, nicheLiningMat);
+          addPart(0.57, 0.56, -0.62, 0.1, 0.98, 1.28, nicheLiningMat);
+          addPart(0, 1.045, -0.62, 1.18, 0.1, 1.28, nicheLiningMat);
+          addPart(0, 0.055, -0.62, 1.18, 0.1, 1.28, nicheLiningMat);
+          addPart(0, 0.56, -1.245, 1.18, 0.98, 0.1, nicheBackMat);
+          niche.position.set(cx + edge.dx * CELL_SIZE_METERS / 2, 0, cz + edge.dz * CELL_SIZE_METERS / 2);
+          niche.rotation.y = edge.rotY;
+          scene.add(niche);
+          hideNiches.push(niche);
           continue;
         }
         dummy.position.set(
@@ -535,8 +576,31 @@ export function createWorld(init: WorldInit): WorldRender {
   }
   applyPreset();
 
+  function getAudioLights(x: number, z: number): AudioLampSource[] {
+    // 只维护最近三盏灯，避免每帧为全部灯创建数组并完整排序。
+    const nearest: Array<{ lamp: Lamp; distance: number }> = [];
+    for (const lamp of lamps) {
+      const distance = Math.hypot(lamp.x - x, lamp.z - z);
+      if (distance > 30) continue;
+      let index = nearest.findIndex((entry) => distance < entry.distance);
+      if (index < 0) index = nearest.length;
+      if (index >= 3) continue;
+      nearest.splice(index, 0, { lamp, distance });
+      if (nearest.length > 3) nearest.pop();
+    }
+    return nearest.map(({ lamp, distance }) => ({
+      x: lamp.x,
+      y: WALL_HEIGHT - 0.22,
+      z: lamp.z,
+      distance,
+      walls: countWalls(grid, x, z, lamp.x, lamp.z),
+      output: lampOutput(lamp, elapsed),
+    }));
+  }
+
   return {
     camera,
+    getAudioLights,
     setQuality(preset, textures) {
       quality = preset;
       const maps = [[wallMat, textures.wall], [floorMat, textures[theme.floor]], [ceilMat, textures.ceiling]] as const;
@@ -554,7 +618,10 @@ export function createWorld(init: WorldInit): WorldRender {
       shadowQuality = value;
       applyShadows();
     },
-    render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying = 0) {
+    setSharpness(value) {
+      post.setSharpness(value === 'sharp' ? 0.14 : value === 'standard' ? 0.035 : -0.065);
+    },
+    render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying = 0, hideBlend = 0) {
       elapsed += dt;
       const motion = grabPose(dying, reducedMotion.matches);
       const baseFov = camera.aspect > 1.4 ? 60 : 74;
@@ -573,10 +640,13 @@ export function createWorld(init: WorldInit): WorldRender {
         camera.fov = baseFov + motion.shake * 9;
         camera.updateProjectionMatrix();
       } else {
-        camera.position.set(state.x, EYE_HEIGHT + bobOffset(state), state.z);
-        camera.rotation.set(pitch, -yaw - Math.PI / 2, 0);
-        if (Math.abs(camera.fov - baseFov) > 0.01) {
-          camera.fov = baseFov;
+        const hidden = Math.max(0, Math.min(1, hideBlend));
+        const eyeHeight = EYE_HEIGHT + bobOffset(state) * (1 - hidden) - hidden * 1.02;
+        camera.position.set(state.x, eyeHeight, state.z);
+        camera.rotation.set(pitch * (1 - hidden), -yaw - Math.PI / 2, 0);
+        const targetFov = baseFov + hidden * (49 - baseFov);
+        if (Math.abs(camera.fov - targetFov) > 0.01) {
+          camera.fov = targetFov;
           camera.updateProjectionMatrix();
         }
       }
@@ -638,7 +708,7 @@ export function createWorld(init: WorldInit): WorldRender {
       torch.position.x = 0.16 + Math.sin(elapsed * 21) * shake;
       torch.position.y = -0.12 + Math.cos(elapsed * 17) * shake;
 
-      post.render(scene, camera, exposure, stress);
+      post.render(scene, camera, exposure, stress, hideBlend);
     },
     setPropState(id: string, state: PropState) {
       propViews.get(id)?.setState(state);
@@ -676,6 +746,11 @@ export function createWorld(init: WorldInit): WorldRender {
       trimGeo.dispose();
       trimMat.dispose();
       trims.dispose();
+      nicheGeometry.dispose();
+      nicheFrameMat.dispose();
+      nicheLiningMat.dispose();
+      nicheBackMat.dispose();
+      for (const niche of hideNiches) { scene.remove(niche); }
       pipes?.geometry.dispose();
       pipes?.material.dispose();
       pipes?.dispose();

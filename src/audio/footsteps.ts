@@ -76,6 +76,7 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
     if (!(duration > 0.01)) return;
 
     const gain = ctx.createGain();
+    let filterNode: BiquadFilterNode | undefined;
     const now = ctx.currentTime;
     const level = spec.gain * Math.min(1, 0.48 + speed * 0.15);
     gain.gain.setValueAtTime(0, now);
@@ -84,13 +85,18 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
     gain.gain.linearRampToValueAtTime(0, now + duration);
     if (sample) source.connect(gain);
     else {
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 185;
-      filter.Q.value = 1.2;
-      source.connect(filter).connect(gain);
+      filterNode = ctx.createBiquadFilter();
+      filterNode.type = 'bandpass';
+      filterNode.frequency.value = 185;
+      filterNode.Q.value = 1.2;
+      source.connect(filterNode).connect(gain);
     }
     gain.connect(output);
+    source.onended = () => {
+      source.disconnect();
+      filterNode?.disconnect();
+      gain.disconnect();
+    };
     active = { source, gain: gain.gain, endsAt: now + duration };
     source.start(now, offset, duration);
   }
