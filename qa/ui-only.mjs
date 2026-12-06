@@ -86,14 +86,14 @@ try {
   await visible(page, '#saves');
   console.log('✓ 新建档案：取消能回到列表');
 
-  // 6. 地图选择：只有 Level 0 可点
+  // 6. 新建档案可选择三张已开放地图
   await page.locator('#btnNewSave').tap();
   await visible(page, '#saveForm');
   const enabledLevels = await page.locator('#formLevels .level-card:not([disabled])').count();
   const totalLevels = await page.locator('#formLevels .level-card').count();
-  assert.equal(enabledLevels, 1, `可进入的地图应为 1 张，实际 ${enabledLevels}`);
+  assert.equal(enabledLevels, 3, `可进入的地图应为 3 张，实际 ${enabledLevels}`);
   assert.ok(totalLevels >= 6, `地图卡片应至少 6 张，实际 ${totalLevels}`);
-  console.log(`✓ 地图选择：${totalLevels} 张卡片，只有 ${enabledLevels} 张可点`);
+  console.log(`✓ 地图选择：${totalLevels} 张卡片，${enabledLevels} 张可进入`);
 
   // Force the no-WebGL path regardless of GPU and shader bake time on the test runner.
   await page.locator('#saveName').fill('UI smoke');

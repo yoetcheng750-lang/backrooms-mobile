@@ -1,7 +1,8 @@
 import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
-import { createEntity, pickEntitySpawn, stepEntity } from './logic/entity';
-import { CELL_SIZE_METERS, generate, isWalkable, type MazeGrid } from './logic/maze';
+import { stepEntity, type EntityState } from './logic/entity';
+import { createEncounter, type PreviousEncounter } from './logic/encounter';
+import { CELL_SIZE_METERS, generate, isWalkable, spawnYaw, type MazeGrid } from './logic/maze';
 import { createPlayer, DEFAULT_PLAYER_CONFIG, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
 import { createAmbient, type Ambient } from './audio/samples';
@@ -15,13 +16,13 @@ import {
 } from './input/layout';
 import { InteractRegistry, type Interactable } from './logic/interact';
 import {
-  addItem, createInventory, createTorch, cycleSlot, selectSlot,
+  addItem, createInventory, createTorch, cycleSlot, dropSelected, selectedItem, selectSlot,
   ITEMS, type InventoryState, type ItemStack, type TorchState,
 } from './logic/inventory';
-import { createLevel0, validateLevel, type LevelDef } from './logic/level';
+import { createLevel, validateLevel, type LevelDef } from './logic/level';
 import { clearErrors, formatErrors, installGlobalErrorHook, logError } from './logic/log';
 import { QuestLog } from './logic/quest';
-import { LEVELS, getLevel } from './logic/levels';
+import { LEVELS, getLevel, openLevels, questIdFor } from './logic/levels';
 import {
   checkSaveHealth, createSave, deleteSave, formatDate, formatPlayTime,
   getSave, listSaves, setActiveSave, updateSave, type SaveSlot,
@@ -101,8 +102,9 @@ function readInteger(
 }
 
 const SEED = readInteger('seed', 20261205);
-const MAP_W = readInteger('w', 44, 16, 80);
-const MAP_H = readInteger('h', 58, 16, 80);
+const lobby = openLevels()[0]!;
+const MAP_W = readInteger('w', lobby.size.w, 16, 80);
+const MAP_H = readInteger('h', lobby.size.h, 16, 80);
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const menu = document.querySelector<HTMLElement>('#menu')!;
@@ -172,7 +174,8 @@ const hudSession: {
   archives: ReadonlySet<string>;
   grid: MazeGrid | null;
   selectSlot: (index: number) => void;
-  useBattery: () => boolean;
+  useSupply: () => 'battery' | 'almond_water' | null;
+  getStamina: () => number;
   getTorchCharge: () => number;
 } = {
   inventory: { slots: [null, null, null, null, null], selected: 0 },
@@ -181,7 +184,8 @@ const hudSession: {
   archives: new Set(),
   grid: null,
   selectSlot: () => {},
-  useBattery: () => false,
+  useSupply: () => null,
+  getStamina: () => 0,
   getTorchCharge: () => 0,
 };
 let bakeSizeUsed = 0;
@@ -199,14 +203,23 @@ function showLoading(stage: string, progress: number): void {
 }
 
 let currentSaveId: string | null = null;
+const recentDefeats = new Map<string, PreviousEncounter>();
 
 async function begin(slot: SaveSlot | null = null): Promise<void> {
   if (running) return;
 
   // 用存档里的种子重建地图，保证读档后是同一张图
   const seed = slot?.snapshot.seed ?? SEED;
-  grid = generate(seed, { w: MAP_W, h: MAP_H });
-  level = createLevel0(grid, grid.spawn.x, grid.spawn.y, seed);
+  const selectedLevel = slot ? getLevel(slot.snapshot.levelId) : lobby;
+  if (!selectedLevel || selectedLevel.status !== 'open') {
+    showError('关卡无法进入', new Error('这份档案的地图尚未开放。'));
+    return;
+  }
+  const map = selectedLevel;
+  const questId = questIdFor(map);
+  const size = map.style === 'lobby' ? { w: MAP_W, h: MAP_H } : map.size;
+  grid = generate(seed, size, map.style);
+  level = createLevel(grid, grid.spawn.x, grid.spawn.y, map, seed);
   const validation = validateLevel(grid, grid.spawn.x, grid.spawn.y, level);
   if (!validation.ok) {
     showError('关卡生成失败', new Error(validation.problems.join('；')));
@@ -252,7 +265,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   const player = createPlayer(grid);
   hudSession.player = player;
-  const entity = createEntity(grid, pickEntitySpawn(grid, seed), seed);
+  const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
+  const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey));
+  let entity: EntityState | undefined;
+  canvas.dataset.encounter = 'protected';
+  entityDebugText = '出生保护 · 60s';
+  document.getElementById('hudLevel')!.textContent = level.name;
   let initializedWorld: WorldRender | undefined;
   let exitTimer = 0;
   const timers = new Set<number>();
@@ -307,6 +325,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       grid,
       quality: QUALITY_PRESETS[initialQuality],
       shadows: settings.shadows,
+      style: map.style,
       renderer,
       context: glContext,
       library: bakedLibrary,
@@ -394,7 +413,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         }
         if (def.kind === 'mains') {
           if (propState.get(def.id) === 'active') return null;
-          return quests.isStepDone('level0-main', 'breakers') ? '拉下总闸' : '总闸没有电';
+          return quests.isStepDone(questId, 'breakers') ? '拉下总闸' : '总闸没有电';
         }
         if (def.kind === 'exit') {
           return powered ? '推开门' : '门锁着';
@@ -408,22 +427,24 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         if (def.kind === 'breaker') {
           if (propState.get(def.id) === 'active') return false;
           setProp(def.id, 'active');
-          quests.advance('level0-main', 'breakers');
+          quests.advance(questId, 'breakers');
           audio.cue('switch');
           interactionSounds.push({ x: def.x, z: def.z, kind: 'switch', intensity: 0.72 });
           return true;
         }
 
         if (def.kind === 'mains') {
-          if (!quests.isStepDone('level0-main', 'breakers')) { audio.cue('blocked'); return false; }
+          if (!quests.isStepDone(questId, 'breakers')) { audio.cue('blocked'); return false; }
           if (propState.get(def.id) === 'active') return false;
           setProp(def.id, 'active');
           powered = true;
           world.setPowered(true);
-          quests.complete('level0-main', 'mains');
+          quests.complete(questId, 'mains');
           // 供电恢复会惊动实体
-          entity.mode = 'investigate';
-          entity.alert = Math.max(entity.alert, 0.6);
+          if (entity) {
+            entity.mode = 'investigate';
+            entity.alert = Math.max(entity.alert, 0.6);
+          }
           audio.cue('power');
           interactionSounds.push({ x: def.x, z: def.z, kind: 'impact', intensity: 0.9 });
           return true;
@@ -437,7 +458,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           interactionSounds.push({ x: def.x, z: def.z, kind: 'door', intensity: 0.85 });
           if (!cleared) {
             cleared = true;
-            quests.complete('level0-main', 'escape');
+            quests.complete(questId, 'escape');
             exitTimer = later(finishLevel, 900);
           }
           return true;
@@ -491,10 +512,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const torchMeter = document.getElementById('torchMeter');
 
   function refreshQuestUi(): void {
-    const state = quests.get('level0-main');
+    const state = quests.get(questId);
     if (!state || !questList) return;
 
-    const summary = quests.summary('level0-main');
+    const summary = quests.summary(questId);
     if (questCount) questCount.textContent = `(${summary.done}/${summary.total})`;
 
     questList.innerHTML = state.steps
@@ -545,7 +566,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   function refreshQuestMini(): void {
     const box = document.getElementById('questMini');
     if (!box) return;
-    const current = quests.currentStep('level0-main');
+    const current = quests.currentStep(questId);
     if (!current) {
       box.textContent = '本层任务已完成';
       return;
@@ -583,23 +604,28 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     selectSlot(inventory, index);
     refreshHotbar();
   };
-  hudSession.useBattery = () => {
-    const index = inventory.selected;
-    const stack = inventory.slots[index];
-    if (stack?.id !== 'battery' || torch.charge >= 1) return false;
-    stack.count -= 1;
-    if (stack.count === 0) inventory.slots[index] = null;
-    torch.charge = Math.min(1, torch.charge + 0.5);
-    audio.cue('battery');
-    refreshTorch();
+  hudSession.getStamina = () => player.stamina;
+  hudSession.useSupply = () => {
+    const stack = selectedItem(inventory);
+    if (stack?.id === 'battery' && torch.charge < 1) {
+      torch.charge = Math.min(1, torch.charge + 0.5);
+      audio.cue('battery');
+      refreshTorch();
+    } else if (stack?.id === 'almond_water' && player.stamina < 1) {
+      player.stamina = Math.min(1, player.stamina + 0.45);
+      refreshStamina();
+    } else return null;
+    stack.count -= ITEMS[stack.id].consume;
+    if (stack.count === 0) dropSelected(inventory);
     refreshHotbar();
-    return true;
+    return stack.id;
   };
   hotbar?.querySelectorAll<HTMLButtonElement>('[data-slot]').forEach((button) => {
     button.addEventListener('click', () => hudSession.selectSlot(Number(button.dataset.slot)), { signal: sig });
   });
 
   // ---- 存档：读档恢复 + 定时自动保存 ----
+  let restoredPosition = false;
   if (slot) {
     const snap = slot.snapshot;
     // 恢复玩家位置（只在可达格上才用）
@@ -608,6 +634,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     if (isWalkable(activeGrid, gx, gy) && (snap.player.x !== 0 || snap.player.z !== 0)) {
       player.x = snap.player.x;
       player.z = snap.player.z;
+      restoredPosition = true;
     }
     // 恢复背包与手电
     for (let i = 0; i < inventory.slots.length; i += 1) {
@@ -626,13 +653,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       if (step.done) quests.complete(snap.quest.id, step.id);
       else if (step.progress > 0) quests.advance(snap.quest.id, step.id, step.progress);
     }
-    const savedBreakers = quests.get('level0-main')?.steps.find((step) => step.def.id === 'breakers')?.progress ?? 0;
+    const savedBreakers = quests.get(questId)?.steps.find((step) => step.def.id === 'breakers')?.progress ?? 0;
     const breakerIds = level.props.filter((prop) => prop.kind === 'breaker').map((prop) => prop.id);
     const activeBreakers = snap.propStates
       ? breakerIds.filter((id) => snap.propStates?.[id] === 'active')
       : breakerIds.slice(0, savedBreakers);
     activeBreakers.forEach((id) => setProp(id, 'active'));
-    powered = quests.isStepDone('level0-main', 'mains');
+    powered = quests.isStepDone(questId, 'mains');
     if (powered) {
       setProp('mains', 'active');
       world.setPowered(true);
@@ -667,13 +694,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       playTime: (prev?.playTime ?? 0) + delta,
       snapshot: {
         seed,
-        levelId: 'level-0',
+        levelId: map.id,
         player: { x: player.x, z: player.z, yaw, pitch },
         inventory: { slots: inventory.slots.map((s) => (s ? { ...s } : null)), selected: inventory.selected },
         torch: { ...torch },
         quest: {
-          id: 'level0-main',
-          steps: (quests.get('level0-main')?.steps ?? []).map((st) => ({
+          id: questId,
+          steps: (quests.get(questId)?.steps ?? []).map((st) => ({
             id: st.def.id, progress: st.progress, done: st.done,
           })),
         },
@@ -701,7 +728,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   function finishLevel(): void {
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
     stop();
-    showMenuScreen('你离开了这一层', '再玩一次', `用时 ${seconds} 秒 · Level 0 已通关`);
+    showMenuScreen('你离开了这一层', '再玩一次', `用时 ${seconds} 秒 · ${map.code} 已通关`);
     const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
     again.onclick = () => location.reload();
     startMenuScene();
@@ -724,9 +751,11 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     console.warn('音频启动失败，本次静音运行。', error);
   });
 
-  // 进场：先黑屏淡入「LEVEL 0」，2.4 秒后淡出
+  // 进场显示选中关卡，随后淡出。
   const levelCard = document.getElementById('levelCard');
   if (levelCard) {
+    levelCard.querySelector('.level-num')!.textContent = map.code.replace('LEVEL ', '');
+    levelCard.querySelector('.level-name')!.textContent = map.name;
     levelCard.classList.remove('hidden');
     later(() => levelCard.classList.add('show'), 0);
     later(() => {
@@ -777,9 +806,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const startedAt = performance.now();
   let last = startedAt;
   let raf = 0;
-  const savedYaw = slot?.snapshot.player.yaw ?? 0;
-  const savedPitch = slot?.snapshot.player.pitch ?? 0;
-  let yaw = Number.isFinite(savedYaw) ? savedYaw : 0;
+  const facing = spawnYaw(activeGrid);
+  const savedYaw = restoredPosition ? slot?.snapshot.player.yaw ?? facing : facing;
+  const savedPitch = restoredPosition ? slot?.snapshot.player.pitch ?? 0 : 0;
+  let yaw = Number.isFinite(savedYaw) ? savedYaw : facing;
   let pitch = Number.isFinite(savedPitch) ? Math.max(-1.2, Math.min(1.2, savedPitch)) : 0;
   let dying = 0; // 0 = 活着；>0 = 死亡镜头进度（秒）
   let hudElapsed = 0;
@@ -837,7 +867,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     running = false;
     hudSession.grid = null;
     hudSession.selectSlot = () => {};
-    hudSession.useBattery = () => false;
+    hudSession.useSupply = () => null;
+    hudSession.getStamina = () => 0;
+    canvas.dataset.encounter = 'idle';
     hudSession.getTorchCharge = () => 0;
     document.getElementById('levelCard')?.classList.add('hidden');
     document.getElementById('levelCard')?.classList.remove('show');
@@ -900,7 +932,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const look = input.takeLook();
         yaw += look.yaw;
         pitch = Math.max(-1.2, Math.min(1.2, pitch + look.pitch));
-        const result = stepPlayer(grid!, player, {
+        const result = stepPlayer(activeGrid, player, {
           forward: input.state.forward,
           strafe: input.state.strafe,
           yaw,
@@ -912,9 +944,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const loudness = player.crouching
           ? (result.speed < 0.2 ? 0 : 0.12)
           : (result.speed < 0.3 ? 0 : Math.min(1, result.speed / DEFAULT_PLAYER_CONFIG.runSpeed));
-        const info = stepEntity(activeGrid, entity, player, loudness, dt, undefined, interactionSounds);
+        if (!entity) {
+          entity = encounter.advance(frameTime, player);
+          if (entity) canvas.dataset.encounter = 'active';
+        }
+        const info = entity ? stepEntity(activeGrid, entity, player, loudness, dt, undefined, interactionSounds) : undefined;
         interactionSounds.length = 0;
-        const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
+        const dist = entity ? Math.hypot(entity.x - player.x, entity.z - player.z) : Infinity;
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
 
         interactTick += 1;
@@ -953,19 +989,20 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         audio.update(dt, {
           speed: result.speed,
           stress,
-          mode: entity.mode,
+          mode: entity?.mode ?? 'dormant',
           powered,
           movement: player.mode,
           exhausted: player.exhausted,
-          threat: {
+          threat: entity ? {
             distance: dist,
             pan: Math.sin(Math.atan2(entity.z - player.z, entity.x - player.x) - yaw),
             walls: dist <= 40 ? countWalls(activeGrid, player.x, player.z, entity.x, entity.z) : 2,
-          },
+          } : undefined,
         });
 
         // 被抓后冻结游戏模拟，转入伸手和录像结算。
-        if (info.grabbed && dying === 0 && !exitTimer) {
+        if (info?.grabbed && encounter.spawn && !exitTimer) {
+          recentDefeats.set(encounterKey, { spawnedAt: encounter.spawn, caughtAt: { x: player.x, z: player.z } });
           dying = 0.0001;
           showScreen('cutscene');
           audio.impact();
@@ -977,9 +1014,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           fpsSample = hudFrames / hudElapsed;
           frameTimeMs = 1000 / Math.max(1, fpsSample);
           hudFps.textContent = `${fpsSample.toFixed(0)} fps`;
-          if (debugMode) refreshDebugReadout();
-          entityDebugText = `mode=${entity.mode} dist=${dist.toFixed(1)}m alert=${entity.alert.toFixed(2)}`;
-          if (debugMode) hudState.textContent = `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}`;
+          const protection = Math.ceil(encounter.protectionLeft);
+          entityDebugText = entity ? `mode=${entity.mode} dist=${dist.toFixed(1)}m alert=${entity.alert.toFixed(2)}`
+            : protection > 0 ? `出生保护 · ${protection}s` : '寻找可达刷新点';
+          if (debugMode) {
+            hudState.textContent = entity ? `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}` : entityDebugText;
+            refreshDebugReadout();
+          }
           hudElapsed = 0;
           hudFrames = 0;
         }
@@ -1257,9 +1298,11 @@ function openHudPanel(kind: HudPanel): void {
         <b>${index + 1}</b><span class="grow">${name}</span>${count}
       </button>`;
     }).join('');
-    const canRecharge = inventory.slots[inventory.selected]?.id === 'battery' && hudSession.getTorchCharge() < 1;
-    body.innerHTML = rows + `<footer class="bag-footer"><span>手电电量 ${Math.round(hudSession.getTorchCharge() * 100)}%</span>
-      <button type="button" class="ui-btn" data-use-battery ${canRecharge ? '' : 'disabled'}>使用电池</button></footer>`;
+    const selected = inventory.slots[inventory.selected]?.id;
+    const itemAction = selected === 'almond_water'
+      ? `<button type="button" class="ui-btn" data-use-water ${hudSession.getStamina() < 1 ? '' : 'disabled'}>喝杏仁水</button>`
+      : `<button type="button" class="ui-btn" data-use-battery ${selected === 'battery' && hudSession.getTorchCharge() < 1 ? '' : 'disabled'}>使用电池</button>`;
+    body.innerHTML = rows + `<footer class="bag-footer"><span>手电电量 ${Math.round(hudSession.getTorchCharge() * 100)}%</span>${itemAction}</footer>`;
   } else if (kind === 'map') {
     const radius = 10;
     const cellX = Math.floor(player.x / CELL_SIZE_METERS);
@@ -1341,11 +1384,12 @@ function bindHudControls(): void {
   document.getElementById('hudPanelBody')?.addEventListener('click', (event) => {
     if (currentScreen !== 'hudPanel') return;
     const target = event.target as Element;
-    if (target.closest('[data-use-battery]')) {
-      if (hudSession.useBattery()) {
+    if (target.closest('[data-use-battery], [data-use-water]')) {
+      const supply = hudSession.useSupply();
+      if (supply) {
         openHudPanel('bag');
-        notify('手电筒已充电', 'good');
-        document.querySelector<HTMLElement>('[data-use-battery]:not(:disabled), [data-bag-slot].active')?.focus();
+        notify(supply === 'battery' ? '手电筒已充电' : '杏仁水恢复了体力', 'good');
+        document.querySelector<HTMLElement>('.bag-footer button:not(:disabled), [data-bag-slot].active')?.focus();
       }
       return;
     }
@@ -1515,7 +1559,7 @@ function selectSave(id: string | null): void {
   }
 
   pendingLevelId = slot.snapshot.levelId;
-  renderLevelCards('levelCards', slot.snapshot.levelId, true);
+  renderLevelCards('levelCards', slot.snapshot.levelId, false);
 
   const note = document.getElementById('saveNoteText');
   if (note) note.textContent = slot.note || '—';
@@ -1554,7 +1598,7 @@ function renderLevelCards(containerId: string, selected: string | null, selectab
     return `<button type="button" class="level-card${active}${lock}" data-level="${level.id}" ${locked || !selectable ? 'disabled' : ''}>
       <div class="thumb" style="background:linear-gradient(160deg, ${level.tint}66, #060504)"></div>
       <b>${level.code}</b>
-      <small>${level.name}</small>
+      <small>${level.name}${level.status === 'open' ? ` · ${level.size.w}×${level.size.h}` : ''}</small>
     </button>`;
   }).join('');
 
@@ -1594,7 +1638,7 @@ function openSaveForm(editId: string | null): void {
 
   const level = slot?.snapshot.levelId ?? 'level-0';
   pendingLevelId = level;
-  renderLevelCards('formLevels', level, true);
+  renderLevelCards('formLevels', level, !slot);
 
   const hint = document.getElementById('saveFormHint');
   if (hint) hint.textContent = '';
@@ -1775,7 +1819,7 @@ function bindSaveScreens(): void {
         player: { x: 0, z: 0, yaw: 0, pitch: 0 },
         inventory: { slots: [null, null, null, null, null], selected: 0 },
         torch: { on: true, charge: 1 },
-        quest: { id: 'level0-main', steps: [] },
+        quest: { id: questIdFor(levelInfo), steps: [] },
         archives: [],
       },
     });
@@ -2184,9 +2228,20 @@ try {
     if (currentScreen === 'none') applyGameLayout();
   }).observe(hud);
   applyHudMode(hudMode);
-  document.getElementById('btnHudToMenu')?.addEventListener('click', () => {
+  const menuButton = document.getElementById('btnHudToMenu');
+  const requestMenu = (): void => {
     if (running && currentScreen === 'none') askConfirm('返回主菜单？', quitToMenu, 'none');
-  });
+  };
+  menuButton?.addEventListener('click', requestMenu);
+  menuButton?.addEventListener('touchend', (event) => {
+    // Following a joystick gesture Chromium can deliver touchend without synthesizing click.
+    const releasedInside = Array.from(event.changedTouches).some(({ clientX, clientY }) =>
+      menuButton.contains(document.elementFromPoint(clientX, clientY)),
+    );
+    if (!releasedInside) return;
+    event.preventDefault();
+    requestMenu();
+  }, { passive: false });
   document.getElementById('btnToMenu')?.addEventListener('click', () => {
     if (running && currentScreen === 'settings') askConfirm('返回主菜单？', quitToMenu, 'settings');
     else closeOverlay();

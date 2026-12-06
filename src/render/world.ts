@@ -2,6 +2,7 @@ import {
   ACESFilmicToneMapping,
   CanvasTexture,
   DoubleSide,
+  CylinderGeometry,
   HemisphereLight,
   BoxGeometry,
   Fog,
@@ -18,7 +19,7 @@ import {
   SpotLight,
   type WebGLRenderer,
 } from 'three';
-import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
+import { CELL_SIZE_METERS, type MazeGrid, type MazeStyle } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import type { BakedLibrary } from './bakeTextures';
 import type { PropDef } from '../logic/level';
@@ -37,6 +38,13 @@ const WALL_HEIGHT = 3.0;
 const EYE_HEIGHT = 1.62;
 const STRESS_DISTANCE = 22;
 const TORCH_INTENSITY = 48;
+const THEMES = {
+  lobby: { fog: 0x14130d, sky: 0xfff0cf, ground: 0x5c5535, lamp: 0xffedc4, bake: 0xfff4d5, shade: 0x726044, floor: 'carpet' },
+  warehouse: { fog: 0x11191a, sky: 0xd3e9ee, ground: 0x3f5052, lamp: 0xd6e7ee, bake: 0xe5f3ff, shade: 0x475453, floor: 'wall',
+    surfaces: [[0.77, 0.94, 1.06], [0.65, 0.77, 0.84], [0.82, 0.96, 1.08]] },
+  service: { fog: 0x19120d, sky: 0xe2ceaf, ground: 0x534234, lamp: 0xe9b97c, bake: 0xeac798, shade: 0x624630, floor: 'wall',
+    surfaces: [[0.77, 0.65, 0.52], [0.63, 0.56, 0.46], [0.66, 0.60, 0.52]] },
+} as const;
 const EDGES = [
   { dx: 1, dz: 0, rotY: -Math.PI / 2 }, { dx: -1, dz: 0, rotY: Math.PI / 2 },
   { dx: 0, dz: 1, rotY: Math.PI }, { dx: 0, dz: -1, rotY: 0 },
@@ -53,7 +61,7 @@ export interface WorldRender {
   readonly camera: PerspectiveCamera;
   setQuality(preset: QualityPreset, textures: BakedLibrary): void;
   setShadows(value: ShadowQuality): void;
-  render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number, dying?: number): void;
+  render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying?: number): void;
   /** 手电筒开关 */
   toggleTorch?(): boolean;
   /** 更新某个关卡物件的表现 */
@@ -73,11 +81,36 @@ function isFloor(grid: MazeGrid, gx: number, gy: number): boolean {
   return grid.cells[gy * grid.w + gx] === 1;
 }
 
+function createServicePipes(grid: MazeGrid) {
+  const segments: Array<{ x: number; z: number; alongX: boolean }> = [];
+  for (let y = 1; y < grid.h - 1; y += 1) {
+    for (let x = 1; x < grid.w - 1; x += 1) {
+      if (!isFloor(grid, x, y)) continue;
+      const alongX = y % 5 === 2 && (isFloor(grid, x - 1, y) || isFloor(grid, x + 1, y));
+      const alongZ = x % 7 === 4 && (isFloor(grid, x, y - 1) || isFloor(grid, x, y + 1));
+      if (alongX) segments.push({ x: (x + 0.5) * CELL_SIZE_METERS, z: y * CELL_SIZE_METERS + 0.54, alongX: true });
+      if (alongZ) segments.push({ x: x * CELL_SIZE_METERS + 0.54, z: (y + 0.5) * CELL_SIZE_METERS, alongX: false });
+    }
+  }
+  const geometry = new CylinderGeometry(0.073, 0.073, CELL_SIZE_METERS, 7);
+  const material = new MeshStandardMaterial({ color: 0x563422, roughness: 0.67, metalness: 0.28 });
+  const mesh = new InstancedMesh(geometry, material, segments.length);
+  const pose = new Object3D();
+  for (const [index, { x, z, alongX }] of segments.entries()) {
+    pose.position.set(x, alongX ? 2.76 : 2.91, z);
+    pose.rotation.set(alongX ? 0 : Math.PI / 2, 0, alongX ? Math.PI / 2 : 0);
+    pose.updateMatrix();
+    mesh.setMatrixAt(index, pose.matrix);
+  }
+  return mesh;
+}
+
 export interface WorldInit {
   canvas: HTMLCanvasElement;
   grid: MazeGrid;
   quality?: QualityPreset;
   shadows?: ShadowQuality;
+  style?: MazeStyle;
   /** 外部已创建好的 renderer（烘焙阶段复用，避免重复创建 WebGL 上下文） */
   renderer?: WebGLRenderer;
   context?: WebGL2RenderingContext;
@@ -89,6 +122,8 @@ export interface WorldInit {
 
 export function createWorld(init: WorldInit): WorldRender {
   const { canvas, grid, library } = init;
+  const style = init.style ?? 'lobby';
+  const theme = THEMES[style];
   let quality = init.quality ?? QUALITY_PRESETS.medium;
   let shadowQuality = init.shadows ?? 'auto';
   let shadows = resolveShadows(shadowQuality, quality);
@@ -108,7 +143,7 @@ export function createWorld(init: WorldInit): WorldRender {
 
   const renderer = init.renderer ?? createRenderDevice(canvas, context);
   renderer.setPixelRatio(1);
-  renderer.setClearColor(0x14130d, 1);
+  renderer.setClearColor(theme.fog, 1);
   renderer.shadowMap.type = PCFShadowMap;
   renderer.toneMapping = ACESFilmicToneMapping;
   const bufferLimit = Math.min(renderer.capabilities.maxTextureSize, context.getParameter(context.MAX_RENDERBUFFER_SIZE));
@@ -118,7 +153,7 @@ export function createWorld(init: WorldInit): WorldRender {
   let height = canvas.clientHeight || Math.max(1, window.innerHeight);
 
   const scene = new Scene();
-  const fog = new Fog(0x14130d, 12, quality.fogFar);
+  const fog = new Fog(theme.fog, 12, quality.fogFar);
   scene.fog = fog;
 
   const camera = new PerspectiveCamera(74, width / Math.max(1, height), 0.08, quality.fogFar + 8);
@@ -141,9 +176,9 @@ export function createWorld(init: WorldInit): WorldRender {
     metalness: 0,
   });
   const floorMat = new MeshStandardMaterial({
-    map: library?.carpet.albedo ?? carpetTex,
-    normalMap: library?.carpet.normal,
-    roughnessMap: library?.carpet.roughness,
+    map: library?.[theme.floor].albedo ?? carpetTex,
+    normalMap: library?.[theme.floor].normal,
+    roughnessMap: library?.[theme.floor].roughness,
     roughness: 1,
     metalness: 0,
   });
@@ -194,10 +229,11 @@ export function createWorld(init: WorldInit): WorldRender {
     }
   }
 
-  const lobbyLighting = createLobbyLighting(grid, lamps);
-  lobbyLighting.install(wallMat, true);
-  lobbyLighting.install(floorMat, false);
-  lobbyLighting.install(ceilMat, false);
+  const lobbyLighting = createLobbyLighting(grid, lamps, theme.bake);
+  const surfaces = 'surfaces' in theme ? theme.surfaces : undefined;
+  lobbyLighting.install(wallMat, true, surfaces?.[0]);
+  lobbyLighting.install(floorMat, false, surfaces?.[1]);
+  lobbyLighting.install(ceilMat, false, surfaces?.[2]);
 
   const tile = new PlaneGeometry(CELL_SIZE_METERS, CELL_SIZE_METERS);
   const floors = new InstancedMesh(tile, floorMat, floorCount);
@@ -206,7 +242,7 @@ export function createWorld(init: WorldInit): WorldRender {
   const walls = new InstancedMesh(wallTile, wallMat, wallCount - Number(!!opening));
   wallMat.shadowSide = DoubleSide;
   const trimGeo = new BoxGeometry(CELL_SIZE_METERS, 0.11, 0.036);
-  const trimMat = new MeshStandardMaterial({ color: 0x726044, roughness: 0.82 });
+  const trimMat = new MeshStandardMaterial({ color: theme.shade, roughness: 0.82 });
   const trims = new InstancedMesh(trimGeo, trimMat, wallCount + Number(!!opening));
 
   const dummy = new Object3D();
@@ -288,6 +324,9 @@ export function createWorld(init: WorldInit): WorldRender {
 
   scene.add(floors, ceilings, walls, trims);
 
+  const pipes = style === 'service' ? createServicePipes(grid) : undefined;
+  if (pipes) scene.add(pipes);
+
   const housingGeo = new BoxGeometry(1.65, 0.11, 0.65);
   const glassGeo = new PlaneGeometry(1.48, 0.49);
   const housingMat = new MeshStandardMaterial({ color: 0x8b8979, roughness: 0.69, metalness: 0.12 });
@@ -307,11 +346,11 @@ export function createWorld(init: WorldInit): WorldRender {
   });
   scene.add(housings, glasses);
 
-  const ambient = new HemisphereLight(0xfff0cf, 0x5c5535, 0.43);
+  const ambient = new HemisphereLight(theme.sky, theme.ground, 0.43);
   scene.add(ambient);
 
   const lights = Array.from({ length: QUALITY_PRESETS.high.lights }, () =>
-    new PointLight(0xffedc4, 0, 12, 2));
+    new PointLight(theme.lamp, 0, 12, 2));
   const shadowCanvas = document.createElement('canvas');
   shadowCanvas.width = shadowCanvas.height = 64;
   const shadowContext = shadowCanvas.getContext('2d');
@@ -467,7 +506,7 @@ export function createWorld(init: WorldInit): WorldRender {
     camera,
     setQuality(preset, textures) {
       quality = preset;
-      const maps = [[wallMat, textures.wall], [floorMat, textures.carpet], [ceilMat, textures.ceiling]] as const;
+      const maps = [[wallMat, textures.wall], [floorMat, textures[theme.floor]], [ceilMat, textures.ceiling]] as const;
       for (const [material, baked] of maps) {
         material.map = baked.albedo;
         material.normalMap = baked.normal;
@@ -482,12 +521,12 @@ export function createWorld(init: WorldInit): WorldRender {
       shadowQuality = value;
       applyShadows();
     },
-    render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number, dying = 0) {
+    render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying = 0) {
       elapsed += dt;
       const motion = grabPose(dying, reducedMotion.matches);
       const baseFov = camera.aspect > 1.4 ? 60 : 74;
 
-      if (dying > 0) {
+      if (dying > 0 && entity) {
         const dx = entity.x - state.x;
         const dz = entity.z - state.z;
         const distance = Math.hypot(dx, dz);
@@ -512,10 +551,10 @@ export function createWorld(init: WorldInit): WorldRender {
       placeLights(state);
 
       // 除了明确休眠，实体始终参与渲染（之前会莫名消失）
-      const visible = entity.mode !== 'dormant';
+      const visible = !!entity && entity.mode !== 'dormant';
       entityGroup.visible = visible;
       entityContact.visible = visible;
-      if (visible) {
+      if (visible && entity) {
         entityGroup.position.set(entity.x, 0, entity.z);
         entityContact.position.set(entity.x, 0.013, entity.z);
         const targetYaw = dying > 0 ? Math.atan2(state.z - entity.z, state.x - entity.x) : entity.yaw;
@@ -530,21 +569,20 @@ export function createWorld(init: WorldInit): WorldRender {
           ? Math.min(7, Math.hypot(entity.x - previousEntity.x, entity.z - previousEntity.z) / dt) : 0;
         entityModel.update(dt, speed, chasing, motion.reach);
       }
-      if (!previousEntity) previousEntity = { x: entity.x, z: entity.z };
+      if (!entity) previousEntity = undefined;
+      else if (!previousEntity) previousEntity = { x: entity.x, z: entity.z };
       else {
         previousEntity.x = entity.x;
         previousEntity.z = entity.z;
       }
       for (const view of propViews.values()) view.update(dt);
 
-      const dx = entity.x - state.x;
-      const dz = entity.z - state.z;
-      const dist = Math.hypot(dx, dz);
+      const dist = entity ? Math.hypot(entity.x - state.x, entity.z - state.z) : Infinity;
       const stress = Math.max(0, Math.min(1, 1 - dist / STRESS_DISTANCE));
 
       const exposure = (powered ? 1.06 : 1) * (1 - stress * 0.075);
       ambient.intensity = powered ? 0.51 : 0.43;
-      glassMat.color.setHex(powered ? 0xfff5df : 0xffecc6);
+      glassMat.color.setHex(powered ? theme.bake : theme.lamp);
       if (glasses.instanceColor) {
         for (const index of faultyLamps) {
           const lamp = lamps[index]!;
@@ -591,6 +629,9 @@ export function createWorld(init: WorldInit): WorldRender {
       trimGeo.dispose();
       trimMat.dispose();
       trims.dispose();
+      pipes?.geometry.dispose();
+      pipes?.material.dispose();
+      pipes?.dispose();
       housingGeo.dispose();
       housingMat.dispose();
       housings.dispose();

@@ -4,27 +4,23 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
 const sources = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
-const { generate, CELL_SIZE_METERS, isWalkable } = await sources.ssrLoadModule('/src/logic/maze.ts');
+const { generate, CELL_SIZE_METERS } = await sources.ssrLoadModule('/src/logic/maze.ts');
 const { createLevel0 } = await sources.ssrLoadModule('/src/logic/level.ts');
-const { pickEntitySpawn } = await sources.ssrLoadModule('/src/logic/entity.ts');
+const { chooseEncounterStart } = await sources.ssrLoadModule('/src/logic/encounter.ts');
+const { hasLineOfSight } = await sources.ssrLoadModule('/src/logic/entity.ts');
 await sources.close();
 
-const seed = 20261205;
+const seed = 7;
 const grid = generate(seed, { w: 44, h: 58 });
-const spawn = pickEntitySpawn(grid, seed);
 const exit = createLevel0(grid, grid.spawn.x, grid.spawn.y, seed).props.find((prop) => prop.id === 'exit');
 const doorPlayer = {
   x: exit.x - exit.wall.dx * 1.65, z: exit.z - exit.wall.dz * 1.65,
   yaw: Math.atan2(exit.wall.dz, exit.wall.dx), pitch: 0,
 };
-const axis = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([dx, dz]) =>
-  [1, 2, 3, 4].every((step) => isWalkable(grid, spawn.x + dx * step, spawn.y + dz * step)));
-assert.ok(axis, 'fixture has an unobstructed 12 m chase route');
-const [dx, dz] = axis;
-const chasePlayer = {
-  x: (spawn.x + dx * 4 + 0.5) * CELL_SIZE_METERS, z: (spawn.y + dz * 4 + 0.5) * CELL_SIZE_METERS,
-  yaw: Math.atan2(-dz, -dx), pitch: 0,
-};
+const chasePlayer = { x: 34.5, z: 133.5, yaw: 0, pitch: 0 };
+const start = chooseEncounterStart(grid, chasePlayer, undefined, () => 0.05);
+assert.ok(start && hasLineOfSight(grid, { x: 11, y: 44 }, start), 'fixture starts on an open 18 m chase route');
+chasePlayer.yaw = Math.atan2((start.y + 0.5) * CELL_SIZE_METERS - chasePlayer.z, (start.x + 0.5) * CELL_SIZE_METERS - chasePlayer.x);
 
 function makeSlot(player, powered) {
   return {
@@ -66,6 +62,13 @@ try {
   });
   await page.addInitScript(() => {
     localStorage.setItem('backrooms.settings.v1', JSON.stringify({ quality: 'low', fpsCap: 30 }));
+    const nativeRaf = window.requestAnimationFrame.bind(window);
+    const now = performance.now.bind(performance);
+    let offset = 0;
+    window.addPlayTime = (milliseconds) => { offset += milliseconds; };
+    window.requestAnimationFrame = (callback) => nativeRaf((time) => callback(time + offset));
+    Object.defineProperty(performance, 'now', { value: () => now() + offset });
+    Math.random = () => 0.05;
     const start = AudioBufferSourceNode.prototype.start;
     const connect = AudioBufferSourceNode.prototype.connect;
     const filters = new WeakMap();
@@ -102,6 +105,22 @@ try {
   await page.reload();
   const checkpoint = makeSlot(chasePlayer, false);
   await enter(checkpoint);
+  const encounterState = () => page.locator('#view').getAttribute('data-encounter');
+  assert.equal(await encounterState(), 'protected');
+  await page.locator('#btnSettings').tap();
+  await page.evaluate(async () => {
+    window.addPlayTime(61000);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+  await page.locator('#btnCloseSettings2').tap();
+  assert.equal(await encounterState(), 'protected');
+  await page.evaluate(() => window.addPlayTime(55000));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await encounterState(), 'protected');
+  assert.equal(await page.evaluate(() => window.voiceEvents.growl), 0);
+  await page.evaluate(() => window.addPlayTime(5000));
+  await page.waitForFunction(() => document.getElementById('view').dataset.encounter === 'active');
   await page.waitForFunction(() => window.voiceEvents.growl >= 1 && window.voiceEvents.chase === 1);
   await page.getByRole('heading', { name: "You're dead" }).waitFor();
   const voices = await page.evaluate(() => window.voiceEvents);
@@ -115,11 +134,14 @@ try {
   if (process.env.BACKROOMS_CAPTURE) await page.screenshot({ path: `${process.env.BACKROOMS_CAPTURE}/Backrooms-death-tape.png` });
   await page.getByRole('button', { name: 'Retry', exact: true }).tap();
   await page.locator('#hud').waitFor({ state: 'visible' });
-  await page.getByRole('heading', { name: "You're dead" }).waitFor();
-  await page.getByRole('button', { name: 'Main menu', exact: true }).tap();
+  assert.equal(await encounterState(), 'protected');
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await encounterState(), 'protected');
+  await page.locator('#btnHudToMenu').tap();
+  await page.locator('#btnConfirmOk').tap();
   await page.locator('#menu').waitFor({ state: 'visible' });
   assert.deepEqual(errors, []);
-  console.log('✓ 嘶吼、追逐循环、实体抓取与录像画面，重试和主菜单均通过');
+  console.log('✓ 60 秒保护、到时刷新、追逐嘶吼和录像，以及死亡重试重新保护');
 } finally {
   await browser.close();
 }

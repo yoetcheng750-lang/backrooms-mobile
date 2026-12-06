@@ -20,6 +20,7 @@ export interface MazeGrid {
 
 /** 数字表示正方形，也可分别指定宽高。每个维度至少为 16 格。 */
 export type MazeSize = number | { w: number; h: number };
+export type MazeStyle = 'lobby' | 'warehouse' | 'service';
 
 interface Band {
   start: number;
@@ -64,7 +65,7 @@ function randomInt(random: () => number, min: number, max: number): number {
   return min + Math.floor(random() * (max - min + 1));
 }
 
-function layoutAxis(length: number, random: () => number): AxisLayout {
+function layoutAxis(length: number, random: () => number, style: MazeStyle): AxisLayout {
   // n 段房间、n + 1 段走廊、2n 道房间墙，以及两格外墙。
   // 全部分隔都带走廊时，总长范围为 [4 + 12n, 5 + 21n]。
   const minRooms = Math.max(1, Math.ceil((length - 5) / 21));
@@ -72,7 +73,7 @@ function layoutAxis(length: number, random: () => number): AxisLayout {
 
   // 27 格落在单房与双房的尺寸间隙，用一道共墙连接两段房间布局。
   const sharedWall = minRooms > maxRooms;
-  const roomCount = sharedWall ? 2 : randomInt(random, minRooms, maxRooms);
+  const roomCount = sharedWall ? 2 : style === 'warehouse' ? minRooms : style === 'service' ? maxRooms : randomInt(random, minRooms, maxRooms);
   const corridorCount = roomCount + 1 - Number(sharedWall);
   const wallCount = 2 * roomCount - Number(sharedWall);
 
@@ -126,7 +127,7 @@ function center(band: Band): number {
 }
 
 /** 使用 seed 的低 32 位生成地图。相同 seed 与尺寸得到相同结果。 */
-export function generate(seed: number, size: MazeSize): MazeGrid {
+export function generate(seed: number, size: MazeSize, style: MazeStyle = 'lobby'): MazeGrid {
   const { w, h } = typeof size === "number" ? { w: size, h: size } : size;
 
   if (!Number.isSafeInteger(seed)) {
@@ -143,8 +144,8 @@ export function generate(seed: number, size: MazeSize): MazeGrid {
   }
 
   const random = mulberry32(seed);
-  const xLayout = layoutAxis(w, random);
-  const yLayout = layoutAxis(h, random);
+  const xLayout = layoutAxis(w, random, style);
+  const yLayout = layoutAxis(h, random, style);
   const cells = new Uint8Array(w * h);
 
   function carve(x0: number, y0: number, x1: number, y1: number): void {
@@ -164,6 +165,26 @@ export function generate(seed: number, size: MazeSize): MazeGrid {
   for (const xRoom of xLayout.rooms) {
     for (const yRoom of yLayout.rooms) {
       carve(xRoom.start, yRoom.start, xRoom.end, yRoom.end);
+      if (style === 'warehouse') {
+        // Isolated structural pillars keep the open bays traversable in every direction.
+        for (let y = yRoom.start + 3; y < yRoom.end - 2; y += 5) {
+          for (let x = xRoom.start + 3; x < xRoom.end - 2; x += 5) {
+            if (x !== center(xRoom) || y !== center(yRoom)) cells[y * w + x] = 0;
+          }
+        }
+      } else if (style === 'service') {
+        // Alternating bulkheads form short bends, leaving routes open along both room edges.
+        const alongX = (xRoom.start + yRoom.start + seed) % 2 === 0;
+        const [length, span] = alongX ? [xRoom, yRoom] : [yRoom, xRoom];
+        for (let a = length.start + 2; a < length.end - 2; a += 3) {
+          const offset = ((a - length.start - 2) / 3) % 2 === 0 ? 1 : 3;
+          for (let b = span.start + offset; b < span.end - (4 - offset); b += 1) {
+            const x = alongX ? a : b;
+            const y = alongX ? b : a;
+            if (x !== center(xRoom) || y !== center(yRoom)) cells[y * w + x] = 0;
+          }
+        }
+      }
 
       const sides: DoorSide[] = [];
       if (xRoom.corridorBefore) {
@@ -187,7 +208,7 @@ export function generate(seed: number, size: MazeSize): MazeGrid {
         sides[selected] = sides[index]!;
         sides[index] = side;
 
-        const width = randomInt(random, 2, 3);
+        const width = style === 'service' ? 1 : randomInt(random, 2, 3);
         const start = randomInt(random, side.span.start + 1, side.span.end - width - 1);
 
         if (side.wallAxis === "x") {
@@ -214,6 +235,21 @@ export function isWalkable(grid: MazeGrid, x: number, y: number): boolean {
     y < grid.h &&
     grid.cells[y * grid.w + x] === FLOOR
   );
+}
+
+/** Start facing down a clear aisle instead of into the nearest wall. */
+export function spawnYaw(grid: MazeGrid): number {
+  const { x, y } = grid.spawn;
+  let longest = -1;
+  let yaw = 0;
+  for (const { x: dx, y: dy } of DIRECTIONS) {
+    let length = 0;
+    while (isWalkable(grid, x + dx * (length + 1), y + dy * (length + 1))) length += 1;
+    if (length <= longest) continue;
+    longest = length;
+    yaw = Math.atan2(dy, dx);
+  }
+  return yaw;
 }
 
 /** 返回当前可通行格的四向可通行邻居。 */

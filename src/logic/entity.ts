@@ -1,5 +1,4 @@
 import { HEARING_THRESHOLD, hears, type SoundEvent } from './hearing';
-import { reachableCells } from './level';
 import { CELL_SIZE_METERS, findPath, isWalkable, type GridPoint, type MazeGrid } from './maze';
 
 export type EntityMode = 'dormant' | 'patrol' | 'investigate' | 'chase' | 'grab';
@@ -22,8 +21,8 @@ export interface EntityConfig {
 
 export const DEFAULT_ENTITY: EntityConfig = {
   patrolSpeed: 1.3,
-  // 玩家冲刺 5.4 m/s；实体只略快，玩家仍可利用转角。
-  chaseSpeed: 5.65,
+  // The player's 5.4 m/s sprint opens distance on a clear route.
+  chaseSpeed: 4.65,
   sightRadius: 20,
   hearingRadius: 24,
   grabRadius: 1.5,
@@ -73,16 +72,6 @@ export function entityCell(state: EntityState): GridPoint {
     x: Math.floor(state.x / CELL_SIZE_METERS),
     y: Math.floor(state.z / CELL_SIZE_METERS),
   };
-}
-
-/** Spawn on the connected floor, away from the player's designated starting cell. */
-export function pickEntitySpawn(grid: MazeGrid, seed: number): GridPoint {
-  const reach = [...reachableCells(grid, grid.spawn.x, grid.spawn.y)];
-  const candidates = reach.filter(([, distance]) => distance >= 8 && distance <= 13);
-  const [cell] = candidates.length ? candidates[(seed >>> 0) % candidates.length]! : reach.at(-1) ?? [];
-  if (!cell) return grid.spawn;
-  const [x, y] = cell.split(',').map(Number);
-  return { x: x!, y: y! };
 }
 
 function cellWorld(gx: number, gy: number): { x: number; z: number } {

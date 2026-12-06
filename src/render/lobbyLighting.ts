@@ -1,4 +1,4 @@
-import { DataTexture, LinearFilter, MeshStandardMaterial, RGFormat, Vector2 } from 'three';
+import { Color, DataTexture, LinearFilter, MeshStandardMaterial, RGFormat, Vector2, Vector3 } from 'three';
 import { CELL_SIZE_METERS, isWalkable, type MazeGrid } from '../logic/maze';
 import { countWalls } from '../logic/hearing';
 
@@ -24,7 +24,7 @@ const SAMPLES_PER_TILE = 6;
 const RADIUS = 10;
 
 /** Bake broad ceiling-light pools and wall contacts to a compact two-channel texture. */
-export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[]) {
+export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[], light = 0xfff4d5) {
   const width = grid.w * SAMPLES_PER_TILE;
   const height = grid.h * SAMPLES_PER_TILE;
   const tileSize = CELL_SIZE_METERS / SAMPLES_PER_TILE;
@@ -78,13 +78,16 @@ export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[
   const strength = { value: 1 };
   const power = { value: 0.95 };
   const dimensions = new Vector2(grid.w * CELL_SIZE_METERS, grid.h * CELL_SIZE_METERS);
+  const hue = new Color(light);
 
   return {
     strength, power,
-    install(material: MeshStandardMaterial, wall: boolean) {
+    install(material: MeshStandardMaterial, wall: boolean, tone?: readonly [number, number, number]) {
+      const surface = tone ? new Vector3(...tone) : undefined;
       material.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, {
           lobbyTexture: { value: texture }, lobbySize: { value: dimensions }, lobbyShadows: strength, lobbyPower: power,
+          lobbyHue: { value: hue }, lobbySurface: { value: surface },
         });
         shader.vertexShader = `varying vec3 lobbyPosition;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
           #include <begin_vertex>
@@ -106,11 +109,18 @@ export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[
           float farDimming = 1.0 - 0.39 * smoothstep(12.0, 56.0, distance(cameraPosition.xz, lobbyPosition.xz));
           float visibility = farDimming * (1.0 - lobbyShadows * localShade);
           reflectedLight.directDiffuse *= visibility;
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1.0, 0.91, 0.67) * lobby.r * lobbyPower;
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * lobbyHue * lobby.r * lobbyPower;
           reflectedLight.indirectDiffuse *= visibility;
         `);
+        shader.fragmentShader = `uniform vec3 lobbyHue;\n${shader.fragmentShader}`;
+        if (surface) {
+          shader.fragmentShader = `uniform vec3 lobbySurface;\n${shader.fragmentShader}`.replace('#include <map_fragment>', `
+            #include <map_fragment>
+            diffuseColor.rgb = vec3(dot(diffuseColor.rgb, vec3(0.21, 0.72, 0.07))) * lobbySurface;
+          `);
+        }
       };
-      material.customProgramCacheKey = () => wall ? 'lobby-wall' : 'lobby-plane';
+      material.customProgramCacheKey = () => `level-lighting-${Number(wall)}-${Number(!!surface)}`;
     },
     dispose() { texture.dispose(); },
   };

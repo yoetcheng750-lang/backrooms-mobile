@@ -2,16 +2,24 @@
  * 层级/地图定义。只有 status === 'open' 的层级可以进入。
  */
 
-export interface LevelInfo {
+import type { MazeStyle } from './maze';
+
+interface LevelInfoFields {
   readonly id: string;
   readonly code: string;
   readonly name: string;
   readonly subtitle: string;
   readonly danger: string;
-  readonly status: 'open' | 'locked';
   /** 卡片预览用的配色（不加载图片） */
   readonly tint: string;
 }
+
+export type LevelInfo = LevelInfoFields & (
+  | { readonly status: 'locked' }
+  | { readonly status: 'open'; readonly size: { w: number; h: number }; readonly style: MazeStyle; readonly supplies: number }
+);
+
+export type PlayableLevel = Extract<LevelInfo, { status: 'open' }>;
 
 export const LEVELS: readonly LevelInfo[] = [
   {
@@ -21,24 +29,33 @@ export const LEVELS: readonly LevelInfo[] = [
     subtitle: '黄色墙纸，潮湿地毯，永不停歇的荧光灯',
     danger: '危险',
     status: 'open',
+    size: { w: 44, h: 58 },
+    style: 'lobby',
+    supplies: 8,
     tint: '#8a7434',
   },
   {
     id: 'level-1',
     code: 'LEVEL 1',
     name: '宜居区',
-    subtitle: '混凝土仓库与地下停车场，间歇性停电',
-    danger: '未知',
-    status: 'locked',
+    subtitle: '冷色混凝土仓库，开阔库区和成排立柱',
+    danger: '危险',
+    status: 'open',
+    size: { w: 64, h: 72 },
+    style: 'warehouse',
+    supplies: 12,
     tint: '#4a4a4c',
   },
   {
     id: 'level-2',
     code: 'LEVEL 2',
     name: '管道噩梦',
-    subtitle: '狭窄通道与高温管道，环境伤害',
-    danger: '未知',
-    status: 'locked',
+    subtitle: '锈色管线与曲折的检修通道',
+    danger: '危险',
+    status: 'open',
+    size: { w: 76, h: 80 },
+    style: 'service',
+    supplies: 15,
     tint: '#6a4a32',
   },
   {
@@ -74,6 +91,10 @@ export function getLevel(id: string): LevelInfo | undefined {
   return LEVELS.find((level) => level.id === id);
 }
 
-export function openLevels(): LevelInfo[] {
+export function openLevels(): PlayableLevel[] {
   return LEVELS.filter((level) => level.status === 'open');
+}
+
+export function questIdFor(level: PlayableLevel): string {
+  return `${level.id.replace('-', '')}-main`;
 }

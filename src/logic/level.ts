@@ -6,6 +6,7 @@ function centerOf(x: number, y: number): { x: number; z: number } {
 }
 import type { ItemId } from './inventory';
 import type { QuestDef } from './quest';
+import { openLevels, questIdFor, type PlayableLevel } from './levels';
 
 /**
  * 关卡定义：数据驱动。
@@ -124,6 +125,7 @@ export function placeLevel(
   spawnX: number,
   spawnY: number,
   seed = 1,
+  lockerTarget = 8,
 ): { props: PropDef[]; exitId: string } {
   const reach = reachableCells(grid, spawnX, spawnY);
 
@@ -248,6 +250,26 @@ export function placeLevel(
     });
   }
 
+  // Add new lockers after legacy props so existing Level 0 IDs and positions stay stable.
+  const originalLockers = props.filter((prop) => prop.kind === 'locker').length;
+  const addCount = Math.max(0, lockerTarget - originalLockers);
+  for (let i = 0; i < addCount; i += 1) {
+    const position = i / Math.max(1, addCount - 1);
+    const preferred = i === 0
+      ? pick(2 / Math.max(1, maxDist), 9 / Math.max(1, maxDist), 1, FOOTPRINT.locker)
+      : pick(Math.max(0.04, position - 0.15), Math.min(1, position + 0.08), 5, FOOTPRINT.locker);
+    const cell = preferred ?? pickRequired(0.1, 0.95, 4, FOOTPRINT.locker);
+    if (!cell) break;
+    props.push({
+      id: `locker-${i + 4}`,
+      kind: 'locker',
+      ...wallPosition(cell, 0.26),
+      radius: 2.2,
+      name: '储物柜',
+      loot: [{ id: 'battery', count: i % 3 === 0 ? 2 : 1 }, { id: 'almond_water', count: 1 }],
+    });
+  }
+
   return { props, exitId: 'exit' };
 }
 
@@ -301,14 +323,17 @@ export function validateLevel(
   return { ok: problems.length === 0, problems };
 }
 
-/** 生成一份完整的 Level 0 */
-export function createLevel0(grid: MazeGrid, spawnX: number, spawnY: number, seed = 1): LevelDef {
-  const { props, exitId } = placeLevel(grid, spawnX, spawnY, seed);
+export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map: PlayableLevel, seed = 1): LevelDef {
+  const { props, exitId } = placeLevel(grid, spawnX, spawnY, seed, map.supplies);
   return {
-    id: 'level-0',
-    name: 'Level 0 · 大厅',
-    quests: LEVEL0_QUESTS,
+    id: map.id,
+    name: `${map.code} · ${map.name}`,
+    quests: LEVEL0_QUESTS.map((quest) => ({ ...quest, id: questIdFor(map) })),
     props,
     exitId,
   };
+}
+
+export function createLevel0(grid: MazeGrid, spawnX: number, spawnY: number, seed = 1): LevelDef {
+  return createLevel(grid, spawnX, spawnY, openLevels()[0]!, seed);
 }
