@@ -30,7 +30,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'first-power', name: '通电', note: '第一次恢复供电' },
   { id: 'first-escape', name: '逃出生天', note: '第一次离开一层' },
   { id: 'nightmare-banished', name: '盯回去', note: '第一次盯散梦魇' },
-  { id: 'last-stand', name: '殊死一搏', note: '心率冲到 190，进入十秒无敌' },
+  { id: 'last-stand', name: '我还不能在这里倒下', note: '首次在未被击中时达到 190 BPM，触发生存意志' },
 ];
 
 export function achievementById(id: AchievementId): AchievementDef {
@@ -48,7 +48,7 @@ export interface AchievementSignals {
   readonly restoredPower: boolean;
   readonly escapedLevel: boolean;
   readonly banishedNightmare: boolean;
-  readonly adrenaline: boolean;
+  readonly survivalWill: boolean;
 }
 
 /** 判断这一帧有哪些成就应该解锁（已经解锁过的由调用方过滤） */
@@ -62,7 +62,7 @@ export function evaluateAchievements(signals: AchievementSignals): AchievementId
   if (signals.restoredPower) out.push('first-power');
   if (signals.escapedLevel) out.push('first-escape');
   if (signals.banishedNightmare) out.push('nightmare-banished');
-  if (signals.adrenaline) out.push('last-stand');
+  if (signals.survivalWill) out.push('last-stand');
   return out;
 }
 

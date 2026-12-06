@@ -91,6 +91,7 @@
         <div class="right">
           <button type="button" class="ui-btn" id="btnEditSave" disabled>编辑档案</button>
           <button type="button" class="ui-btn ui-btn--danger" id="btnDeleteSave" disabled>删除档案</button>
+          <button type="button" class="ui-btn" id="btnForceLoad" disabled>强制加载</button>
           <button type="button" class="ui-btn ui-btn--primary" id="btnContinue" disabled>继续探索</button>
         </div>
       </footer>
@@ -350,8 +351,10 @@
       <dl>
         <dt>设计 / 制作</dt><dd>YOET</dd>
         <dt>引擎</dt><dd>three.js · TypeScript</dd>
-        <dt>主体代码</dt><dd>Little Code Sauce</dd>
-        <dt>代码审查</dt><dd>ChatGPT Plus</dd>
+        <dt>渲染技术</dt><dd>WebGL 2 · GLSL</dd>
+        <dt>移动端框架</dt><dd>Capacitor · Android</dd>
+        <dt>游戏系统</dt><dd>程序化迷宫 · 生存探索</dd>
+        <dt>声音系统</dt><dd>Web Audio API · 空间音效</dd>
         <dt>灵感</dt><dd>《逃离后室》Escape the Backrooms</dd>
       </dl>
       <button type="button" data-overlay-close>返回</button>
@@ -375,6 +378,7 @@
           <svg class="hud-heart__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-4.6-7-10a4 4 0 017-2.6A4 4 0 0119 11c0 5.4-7 10-7 10z"/></svg>
           <b id="heartBpm">120</b><span>BPM</span>
         </div>
+        <div id="rescueText" class="hud-rescue-text" role="status" hidden></div>
         <!-- 体力条只在冲刺/力竭时短暂出现，平时不占视野 -->
         <div class="hud-statrow hud-statrow--flare" id="staminaRow">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M13 3l-1 8h5l-6 10 1-8H7z"/></svg>

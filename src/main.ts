@@ -5,11 +5,13 @@ import {
 } from './logic/achievements';
 import { BATTERIES_REQUIRED, CAUSE_LABELS, DEATH_ADVICE, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
 import { createSessionScope } from './logic/session';
+import { createRescueCooldowns, createRescueSession, WILL_STAMINA_FLOOR } from './logic/rescue';
+import { loadingPresentation, type LoadingMode } from './logic/loading';
 import { restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
 import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
-import { entityConfig, stepEntity, type EntityState } from './logic/entity';
+import { entityConfig, stepEntity, repelAfterAttack, type EntityState } from './logic/entity';
 import { createEncounter, type PreviousEncounter } from './logic/encounter';
 import { createNightmare, NIGHTMARE_GAZE_SECONDS, nightmareEnabled } from './logic/nightmare';
 import { CELL_SIZE_METERS, generate, isWalkable, spawnYaw, type MazeGrid } from './logic/maze';
@@ -59,6 +61,7 @@ let godMode = false;
  */
 /** 已解锁的成就（跨局保留） */
 const unlockedAchievements = loadUnlocked();
+const rescueCooldowns = createRescueCooldowns((() => { try { return localStorage; } catch { return undefined; } })());
 let achievementToastTimer = 0;
 let achievementHideTimer = 0;
 /** 由 begin() 注册：成就音效要用关卡内的 WebAudio 上下文 */
@@ -353,19 +356,29 @@ function showLoading(stage: string, progress: number): void {
 let currentSaveId: string | null = null;
 const recentDefeats = new Map<string, PreviousEncounter>();
 
-/** Actual assets are already uploaded; yield a short paint window instead of a fake six-second loading bar. */
-async function warmUpScene(signal: AbortSignal): Promise<void> {
+/** Minimum presentation time; actual resource readiness is always required. */
+async function warmUpScene(signal: AbortSignal, mode: LoadingMode, started: number): Promise<void> {
   if (signal.aborted) return;
-  showLoading('场景准备完成', 1);
-  await new Promise<void>(resolve => window.setTimeout(resolve, 80));
+  await new Promise<void>(resolve => {
+    let timer = 0;
+    const finish = () => { window.clearTimeout(timer); signal.removeEventListener('abort', finish); resolve(); };
+    const tick = () => {
+      if (signal.aborted) { finish(); return; }
+      const state = loadingPresentation(mode, performance.now() - started, true);
+      showLoading(state.done ? '场景准备完成' : mode === 'forced' ? '正在编辑着色器及画质 · 场景准备' : '正在恢复探索档案', state.progress);
+      if (state.done) finish(); else timer = window.setTimeout(tick, 50);
+    };
+    signal.addEventListener('abort', finish, { once: true });
+    tick();
+  });
 }
 
 /** Each attempt owns its resources, even before the first render. */
-async function begin(slot: SaveSlot | null = null, continuingRun = false): Promise<void> {
+async function begin(slot: SaveSlot | null = null, continuingRun = false, loadingMode: LoadingMode = 'normal'): Promise<void> {
   if (running) return;
   const scope = createSessionScope(error => logError('session-cleanup', error));
   const release = (): void => { if (scope.release()) resetSessionState(); };
-  try { await beginSession(slot, continuingRun, scope.controller, scope.cleanups, release); }
+  try { await beginSession(slot, continuingRun, scope.controller, scope.cleanups, release, loadingMode); }
   catch (error) {
     if (scope.controller.signal.aborted) return;
     release();
@@ -398,7 +411,7 @@ function resetSessionState(): void {
 }
 
 async function beginSession(slot: SaveSlot | null, continuingRun: boolean, session: AbortController,
-  cleanups: Array<() => void>, release: () => void): Promise<void> {
+  cleanups: Array<() => void>, release: () => void, loadingMode: LoadingMode): Promise<void> {
   // 从菜单进来的才是一次新运行；通关推进下一层要保留已累计的成绩
   if (running) return;
   if (!continuingRun) resetRunStats();
@@ -481,6 +494,9 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   currentSaveId = slot?.id ?? null;
   setActiveSave(currentSaveId);
   showScreen('loading');
+  const loadingStarted = performance.now();
+  const initialLoadingStage = (stage: string) => loadingMode === 'forced' ? `正在编辑着色器及画质 · ${stage}` : stage;
+  showLoading(initialLoadingStage('正在准备场景'), 0);
   const activeGrid = grid.warehouseExit ? { ...grid, cells: grid.cells.slice() } : grid;
   const rollupCell = grid.warehouseExit?.gate;
   function setRollup(open: boolean): void {
@@ -582,7 +598,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
 
   // ---- 心率系统 ----
   // 正常 120，被追时上升；一分钟内被追两次会加速上升。
-  // 到 190 触发「殊死一搏」：10 秒无敌 + 实体需要两次攻击。
+  // 高心率触发生存意志；实际实体攻击才触发殊死一搏。
   let heartRate = 120;
   const heartRow = document.getElementById('heartRow');
   const heartBpm = document.getElementById('heartBpm');
@@ -593,13 +609,26 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   /** 最近两次被追的时间戳（世界时间） */
   const chaseStamps: number[] = [];
   let chaseMemory = false;
-  let adrenalineLeft = 0;
-  let adrenalineArmed = true;
+  const rescue = createRescueSession(rescueCooldowns, runDifficultyId);
+  const rescueText = document.getElementById('rescueText');
+  let rescueTextLeft = 0;
+  let attackedThisFrame = false;
+  if (rescueText) { rescueText.hidden = true; rescueText.textContent = ''; }
+  cleanups.push(() => { if (rescueText) { rescueText.hidden = true; rescueText.textContent = ''; } });
+  function showRescueText(text: string): void {
+    if (rescueText) { rescueText.textContent = text; rescueText.hidden = false; }
+    rescueTextLeft = 5;
+  }
   /** 被硬扛一下时的红色闪屏强度 0..1 */
   let hitFlash = 0;
   let heartPulseTimer = 0;
 
   function tickHeart(delta: number): void {
+    rescue.advance(delta);
+    if (rescueTextLeft > 0) {
+      rescueTextLeft = Math.max(0, rescueTextLeft - delta);
+      if (rescueTextLeft === 0 && rescueText) rescueText.hidden = true;
+    }
     const chasingNow = !godMode && !pocketAt(pockets, player) && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
     // 记录每一次「开始被追」
     if (chasingNow && !chaseMemory) {
@@ -619,22 +648,12 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     if (heartPulseTimer <= 0) {
       heartPulseTimer += interval;
       if (heartPulseTimer <= 0) heartPulseTimer = interval;
-      if (heartRate > 150) { heartCue?.(); if (heartRate >= 175 && dying === 0) vibrate(20); }
+      if (heartRate > 150) heartCue?.();
     }
 
-    // 到 190 触发殊死一搏
-    // 心率恢复后才允许再次触发，避免持续追逐时无限续期。
-    if (heartRate <= 150) adrenalineArmed = true;
-    if (heartRate >= 190 && adrenalineLeft <= 0 && adrenalineArmed) {
-      adrenalineArmed = false;
-      adrenalineLeft = 10;
-      unlock('last-stand');
-      notify('殊死一搏 · 10 秒内不会倒下', 'good');
-    }
-    if (adrenalineLeft > 0) adrenalineLeft = Math.max(0, adrenalineLeft - delta);
-    const bpm = String(Math.round(heartRate));
+    const bpm = String(Math.floor(heartRate));
     if (heartBpm && heartBpm.textContent !== bpm) heartBpm.textContent = bpm;
-    const zone = adrenalineLeft > 0 ? 'adrenaline' : heartRate >= 190 ? 'critical' : heartRate > 150 ? 'elevated' : 'normal';
+    const zone = rescue.protection > 0 ? 'danger' : 'normal';
     if (heartRow && heartRow.dataset.zone !== zone) heartRow.dataset.zone = zone;
     const phase = Math.max(0, Math.min(1, 1 - heartPulseTimer / interval));
     const pulse = Math.max(0, 1 - Math.abs(phase - 0.12) / 0.12);
@@ -646,8 +665,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   const signals = {
     travelled: 0, openedContainers: 0, hidInNiche: false, pickedWrench: false,
     chasedByEntity: false, restoredPower: false, escapedLevel: false, banishedNightmare: false,
-    /** 无敌期间的成就信号：直接读当前剩余时间 */
-    get adrenaline(): boolean { return adrenalineLeft > 0; },
+    survivalWill: false,
   };
   function tickAchievements(delta: number): void {
     achievementClock += delta;
@@ -686,16 +704,19 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   cleanups.push(() => { if (bakedLibrary) disposeBakedLibrary(bakedLibrary); });
   cleanups.push(() => { if (initializedWorld) initializedWorld.dispose(); else renderer?.dispose(); });
 
+  let sessionReady = false;
   async function loadMaterials(device: WebGLRenderer, selected: QualityLevel): Promise<BakedLibrary> {
     const size = Math.min(QUALITY_PRESETS[selected].textureSize, device.capabilities.maxTextureSize);
-    showLoading('准备材质…', 0);
+    const startup = !sessionReady;
+    showLoading(startup ? initialLoadingStage('准备材质…') : '准备材质…', 0);
     const started = performance.now();
     const result = await bakeLibrary({
       renderer: device,
       size,
       signal: sig,
       onProgress: (done, total, material) => {
-        showLoading(`正在准备${MATERIAL_LABELS[material] ?? material}（${done}/${total}）`, done / total);
+        const stage = `正在准备${MATERIAL_LABELS[material] ?? material}（${done}/${total}）`;
+        showLoading(startup ? initialLoadingStage(stage) : stage, startup ? .75 * done / total : done / total);
       },
     });
     lastBakeMs = Math.round(performance.now() - started);
@@ -715,7 +736,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
 
     renderer = createRenderDevice(canvas, glContext);
     bakedLibrary = await loadMaterials(renderer, initialQuality);
-    showLoading('正在构建场景…', 1);
+    showLoading(initialLoadingStage('正在构建场景…'), .8);
 
     initializedWorld = createWorld({
       canvas,
@@ -1687,7 +1708,6 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   let last = performance.now();
   let raf = 0;
   cleanups.push(() => { if (raf) cancelAnimationFrame(raf); raf = 0; });
-  let sessionReady = false;
   const facing = spawnYaw(activeGrid);
   const savedYaw = restoredPosition ? slot?.snapshot.player.yaw ?? facing : facing;
   const savedPitch = restoredPosition ? slot?.snapshot.player.pitch ?? 0 : 0;
@@ -1993,8 +2013,8 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         // 成就：累计水平位移
         signals.travelled += Math.hypot(player.x - before.x, player.z - before.z);
         const inPocket = pocketAt(pockets, player);
+        attackedThisFrame = false;
         tickHeart(dt);
-        tickAchievements(dt);
 
         // 躲进洞里：体力快速回复，同时启动「脱身」计时
         if (hiding) {
@@ -2052,6 +2072,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         }
         const concealed = hiding && !isWalkable(activeGrid, Math.floor(player.x / CELL_SIZE_METERS), Math.floor(player.z / CELL_SIZE_METERS));
         updateOperations(dt, delta, speed, concealed, before);
+        if (dying > 0) { raf = requestAnimationFrame(loop); return; }
         // 每帧执行：实体最多两个，直接顺序处理，避免 filter/map/some 产生临时数组和闭包。
         const sanityLostNow = sanityLost;
         const passOne = sanityLostNow || inPocket ? undefined : entity;
@@ -2076,29 +2097,36 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
           behaviour.observe(active === secondEntity ? `${active.kind}-2` : active.kind, active.mode, worldAge, Math.hypot(active.x - player.x, active.z - player.z));
           if (active.mode === 'chase') signals.chasedByEntity = true;
-          if (event.grabbed && !nightmareOnStage && !cleared && !godMode && adrenalineLeft > 0) {
-            // 殊死一搏：这一下不算死，把实体推开并给一次重击反馈
-            const dx = active.x - player.x;
-            const dz = active.z - player.z;
-            const len = Math.max(0.01, Math.hypot(dx, dz));
-            active.x = player.x + (dx / len) * 6;
-            active.z = player.z + (dz / len) * 6;
-            active.mode = 'investigate';
-            active.alert = 0.2;
-            active.path.length = 0;
-            active.pathIndex = 0;
-            adrenalineLeft = Math.max(0, adrenalineLeft - 5);
-            hitFlash = 1;
-            vibrate([70, 30, 45]);
-            notify('硬扛了一下 · 再来一次就撑不住了', 'warn');
-            continue;
-          }
-          if (event.grabbed && !nightmareOnStage && !cleared && !godMode) {
+          if (event.grabbed && !nightmareOnStage && !cleared && !godMode && dying === 0) {
+            attackedThisFrame = true;
+            const outcome = rescue.onAttack();
+            if (outcome !== 'unprotected') {
+              repelAfterAttack(activeGrid, active, player);
+              hitFlash = 1;
+              if (heartRow) heartRow.dataset.zone = 'danger';
+              if (outcome === 'activated') {
+                vibrate([70, 30, 45]);
+                showRescueText('殊死一搏');
+                notify('殊死一搏 · 10 秒实体攻击保护', 'warn');
+              }
+              continue;
+            }
             const start = (active === secondEntity ? secondEncounter : encounter)?.spawn;
             if (start) recentDefeats.set(encounterKey, { spawnedAt: start, caughtAt: { x: player.x, z: player.z } });
             beginDeath(active.kind);
+            break;
           }
         }
+        if (dying > 0) { raf = requestAnimationFrame(loop); return; }
+        // Only evaluate the non-contact rescue after both entity attack checks.
+        if (rescue.onHeartRate(heartRate, !attackedThisFrame && !godMode && !cleared && !inPocket && !hiding && !sanityLost && !nightmareOnStage)) {
+          player.stamina = Math.max(player.stamina, WILL_STAMINA_FLOOR);
+          player.exhausted = false;
+          signals.survivalWill = true;
+          unlock('last-stand'); // Preserve the old achievement ID and existing unlocks.
+          showRescueText('我还不能在这里倒下');
+        }
+        tickAchievements(dt);
         // 最近实体与追逐混合度：单次遍历算出，距离只开方一次。
         let visibleEntity: EntityState | undefined;
         let nearestSq = Infinity;
@@ -2211,7 +2239,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         if (!inPocket && apparition?.killed) beginDeath('nightmare');
         hitFlash = Math.max(0, hitFlash - dt * 1.6);
         // 殊死一搏期间画面边缘泛红；被硬扛那一下更强
-        world.setHeat?.(Math.max(adrenalineLeft > 0 ? 0.32 : 0, hitFlash));
+        world.setHeat?.(Math.max(rescue.protection > 0 ? 0.32 : 0, hitFlash));
         canvas.style.filter = zeroElapsed > 0 ? `brightness(${Math.max(.17, 1 - zeroElapsed / SANITY_COUNTDOWN * .83)})` : '';
         // Optional scares use gameplay time and never spawn an attacking entity.
         interferenceLeft = Math.max(0, interferenceLeft - dt);
@@ -2334,8 +2362,8 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   };
   canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
   window.addEventListener('pointerdown', wakeAudio, { signal: sig });
-  // 材质和场景已完成，给加载界面一次绘制机会后直接进入。
-  await warmUpScene(sig);
+  // 资源就绪后等待最低展示时长，绝不跳过真实加载。
+  await warmUpScene(sig, loadingMode, loadingStarted);
   if (sig.aborted) return;
   if (!running) return;
   sessionReady = true;
@@ -2891,7 +2919,7 @@ function selectSave(id: string | null): void {
   document.getElementById('saveEmpty')?.classList.toggle('hidden', slot !== null);
   document.getElementById('saveBody')?.classList.toggle('hidden', slot === null);
 
-  const buttons = ['btnEditSave', 'btnDeleteSave', 'btnContinue'] as const;
+  const buttons = ['btnEditSave', 'btnDeleteSave', 'btnContinue', 'btnForceLoad'] as const;
   for (const buttonId of buttons) {
     const button = document.getElementById(buttonId) as HTMLButtonElement | null;
     if (button) button.disabled = slot === null;
@@ -3143,16 +3171,18 @@ function bindSaveScreens(): void {
     });
   });
 
-  // 继续探索
-  document.getElementById('btnContinue')?.addEventListener('click', () => {
-    if (!selectedSaveId) return;
+  // 两种入口共用同一存档校验与会话启动流程。
+  const loadSelected = (mode: LoadingMode): void => {
+    if (!selectedSaveId || running) return;
     const slot = getSave(selectedSaveId);
     if (!slot) {
       askConfirm('这份档案已损坏，无法读取。', () => showScreen('saves'));
       return;
     }
-    void begin(slot);
-  });
+    void begin(slot, false, mode);
+  };
+  document.getElementById('btnContinue')?.addEventListener('click', () => loadSelected('normal'));
+  document.getElementById('btnForceLoad')?.addEventListener('click', () => loadSelected('forced'));
 
   // 表单
   document.getElementById('btnSaveFormCancel')?.addEventListener('click', (event) => {

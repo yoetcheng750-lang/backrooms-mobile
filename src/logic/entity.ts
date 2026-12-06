@@ -263,6 +263,29 @@ function worldLineClear(
   return true;
 }
 
+/** Move only along a clear walkable segment; never teleport through walls. */
+export function repelAfterAttack(grid: MazeGrid, state: EntityState, player: { x: number; z: number }): void {
+  const originX = state.x, originZ = state.z;
+  const angle = Math.atan2(originZ - player.z, originX - player.x);
+  let bestX = originX, bestZ = originZ;
+  let bestDistance = Math.hypot(originX - player.x, originZ - player.z);
+  for (let i = 0; i < 8; i++) {
+    const direction = angle + i * Math.PI / 4;
+    for (let meters = .25; meters <= 6; meters += .25) {
+      const x = originX + Math.cos(direction) * meters;
+      const z = originZ + Math.sin(direction) * meters;
+      if (!worldLineClear(grid, originX, originZ, x, z, .29)) break;
+      const distance = Math.hypot(x - player.x, z - player.z);
+      if (distance > bestDistance) { bestDistance = distance; bestX = x; bestZ = z; }
+    }
+  }
+  state.x = bestX; state.z = bestZ;
+  state.grabbed = false; state.mode = 'investigate'; state.alert = 0; state.memory = 0;
+  state.lastKnown = null; state.path = []; state.pathIndex = 0; state.repel = 0;
+  // Prevent repeated contact on consecutive frames in a narrow dead end.
+  state.spawnProtection = Math.max(state.spawnProtection, .5);
+}
+
 /**
  * 看见人之后的直线扑击：不走格子中心，直接朝玩家位置推进。
  * 只有在目标格确实可通行时才采用，否则退回 A*。
