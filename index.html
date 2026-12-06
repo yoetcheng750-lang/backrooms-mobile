@@ -333,6 +333,11 @@
 
   <!-- 游戏内 HUD（按设计稿重排） -->
   <div id="hud" class="hidden" data-mode="full">
+    <!-- 准星：平时是一个小点，照到可交互物时外圈张开 -->
+    <div class="hud-reticle" id="reticle" aria-hidden="true">
+      <i class="hud-reticle__dot"></i>
+      <i class="hud-reticle__ring"></i>
+    </div>
     <div id="soundDirection" aria-hidden="true"></div>
     <div class="hud-info">
       <!-- 左上：层级与状态 -->

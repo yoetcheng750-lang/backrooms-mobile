@@ -18,15 +18,16 @@ export type DraggableKey = (typeof DRAGGABLE)[number];
  *   快捷栏 51.6% / 89.3%（底部居中）
  */
 export const DEFAULT_LAYOUT: Readonly<Record<DraggableKey, Readonly<ButtonLayout>>> = {
-  stick: { x: 0.125, y: 0.848, scale: 1 },
-  run: { x: 0.451, y: 0.478, scale: 1 },
-  interact: { x: 0.829, y: 0.739, scale: 1 },
-  actions: { x: 0.94, y: 0.52, scale: 1 },
-  hotbar: { x: 0.516, y: 0.893, scale: 1 },
+  stick: { x: 0.124, y: 0.739, scale: 1 },
+  run: { x: 0.751, y: 0.828, scale: 1 },
+  interact: { x: 0.854, y: 0.705, scale: 1 },
+  // 手电与蹲下是竖排一组，组心落在 94% / 47.5%（对应截图 40.7% 与 54.2%）
+  actions: { x: 0.951, y: 0.475, scale: 1 },
+  hotbar: { x: 0.513, y: 0.813, scale: 1 },
 };
 
 /** 默认键位改版号：老存档里的布局版本对不上就整体重置成新默认 */
-export const LAYOUT_VERSION = 3;
+export const LAYOUT_VERSION = 4;
 
 export const MIN_SCALE = 0.75;
 export const MAX_SCALE = 1.5;

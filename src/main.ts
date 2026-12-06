@@ -857,10 +857,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const questCount = document.getElementById('questCount');
   const hotbar = hud.querySelector('.hud-hotbar');
   const interactBtn = document.getElementById('btnInteract');
+  const reticle = document.getElementById('reticle');
   const interactLabel = document.getElementById('interactLabel');
   if (interactLabel) interactLabel.textContent = '交互';
   interactBtn?.classList.remove('on');
   interactBtn?.setAttribute('aria-label', '交互');
+  reticle?.classList.remove('is-active');
   const torchMeter = document.getElementById('torchMeter');
 
   function refreshQuestUi(): void {
@@ -1244,8 +1246,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let crouching = false;
   let activeHideSpot: HideSpot | null = null;
   let hideBlend = 0;
-  /** 洞口探头：以洞口正前方为 0，左右各 34° */
-  const PEEK_LIMIT = 0.6;
+  /** 洞口探头：以洞口正前方为 0，左右各 54°（比原来的 34° 明显得多） */
+  const PEEK_LIMIT = 0.95;
   let hideTransition: { spot: HideSpot; entering: boolean; elapsed: number; fromX: number; fromZ: number; fromYaw: number } | null = null;
   let crouchKeyWasDown = false;
   const hideCooldowns = new Map<string, number>();
@@ -1322,6 +1324,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       if (transition.entering) {
         activeHideSpot = transition.spot;
         hideBlend = 1;
+        notify('按住屏幕左右拖动可以探头观察', 'info');
       } else {
         hideCooldowns.set(transition.spot.id, 20);
         activeHideSpot = null;
@@ -1676,7 +1679,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           const next = Math.max(-PEEK_LIMIT, Math.min(PEEK_LIMIT, offset + look.yaw));
           yaw = base + next;
           // 探头时俯仰也收窄，避免看到凹室内部
-          pitch = Math.max(-0.22, Math.min(0.34, pitch + look.pitch * 0.7));
+          pitch = Math.max(-0.28, Math.min(0.42, pitch + look.pitch * 0.8));
         } else {
           yaw += look.yaw;
           pitch = Math.max(-1.2, Math.min(1.2, pitch + look.pitch));
@@ -1836,6 +1839,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
             if (interactLabel) interactLabel.textContent = label;
             interactBtn.setAttribute('aria-label', label);
             interactBtn.classList.toggle('on', currentTarget !== null);
+            // 准星外圈跟着张开/收拢
+            reticle?.classList.toggle('is-active', currentTarget !== null);
           }
         }
 
