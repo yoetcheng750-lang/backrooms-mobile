@@ -31,7 +31,7 @@ import { createPostFX } from './post';
 import { createRenderDevice } from './device';
 import { QUALITY_PRESETS, renderSize, resolveShadows, type QualityPreset, type ShadowQuality } from './quality';
 import { countWalls } from '../logic/hearing';
-import { createLobbyLighting, lampOutput, type CeilingLamp } from './lobbyLighting';
+import { createLobbyLighting, lampFlickerSchedule, lampOutput, lampSeed, type CeilingLamp } from './lobbyLighting';
 import { grabPose } from './grab';
 
 const WALL_HEIGHT = 3.0;
@@ -153,7 +153,9 @@ export function createWorld(init: WorldInit): WorldRender {
   let height = canvas.clientHeight || Math.max(1, window.innerHeight);
 
   const scene = new Scene();
-  const fog = new Fog(theme.fog, 12, quality.fogFar);
+  // Start atmospheric blending just after the local-light falloff zone so the
+  // fog and shader distance trim do not darken the same near-field interval.
+  const fog = new Fog(theme.fog, 15, quality.fogFar);
   scene.fog = fog;
 
   const camera = new PerspectiveCamera(74, width / Math.max(1, height), 0.08, quality.fogFar + 8);
@@ -219,10 +221,15 @@ export function createWorld(init: WorldInit): WorldRender {
       const rowLight = rowCorridor && (gx + gy * 2) % 4 === 0;
       const columnLight = columnCorridor && (gy + gx * 2 + 1) % 4 === 0;
       if (rowLight || columnLight || (gx === grid.spawn.x && gy === grid.spawn.y)) {
+        const seed = lampSeed(gx, gy);
+        const flickerSchedule = lampFlickerSchedule(seed);
         lamps.push({
           x: (gx + 0.5) * CELL_SIZE_METERS,
           z: (gy + 0.5) * CELL_SIZE_METERS,
-          flicker: (gx * 31 + gy * 17) % 13 === 0,
+          seed,
+          ...flickerSchedule,
+          // A sparse seeded subset faults; the seed is stable for the same map.
+          flicker: seed % 13 === 0,
           lengthwise: !rowCorridor && columnCorridor,
         });
       }
@@ -327,23 +334,32 @@ export function createWorld(init: WorldInit): WorldRender {
   const pipes = style === 'service' ? createServicePipes(grid) : undefined;
   if (pipes) scene.add(pipes);
 
-  const housingGeo = new BoxGeometry(1.65, 0.11, 0.65);
-  const glassGeo = new PlaneGeometry(1.48, 0.49);
-  const housingMat = new MeshStandardMaterial({ color: 0x8b8979, roughness: 0.69, metalness: 0.12 });
+  // One instanced shell with an inset, shallow 3D diffuser: the raised rim
+  // reads as a metal frame and the smaller panel as aged fluorescent glass.
+  const housingGeo = new BoxGeometry(1.68, 0.15, 0.52);
+  const glassGeo = new BoxGeometry(1.50, 0.042, 0.24);
+  const housingMat = new MeshStandardMaterial({ color: 0x98917d, roughness: 0.82, metalness: 0.08 });
   const glassMat = new MeshBasicMaterial({ color: 0xffe6b0, map: library?.lamp.albedo });
   const housings = new InstancedMesh(housingGeo, housingMat, lamps.length);
   const glasses = new InstancedMesh(glassGeo, glassMat, lamps.length);
+  const housingTint = housingMat.color.clone();
   lamps.forEach((lamp, index) => {
     const rotation = lamp.lengthwise ? Math.PI / 2 : 0;
-    dummy.position.set(lamp.x, WALL_HEIGHT - 0.06, lamp.z);
+    dummy.position.set(lamp.x, WALL_HEIGHT - 0.075, lamp.z);
     dummy.rotation.set(0, rotation, 0);
     dummy.updateMatrix();
     housings.setMatrixAt(index, dummy.matrix);
-    dummy.position.y -= 0.057;
-    dummy.rotation.set(Math.PI / 2, rotation, 0, 'YXZ');
+    // Subtle fixture-to-fixture aging variation, generated once (no frame work).
+    const grime = (lamp.seed & 0xff) / 255;
+    housings.setColorAt(index, housingTint.setRGB(0.88 + grime * 0.09, 0.85 + grime * 0.10, 0.78 + grime * 0.10));
+    dummy.position.y -= 0.087;
     dummy.updateMatrix();
     glasses.setMatrixAt(index, dummy.matrix);
   });
+  // One-time instance-buffer uploads; fixture geometry and draw-call count stay instanced.
+  housings.instanceMatrix.needsUpdate = true;
+  glasses.instanceMatrix.needsUpdate = true;
+  if (housings.instanceColor) housings.instanceColor.needsUpdate = true;
   scene.add(housings, glasses);
 
   const ambient = new HemisphereLight(theme.sky, theme.ground, 0.43);
@@ -403,6 +419,8 @@ export function createWorld(init: WorldInit): WorldRender {
     for (let index = 0; index < lamps.length; index += 1) glasses.setColorAt(index, lampColor);
   }
   let lastLightCell = -1;
+  // Dynamic lights use the same per-lamp output as their visible tubes. The baked
+  // texture stays steady, avoiding per-frame texture uploads and noisy wall flicker.
   function placeLights(state: PlayerState): void {
     const gx = Math.floor(state.x / CELL_SIZE_METERS);
     const gy = Math.floor(state.z / CELL_SIZE_METERS);
