@@ -4,6 +4,7 @@ import {
   type AchievementId, type AchievementSignals,
 } from './logic/achievements';
 import { BATTERIES_REQUIRED, CAUSE_LABELS, DEATH_ADVICE, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
+import { createSessionScope } from './logic/session';
 import { restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
 import { createAudio } from './audio/rig';
@@ -260,7 +261,8 @@ function showError(stage: string, error: unknown): void {
 
   // 出错时必须把加载页收掉，否则它盖在菜单上面，用户看不到错误信息
   document.getElementById('loading')?.classList.add('hidden');
-  showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
+  try { showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。'); }
+  catch (menuError) { logError('error-menu', menuError); }
   errorBox.textContent = error instanceof Error ? error.message : String(error);
   errorBox.classList.add('show');
 }
@@ -351,28 +353,52 @@ function showLoading(stage: string, progress: number): void {
 let currentSaveId: string | null = null;
 const recentDefeats = new Map<string, PreviousEncounter>();
 
-/**
- * 场景预热：至少 6 秒，进度条按时间推进，到 100% 再放行。
- * 真正的资源加载在此之前已经完成，这里补的是「让玩家看清加载状态」的时间。
- */
-const WARMUP_SECONDS = 6;
-
+/** Actual assets are already uploaded; yield a short paint window instead of a fake six-second loading bar. */
 async function warmUpScene(signal: AbortSignal): Promise<void> {
-  const stepMs = 60;
-  const total = Math.round((WARMUP_SECONDS * 1000) / stepMs);
-  for (let index = 0; index <= total && !signal.aborted; index += 1) {
-    const progress = index / total;
-    const stage = document.getElementById('loadingStage');
-    const pct = document.getElementById('loadingPct');
-    const bar = document.getElementById('loadingBar');
-    if (stage) stage.textContent = '场景与角色预热中';
-    if (pct) pct.textContent = `${Math.round(progress * 100)}%`;
-    if (bar) bar.style.width = `${Math.round(progress * 100)}%`;
-    await new Promise<void>((resolve) => window.setTimeout(resolve, stepMs));
+  if (signal.aborted) return;
+  showLoading('场景准备完成', 1);
+  await new Promise<void>(resolve => window.setTimeout(resolve, 80));
+}
+
+/** Each attempt owns its resources, even before the first render. */
+async function begin(slot: SaveSlot | null = null, continuingRun = false): Promise<void> {
+  if (running) return;
+  const scope = createSessionScope(error => logError('session-cleanup', error));
+  const release = (): void => { if (scope.release()) resetSessionState(); };
+  try { await beginSession(slot, continuingRun, scope.controller, scope.cleanups, release); }
+  catch (error) {
+    if (scope.controller.signal.aborted) return;
+    release();
+    logError('session-start', error);
+    showError('场景启动失败', error);
   }
 }
 
-async function begin(slot: SaveSlot | null = null, continuingRun = false): Promise<void> {
+function resetSessionState(): void {
+  resetGameInput = updateGameSensitivity = updateGameVolume = updateGameMix = null;
+  applyGameQuality = applyGameShadows = applyGameSharpness = null;
+  activeQuality = null;
+  exitCurrent = pauseGameAudio = null;
+  running = false;
+  currentSaveId = null;
+  achievementCue = heartCue = refreshCrouchUi = exitHidingForFlight = undefined;
+  flyLift = 0;
+  activeSeed = undefined;
+  entityLogText = () => '暂无实体状态变化';
+  Object.assign(hudSession, { inventory: createInventory(), player: {x:0,z:0}, props: [], archives: new Set<string>(), grid: null,
+    radioMessages: undefined, mapInterference: undefined, selectSlot: () => {}, useSupply: () => null,
+    canUseWater: () => false, discardSupply: undefined, visibleExit: undefined, getSanity: () => 1, getTorchCharge: () => 0 });
+  try { navigator.vibrate?.(0); } catch { /* unsupported */ }
+  canvas.style.filter = '';
+  canvas.dataset.encounter = 'idle';
+  if (soundDirection) soundDirection.style.display = 'none';
+  document.getElementById('levelCard')?.classList.add('hidden');
+  document.getElementById('levelCard')?.classList.remove('show');
+  document.getElementById('saveTip')?.classList.remove('show');
+}
+
+async function beginSession(slot: SaveSlot | null, continuingRun: boolean, session: AbortController,
+  cleanups: Array<() => void>, release: () => void): Promise<void> {
   // 从菜单进来的才是一次新运行；通关推进下一层要保留已累计的成绩
   if (running) return;
   if (!continuingRun) resetRunStats();
@@ -432,6 +458,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }
 
 
+  if (slot && seed !== slot.snapshot.seed && (slot.snapshot.player.x !== 0 || slot.snapshot.player.z !== 0 || slot.snapshot.quest?.steps?.length)) {
+    showError('档案地图无法复现', new Error('原地图种子未通过关卡校验，已保留原档案，未将旧任务状态写入新地图。'));
+    return;
+  }
   const expanded = addExploration(grid, level, seed);
   grid = expanded.grid; level = expanded.level;
   const pockets = expanded.pockets;
@@ -471,6 +501,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const archiveKey = (id: string) => `${map.id}:${id}`;
   const torch: TorchState = createTorch();
   const registry = new InteractRegistry();
+  cleanups.push(() => registry.clear());
 
   hudSession.inventory = inventory;
   hudSession.archives = archives;
@@ -493,7 +524,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   // 上限用本局难度的时间窗，读档回来的旧值也要按新窗口收进来
   const escapeWindow = diff.escapeSeconds;
   let escape = operation?.escape === undefined ? undefined : finiteRange(operation.escape, escapeWindow, escapeWindow, -120);
-  let zeroElapsed = finiteRange(operation?.zeroElapsed, 0, SANITY_COUNTDOWN);
+  let zeroElapsed = 0;
   let health = finiteRange(operation?.health, 1, 1);
   let worldAge = 0;
   let exitKey = level.exitOptions.includes(operation?.exitKey ?? '') ? operation!.exitKey : undefined;
@@ -511,7 +542,6 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let interactTick = 0;
   let currentTarget: ReturnType<InteractRegistry['update']> = null;
   // 这次游戏会话的所有监听器都挂在它上面，退出时一次性清干净
-  const session = new AbortController();
   const sig = session.signal;
 
   const player = createPlayer(grid);
@@ -541,11 +571,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let nightmareStatus = '';
   const sanityCanvas = document.querySelector<HTMLCanvasElement>('#sanityOverlay')!;
   const sanityOverlay = createSanityOverlay(sanityCanvas);
-  // HUD 上的理智条已经移除，理智改到背包右侧的大脑面板。
-  // 这里保留空引用是为了兼容旧存档里的 UI 引用，取不到就跳过。
-  const sanityBar = document.getElementById('sanityBar');
-  // 每次进关卡都从满值开始：体力与理智不继承上一局。
-  // 存档里的 sanity 只用于「理智归零死亡」这种特殊读档场景，正常重进一律满值。
+  cleanups.push(() => sanityOverlay.hide());
+  // 保留原玩法：正常读档后体力、理智从满值开始。
   let sanity = 1;
   // 背包右侧的大脑面板读这个
   hudSession.getSanity = () => sanity;
@@ -557,12 +584,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   // 正常 120，被追时上升；一分钟内被追两次会加速上升。
   // 到 190 触发「殊死一搏」：10 秒无敌 + 实体需要两次攻击。
   let heartRate = 120;
-  const heartRow = document.getElementById('heartRow')!;
-  const heartBpm = document.getElementById('heartBpm')!;
-  const heartIcon = heartRow.querySelector<SVGElement>('.hud-heart__icon')!;
-  heartBpm.textContent = '120';
-  heartRow.dataset.zone = 'normal';
-  heartIcon.style.transform = '';
+  const heartRow = document.getElementById('heartRow');
+  const heartBpm = document.getElementById('heartBpm');
+  const heartIcon = heartRow?.querySelector<SVGElement>('.hud-heart__icon');
+  if (heartBpm) heartBpm.textContent = '120';
+  if (heartRow) heartRow.dataset.zone = 'normal';
+  if (heartIcon) heartIcon.style.transform = '';
   /** 最近两次被追的时间戳（世界时间） */
   const chaseStamps: number[] = [];
   let chaseMemory = false;
@@ -573,7 +600,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let heartPulseTimer = 0;
 
   function tickHeart(delta: number): void {
-    const chasingNow = !pocketAt(pockets, player) && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
+    const chasingNow = !godMode && !pocketAt(pockets, player) && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
     // 记录每一次「开始被追」
     if (chasingNow && !chaseMemory) {
       chaseStamps.push(worldAge);
@@ -606,12 +633,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     }
     if (adrenalineLeft > 0) adrenalineLeft = Math.max(0, adrenalineLeft - delta);
     const bpm = String(Math.round(heartRate));
-    if (heartBpm.textContent !== bpm) heartBpm.textContent = bpm;
+    if (heartBpm && heartBpm.textContent !== bpm) heartBpm.textContent = bpm;
     const zone = adrenalineLeft > 0 ? 'adrenaline' : heartRate >= 190 ? 'critical' : heartRate > 150 ? 'elevated' : 'normal';
-    if (heartRow.dataset.zone !== zone) heartRow.dataset.zone = zone;
+    if (heartRow && heartRow.dataset.zone !== zone) heartRow.dataset.zone = zone;
     const phase = Math.max(0, Math.min(1, 1 - heartPulseTimer / interval));
     const pulse = Math.max(0, 1 - Math.abs(phase - 0.12) / 0.12);
-    heartIcon.style.transform = `scale(${1 + 0.22 * pulse})`;
+    if (heartIcon) heartIcon.style.transform = `scale(${1 + 0.22 * pulse})`;
   }
 
   // ---- 成就信号 ----
@@ -628,19 +655,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     achievementClock = 0;
     for (const id of evaluateAchievements(signals satisfies AchievementSignals)) unlock(id);
   }
-  let sanityPercent = -1;
 
   const survivalStatus = document.getElementById('survivalStatus')!;
-  function refreshSanity(): void {
-    const percent = Math.ceil(sanity * 100);
-    if (percent === sanityPercent) return;
-    sanityPercent = percent;
-    if (sanityBar) {
-      sanityBar.style.width = `${percent}%`;
-      sanityBar.parentElement?.setAttribute('aria-valuenow', String(percent));
-    }
-  }
-  refreshSanity();
+  cleanups.push(() => { survivalStatus.hidden = true; });
   let entity: EntityState | undefined;
   canvas.dataset.encounter = 'protected';
   entityDebugText = `出生保护 · ${Math.ceil(diff.graceSeconds)}s`;
@@ -666,6 +683,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let renderer: WebGLRenderer | undefined;
   let glContext: WebGL2RenderingContext | undefined;
   const initialQuality = settings.quality;
+  cleanups.push(() => { if (bakedLibrary) disposeBakedLibrary(bakedLibrary); });
+  cleanups.push(() => { if (initializedWorld) initializedWorld.dispose(); else renderer?.dispose(); });
 
   async function loadMaterials(device: WebGLRenderer, selected: QualityLevel): Promise<BakedLibrary> {
     const size = Math.min(QUALITY_PRESETS[selected].textureSize, device.capabilities.maxTextureSize);
@@ -685,7 +704,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     return result;
   }
 
-  try {
+  {
     glContext = canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
@@ -722,26 +741,6 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     });
     initializedWorld.render(player, 0, 0, entity, 0);
     activeQuality = initialQuality;
-  } catch (error) {
-    // 清理过程中的任何异常都不能盖住原始错误：这里整段包一层，
-    // 保证 showError 一定会执行，玩家至少能看到失败原因。
-    try {
-      session.abort();
-      if (initializedWorld) initializedWorld.dispose();
-      else renderer?.dispose();
-      if (bakedLibrary) disposeBakedLibrary(bakedLibrary);
-      hudSession.grid = null;
-      hudSession.radioMessages = undefined; hudSession.mapInterference = undefined;
-      activeSeed = undefined; entityLogText = () => "暂无实体状态变化";
-      achievementCue = undefined;
-      heartCue = undefined;
-    } catch (cleanupError) {
-      console.warn('清理失败', cleanupError);
-    }
-    running = false;
-
-    showError('场景启动失败', error);
-    return;
   }
 
   const world = initializedWorld;
@@ -1011,8 +1010,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           const pocket = pocketAt(pockets, player);
           if (!pocket || pocket.id !== 'shelter') return false;
           setProp(def.id, 'open');
-          if (pocket.safe) { sanity = Math.min(1, sanity + .25); player.stamina = 1; player.exhausted = false; refreshSanity(); notify('短暂休息 · 理智恢复 25%，体力恢复', 'good'); }
-          else { sanity = Math.max(.01, sanity - .08); refreshSanity(); audio.cue('radio-static'); notify('这里有被翻动的痕迹。营地并不可靠，理智下降 8%。', 'warn'); }
+          if (pocket.safe) { sanity = Math.min(1, sanity + .25); player.stamina = 1; player.exhausted = false; notify('短暂休息 · 理智恢复 25%，体力恢复', 'good'); }
+          else { sanity = Math.max(.01, sanity - .08); audio.cue('radio-static'); notify('这里有被翻动的痕迹。营地并不可靠，理智下降 8%。', 'warn'); }
           writeCurrentSave(); return true;
         }
         const performed = operateFeature(def);
@@ -1195,7 +1194,6 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     } else if (stack?.id === 'almond_water' && hudSession.canUseWater()) {
       sanity = restoreSanity(sanity);
       zeroElapsed = 0;
-      refreshSanity();
       refreshStamina();
     } else if (stack?.id === 'chocolate') {
       player.stamina = Math.min(1, player.stamina + 0.20);
@@ -1216,16 +1214,6 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let restoredPosition = false;
   if (slot) {
     const snap = slot.snapshot;
-    // 恢复玩家位置（只在可达格上才用）
-    const gx = Math.floor(snap.player.x / CELL_SIZE_METERS);
-    const gy = Math.floor(snap.player.z / CELL_SIZE_METERS);
-    if (isWalkable(activeGrid, gx, gy) && (snap.player.x !== 0 || snap.player.z !== 0)) {
-      player.x = snap.player.x;
-      player.z = snap.player.z;
-      restoredPosition = true;
-      const restoredPocket = pocketAt(pockets, player);
-      if (restoredPocket) document.getElementById('hudLevel')!.textContent = restoredPocket.id === 'shelter' ? '幸存者营地' : '隐藏子层级 · 失落隔间';
-    }
     // 恢复背包与手电
     for (let i = 0; i < inventory.slots.length; i += 1) {
       const slotData = snap.inventory?.slots?.[i] ?? null;
@@ -1276,6 +1264,18 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       if (map.id !== 'level-1' || shutter === 0) revealExit(false);
     }
     world.setPropCells('mains', cells);
+    // 恢复玩家位置（只在可达格上才用）
+    const gx = Math.floor(snap.player.x / CELL_SIZE_METERS);
+    const gy = Math.floor(snap.player.z / CELL_SIZE_METERS);
+    const reachable = pocketAt(pockets, snap.player) || reachableCells(activeGrid, activeGrid.spawn.x, activeGrid.spawn.y).has(`${gx},${gy}`);
+    if (seed === snap.seed && reachable && isWalkable(activeGrid, gx, gy) && (snap.player.x !== 0 || snap.player.z !== 0)) {
+      player.x = snap.player.x;
+      player.z = snap.player.z;
+      restoredPosition = true;
+      const restoredPocket = pocketAt(pockets, player);
+      if (restoredPocket) document.getElementById('hudLevel')!.textContent = restoredPocket.id === 'shelter' ? '幸存者营地' : '隐藏子层级 · 失落隔间';
+    }
+
     for (const prop of level.props) {
       if (prop.kind !== 'locker' && prop.kind !== 'archive') continue;
       if (prop.feature && !['car', 'alarm-car', 'crate', 'camp'].includes(prop.feature)) continue;
@@ -1422,13 +1422,15 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }
   const input = createInput(canvas, {
     sensitivity: settings.sensitivity / 100,
-    enabled: () => currentScreen === 'none' && dying === 0,
+    enabled: () => currentScreen === 'none' && dying === 0 && !cleared,
   });
+  cleanups.push(() => input.dispose());
   resetGameInput = input.reset;
   updateGameSensitivity = input.setSensitivity;
   const amb = ensureAmbient();
 
   const audio = createAudio({ volume: settings.volume });
+  cleanups.push(() => audio.dispose(), () => stopLevelMusic(), () => amb.stopWind(), () => amb.setDucked(false));
   updateGameVolume = audio.setVolume;
   updateGameMix = () => { audio.setMix(settings.stepVolume ?? 1, settings.entityVolume ?? 1, settings.environmentVolume ?? 1); amb.setVolume(settings.volume * (settings.environmentVolume ?? 1)); };
   updateGameMix();
@@ -1684,6 +1686,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
   let last = performance.now();
   let raf = 0;
+  cleanups.push(() => { if (raf) cancelAnimationFrame(raf); raf = 0; });
   let sessionReady = false;
   const facing = spawnYaw(activeGrid);
   const savedYaw = restoredPosition ? slot?.snapshot.player.yaw ?? facing : facing;
@@ -1723,63 +1726,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
   function stop(save = true): void {
     if (sig.aborted) return;
-    if (save && dying === 0) writeCurrentSave();
-    // 1) 先断开这一局的所有 DOM 监听，避免下次进入时重复注册
-    session.abort();
-    // 2) 停掉动画帧与输入
-    if (raf) cancelAnimationFrame(raf);
-    raf = 0;
-    input.dispose();
-    // 3) 停掉 AudioContext 与采样（风声、脚步、低吼）
-    audio.dispose();
-    stopLevelMusic();
-    ambient?.stopWind();
-    ambient?.setDucked(false);
-    // 4) 释放渲染资源，画布交回菜单场景
-    if (bakedLibrary) disposeBakedLibrary(bakedLibrary);
-    world.dispose();
-    // 5) 清空交互与任务状态，下次进入重新建
-    registry.clear();
-    resetGameInput = null;
-    updateGameSensitivity = null;
-    updateGameVolume = null;
-    updateGameMix = null;
-    entityLogText = () => "暂无实体状态变化";
-    activeSeed = undefined;
-    hudSession.radioMessages = undefined; hudSession.mapInterference = undefined;
-    try { navigator.vibrate?.(0); } catch { /* unsupported */ }
-    applyGameQuality = null;
-    // 这两个回调闭包持有这一局的 activeHideSpot / toggleCrouchOrHide，
-    // 不清掉的话，从菜单改上帝模式会去操作一个已经结束的会话。
-    achievementCue = undefined;
-    heartCue = undefined;
-    refreshCrouchUi = undefined;
-    exitHidingForFlight = undefined;
-    // 升降输入也要归零：死亡时 HUD 隐藏，pointerup 不一定触发，
-    // 残留的 flyLift=1 会带进下一局让人一进关就自动上浮。
-    flyLift = 0;
-    applyGameShadows = null;
-    applyGameSharpness = null;
-    activeQuality = null;
-    exitCurrent = null;
-    pauseGameAudio = null;
-    running = false;
-    hudSession.grid = null;
-    hudSession.selectSlot = () => {};
-    hudSession.useSupply = () => null;
-    hudSession.canUseWater = () => false;
-    hudSession.discardSupply = () => false;
-    hudSession.visibleExit = () => undefined;
-    hudSession.getSanity = () => 1;
-    sanityOverlay.hide();
+    try { if (save && dying === 0 && sessionReady) writeCurrentSave(); }
+    catch (error) { logError('session-save', error); }
+    finally { release(); }
     survivalStatus.hidden = true;
-    canvas.style.filter = '';
-    if (soundDirection) soundDirection.style.display = 'none';
-    canvas.dataset.encounter = 'idle';
-    hudSession.getTorchCharge = () => 0;
-    document.getElementById('levelCard')?.classList.add('hidden');
-    document.getElementById('levelCard')?.classList.remove('show');
-    document.getElementById('saveTip')?.classList.remove('show');
   }
 
   function beginDeath(cause: DeathCause): void {
@@ -1809,7 +1759,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     document.querySelector<HTMLButtonElement>('[data-action="tape-retry"]')?.focus({ preventScroll: true });
   }
 
-  function contextLost(): void {
+  function contextLost(event: Event): void {
+    event.preventDefault();
     stop();
     showError('图形连接中断', new Error('WebGL 2 已断开，请重新加载以恢复画面。'));
   }
@@ -1978,7 +1929,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           if (exitDelay <= 0) {
             finishLevel();
             if (sig.aborted) return;
-          }
+          } else { raf = requestAnimationFrame(loop); return; }
         }
         if (dying > 0) {
           dying += dt;
@@ -2086,7 +2037,6 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           sanity = 1;
           zeroElapsed = 0;
         }
-        refreshSanity();
         const sanityLost = sanity === 0;
         zeroElapsed = sanityLost ? zeroElapsed + delta : 0;
 
@@ -2367,7 +2317,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       }
       raf = requestAnimationFrame(loop);
     } catch (error) {
-      stop();
+      logError('game-loop', error);
+      stop(false);
       showError('运行中断', error);
     }
   }
@@ -2383,12 +2334,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   };
   canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
   window.addEventListener('pointerdown', wakeAudio, { signal: sig });
-  // 预热阶段：场景与角色已经在内存里，这里给玩家一个明确的 6 秒加载窗口，
-  // 避免「秒进」的突兀感，也让首帧的烘焙/上传有时间完成。
+  // 材质和场景已完成，给加载界面一次绘制机会后直接进入。
   await warmUpScene(sig);
   if (sig.aborted) return;
   if (!running) return;
   sessionReady = true;
+  if (slot && seed !== slot.snapshot.seed && !writeCurrentSave()) notify('新地图种子尚未保存，请检查存储空间', 'warn');
   showScreen('none');
   resize();
   last = performance.now();
@@ -2858,8 +2809,8 @@ function closeOverlay(): void {
       if (running && applyGameQuality && settings.quality !== activeQuality) {
         const switchQuality = applyGameQuality;
         showScreen('loading');
-        void switchQuality(settings.quality).finally(() => {
-          if (currentScreen === 'loading' && running) showScreen('none');
+        void switchQuality(settings.quality).catch(error => { logError('quality-switch', error); notify('画质切换失败', 'warn'); }).finally(() => {
+          if (currentScreen === 'loading' && running && applyGameQuality === switchQuality) showScreen('none');
         });
       } else {
         showScreen(running ? 'none' : 'menu');
@@ -3029,8 +2980,7 @@ function openSaveForm(editId: string | null): void {
   const note = document.getElementById('saveNote') as HTMLInputElement | null;
   if (note) note.value = slot?.note ?? '';
 
-  // 种子输入框在新版面板里可能不存在；缺了就跳过，
-  // 否则 null.value 会抛错，把 showScreen('saveForm') 一起中断，表单打不开。
+  // 地图种子控件与存档绑定，编辑现有档案时禁止更改。
   const seedInput = document.getElementById('saveSeed') as HTMLInputElement | null;
   if (seedInput) {
     seedInput.value = String(slot?.snapshot.seed ?? randomSeed());
@@ -3110,7 +3060,7 @@ function ensureMusic(): MusicPlayer {
   if (!music) {
     // menu-long.ogg 是 21.8 分钟的连续版本（内部接缝逐个交叉淡化、首尾也做过淡化），
     // 用原生 loop 单实例即可无缝，循环间隔约 22 分钟，几乎不会被听到。
-    music = createMusic('music/menu-long.ogg', settings.musicVolume, 0, true);
+    music = createMusic('music/menu-long.ogg', settings.musicVolume * settings.volume, 0, true);
   }
   return music;
 }
@@ -3128,10 +3078,10 @@ function playLevelZeroMusic(): void {
   music?.setActive(false);
   music?.halt();
   if (!levelMusic) {
-    levelMusic = createMusic('music/level0-loop.ogg', settings.musicVolume, 0, true);
+    levelMusic = createMusic('music/level0-loop.ogg', settings.musicVolume * settings.volume, 0, true);
   }
   levelMusic.setActive(true);
-  levelMusic.setVolume(settings.musicVolume);
+  levelMusic.setVolume(settings.musicVolume * settings.volume);
   levelMusic.play();
 }
 
@@ -3212,6 +3162,7 @@ function bindSaveScreens(): void {
   });
 
   document.getElementById('btnSaveFormOk')?.addEventListener('click', () => {
+    if (running || currentScreen !== 'saveForm') return;
     const name = (document.getElementById('saveName') as HTMLInputElement | null)?.value ?? '';
     const note = (document.getElementById('saveNote') as HTMLInputElement | null)?.value ?? '';
     const hint = document.getElementById('saveFormHint');
@@ -3239,7 +3190,7 @@ function bindSaveScreens(): void {
       return;
     }
 
-    // 种子输入框可能不存在，缺了就用随机种子
+    // 旧 HTML 缺失时保留随机种子兜底；正常版必须包含输入框（CI 校验）。
     const seedField = document.getElementById('saveSeed') as HTMLInputElement | null;
     const seed = parseSeed(seedField ? seedField.value : String(randomSeed()));
     if (seed === undefined) { if (hint) hint.textContent = '请输入 0–4294967295 之间的整数种子'; return; }
@@ -3457,8 +3408,6 @@ function bindSettings(): void {
   const musicInput = document.getElementById('musicVolume') as HTMLInputElement | null;
   const directionToggle = document.getElementById('soundDirectionToggle') as HTMLInputElement | null;
 
-  syncSettingsUi();
-
   for (const key of ['stepVolume', 'entityVolume', 'environmentVolume'] as const) {
     // 这三个输入框在 HTML 里可能不存在（不同版本的面板会增减控件）。
     // 之前直接 input.addEventListener，元素缺失时抛 TypeError，把后面所有
@@ -3484,6 +3433,8 @@ function bindSettings(): void {
     });
     if (name === 'dev') refreshDebugReadout();
   });
+
+  syncSettingsUi();
 
   // 画质
   document.getElementById('shadowGroup')?.addEventListener('click', (event) => {
@@ -3539,6 +3490,8 @@ function bindSettings(): void {
   volumeInput?.addEventListener('input', () => {
     settings.volume = (Number(volumeInput.value) || 0) / 100;
     updateGameVolume?.(settings.volume);
+    music?.setVolume(settings.musicVolume * settings.volume);
+    levelMusic?.setVolume(settings.musicVolume * settings.volume);
     sfx?.setVolume(settings.volume);
     ambient?.setVolume(settings.volume * (settings.environmentVolume ?? 1));
     syncSettingsUi();
@@ -3547,8 +3500,8 @@ function bindSettings(): void {
 
   musicInput?.addEventListener('input', () => {
     settings.musicVolume = (Number(musicInput.value) || 0) / 100;
-    music?.setVolume(settings.musicVolume);
-    levelMusic?.setVolume(settings.musicVolume);
+    music?.setVolume(settings.musicVolume * settings.volume);
+    levelMusic?.setVolume(settings.musicVolume * settings.volume);
     syncSettingsUi();
     markSettingsChanged();
   });
@@ -3731,8 +3684,8 @@ function bindSettings(): void {
     updateGameVolume?.(settings.volume);
     sfx?.setVolume(settings.volume);
     ambient?.setVolume(settings.volume * (settings.environmentVolume ?? 1));
-    music?.setVolume(settings.musicVolume);
-    levelMusic?.setVolume(settings.musicVolume);
+    music?.setVolume(settings.musicVolume * settings.volume);
+    levelMusic?.setVolume(settings.musicVolume * settings.volume);
     syncSettingsUi();
     applyDebugUi();
     persistSettings();
@@ -3840,11 +3793,14 @@ function bootstrap(): void {
 installGlobalErrorHook();
 
 try {
-  bootstrap();
-  bindMenu();
-  bindSettings();
-  startMenuScene();
-  bindUiSounds();
+  const initSteps: Array<[string, () => void]> = [
+    ['地图预览', bootstrap], ['主菜单', bindMenu], ['设置', bindSettings],
+    ['档案', bindSaveScreens], ['布局', bindLayoutEditorControls], ['HUD', bindHudControls],
+    ['任务展开', bindQuestDisclosure], ['菜单背景', startMenuScene], ['界面音效', bindUiSounds],
+  ];
+  for (const [name, init] of initSteps) {
+    try { init(); } catch (error) { logError(`初始化-${name}`, error); }
+  }
 
   // 冷启动首帧尺寸可能不准：校正菜单画布
   [0, 80, 300, 800].forEach((delay) => {
@@ -3857,10 +3813,6 @@ try {
     const c = document.getElementById('menuCanvas') as HTMLCanvasElement | null;
     if (c) menuScene?.resize(c.clientWidth || window.innerWidth, c.clientHeight || window.innerHeight);
   });
-  bindSaveScreens();
-  bindLayoutEditorControls();
-  bindHudControls();
-  bindQuestDisclosure();
   new ResizeObserver(() => {
     if (currentScreen === 'none') applyGameLayout();
   }).observe(hud);
@@ -3886,11 +3838,15 @@ async function playStartupThenMenu(): Promise<void> {
   const layer = document.getElementById('startup');
   const video = document.getElementById('startupVideo') as HTMLVideoElement | null;
   let done = false;
+  let watchdog = 0;
   const finish = (): void => {
     if (done) return;
     done = true;
     window.clearTimeout(watchdog);
     layer?.removeEventListener('pointerdown', finish);
+    video?.removeEventListener('ended', finish);
+    video?.removeEventListener('error', finish);
+    video?.pause();
     if (layer) {
       layer.classList.add('is-out');
       window.setTimeout(() => {
@@ -3899,18 +3855,15 @@ async function playStartupThenMenu(): Promise<void> {
         layer.remove();
       }, 460);
     }
-    playMenuMusic();
+    if (!running) { try { playMenuMusic(); } catch (error) { logError('startup-music', error); } }
   };
-  if (!layer || !video) {
-    playMenuMusic();
-    return;
-  }
+  if (!layer || !video) { finish(); return; }
   // 兜底：视频加载失败、解码不了、或者被策略挂起时，最多等 4 秒就放行。
   // 没有这个看门狗，覆盖层会一直盖在界面上，用户点不动任何东西。
-  const watchdog = window.setTimeout(finish, 4000);
+  watchdog = window.setTimeout(finish, 4000);
   // 点任意位置也能跳过
   layer.addEventListener('pointerdown', finish, { once: true });
   video.addEventListener('ended', finish, { once: true });
   video.addEventListener('error', finish, { once: true });
-  void video.play().catch(finish);
+  try { void video.play().catch(finish); } catch { finish(); }
 }

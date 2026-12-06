@@ -50,17 +50,16 @@ function now(): number {
   return Date.now();
 }
 
-function readAll(): SaveSlot[] {
+/** null means storage is unreadable; do not overwrite it with a new empty list. */
+function readRaw(): unknown[] | null {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidSlot);
-  } catch {
-    return [];
-  }
+    if (raw === null) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
 }
+function readAll(): SaveSlot[] { return (readRaw() ?? []).filter(isValidSlot); }
 
 /** 结构校验：拦掉被截断或字段缺失的存档，避免整份数据崩掉 */
 function isValidSlot(value: unknown): value is SaveSlot {
@@ -80,7 +79,7 @@ function isValidSlot(value: unknown): value is SaveSlot {
   return true;
 }
 
-function writeAll(slots: SaveSlot[]): boolean {
+function writeAll(slots: unknown[]): boolean {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(slots));
     return true;
@@ -111,7 +110,9 @@ export function createSave(input: {
   levelId: string;
   snapshot: SaveSnapshot;
 }): SaveSlot | null {
-  const slots = readAll();
+  if (input.seed !== input.snapshot.seed || input.levelId !== input.snapshot.levelId) return null;
+  const slots = readRaw();
+  if (!slots) return null;
   const slot: SaveSlot = {
     id: `save-${now()}-${Math.floor(Math.random() * 1000)}`,
     name: input.name.trim() || '未命名档案',
@@ -134,11 +135,13 @@ export function updateSave(
   id: string,
   patch: Partial<Pick<SaveSlot, 'name' | 'note' | 'playTime' | 'snapshot'>>,
 ): boolean {
-  const slots = readAll();
-  const index = slots.findIndex((slot) => slot.id === id);
+  const slots = readRaw();
+  if (!slots) return false;
+  const index = slots.findIndex((slot) => isValidSlot(slot) && slot.id === id);
   if (index < 0) return false;
 
-  const current = slots[index]!;
+  const current = slots[index];
+  if (!isValidSlot(current)) return false;
   const next = { ...current, ...patch, updatedAt: now() };
   if (!isValidSlot(next)) return false;
   slots[index] = next;
@@ -146,8 +149,9 @@ export function updateSave(
 }
 
 export function deleteSave(id: string): boolean {
-  const all = readAll();
-  const slots = all.filter((slot) => slot.id !== id);
+  const all = readRaw();
+  if (!all) return false;
+  const slots = all.filter((slot) => !isValidSlot(slot) || slot.id !== id);
   if (all.length === slots.length || !writeAll(slots)) return false;
   if (getActiveSaveId() === id) setActiveSave(null);
   return true;

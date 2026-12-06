@@ -396,14 +396,14 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         limiter.release.value = 0.12;
         master.connect(limiter).connect(context.destination);
         normalMix = context.createGain();
-        normalMix.gain.value = environmentVolume;
+        normalMix.gain.value = environmentVolume * (sanityLost ? .16 : 1);
         normalMix.connect(master);
         footstepMix = context.createGain();
         footstepMix.gain.value = stepVolume * (sanityLost ? 0.65 : 1);
         footstepMix.connect(master);
         footsteps = createFootsteps(context, footstepMix, noise);
         dangerMix = context.createGain();
-        dangerMix.gain.value = entityVolume;
+        dangerMix.gain.value = entityVolume * (sanityLost ? .16 : 1);
         dangerMix.connect(master);
         events = createEventAudio(context, master, dangerMix);
         danger = createDangerAudio(context, dangerMix, noise);
@@ -422,7 +422,8 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     },
 
     setMix(steps, entities, environment) {
-      stepVolume = steps; entityVolume = entities; environmentVolume = environment;
+      const unit = (n: number): number => Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 1;
+      stepVolume = unit(steps); entityVolume = unit(entities); environmentVolume = unit(environment);
       if (!ctx) return;
       footstepMix?.gain.setTargetAtTime(stepVolume * (sanityLost ? .65 : 1), ctx.currentTime, .035);
       dangerMix?.gain.setTargetAtTime(entityVolume * (sanityLost ? .16 : 1), ctx.currentTime, .035);

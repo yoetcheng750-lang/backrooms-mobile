@@ -110,6 +110,10 @@
         <input id="saveNote" type="text" maxlength="40" placeholder="寻找出口，记录这个异常空间" />
       </label>
       <div class="field">
+        <label for="saveSeed">地图种子（可复现地图）</label>
+        <div class="ui-inline"><input id="saveSeed" type="text" inputmode="numeric" maxlength="10" aria-label="地图种子"/><button type="button" class="ui-btn" id="btnRandomSeed">随机</button></div>
+      </div>
+      <div class="field">
         <span>选择地图</span>
         <div id="formLevels" class="level-cards"></div>
       </div>
@@ -188,6 +192,7 @@
               </div>
               <label class="ui-row">动态模糊 <select id="motionBlur"><option value="0">关闭</option><option value="0.35">低</option><option value="0.75">高</option></select></label>
             </div>
+            <div class="ui-row"><span class="ui-row__label">动态分辨率</span><label class="ui-check"><input id="adaptiveResolution" type="checkbox" checked/><span>自动稳定帧率</span></label></div>
             <p class="ui-row__note">轻量 FXAA 常驻；默认柔和档只做很轻的边缘柔化，不影响 HUD 字体和按钮。</p>
             <p class="ui-row__note">自动随画质预设。高画质使用本地 2K 墙面与地毯。</p>
           </div>
@@ -205,10 +210,25 @@
               <span class="ui-row__value" id="musicVolumeValue">100%</span>
             </div>
             <div class="ui-row">
+              <label class="ui-row__label" for="stepVolume">脚步音量</label>
+              <input id="stepVolume" class="ui-range" type="range" min="0" max="100" step="5" value="100" />
+              <span class="ui-row__value" id="stepVolumeValue">100%</span>
+            </div>
+            <div class="ui-row">
+              <label class="ui-row__label" for="entityVolume">实体音量</label>
+              <input id="entityVolume" class="ui-range" type="range" min="0" max="100" step="5" value="100" />
+              <span class="ui-row__value" id="entityVolumeValue">100%</span>
+            </div>
+            <div class="ui-row">
+              <label class="ui-row__label" for="environmentVolume">环境音量</label>
+              <input id="environmentVolume" class="ui-range" type="range" min="0" max="100" step="5" value="100" />
+              <span class="ui-row__value" id="environmentVolumeValue">100%</span>
+            </div>
+            <div class="ui-row">
               <span class="ui-row__label">声音方向提示</span>
               <label class="ui-check"><input id="soundDirectionToggle" type="checkbox" /><span>屏幕边缘显示实体方向</span></label>
             </div>
-            <p class="ui-row__note">环境底噪、通风声、荧光灯电气嗡鸣与实体追逐声均跟随主音量。方向提示默认关闭。</p>
+            <p class="ui-row__note">主音量控制游戏、界面及音乐的总音量；其他滑块分别调节对应通道。方向提示默认关闭。</p>
           </div>
 
           <!-- 操作 -->
@@ -222,6 +242,7 @@
               <span class="ui-row__label">按键布局</span>
               <button type="button" class="ui-btn" id="btnLayoutEdit">编辑布局</button>
             </div>
+            <div class="ui-row"><span class="ui-row__label">震动反馈</span><label class="ui-check"><input id="vibration" type="checkbox" checked/><span>心跳与伤害反馈</span></label></div>
             <p class="ui-row__note">进入游戏后打开设置，可在此拖动调整所有按键位置与大小。</p>
           </div>
 
@@ -397,6 +418,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM13 4v5h5"/></svg>
           <span>档案</span>
         </button>
+        <button type="button" data-panel="radio" aria-label="无线电">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h2v5h10v14H5V8h2zm0 7v10h10V10zm2 2h6v2H9zm0 4h6v2H9z"/></svg>
+          <span>无线电</span>
+        </button>
       </div>
       <button type="button" id="btnHudTools" aria-label="更多功能" aria-controls="hudTools" aria-expanded="false">更多</button>
       <button type="button" id="btnSettings" aria-label="设置">
@@ -518,6 +543,7 @@
       <div class="death-screen__rule" aria-hidden="true"></div>
       <p class="death-screen__end" id="deathEnd" lang="en">End of M.E.G. Tape</p>
       <p class="death-screen__cause" id="deathReason"></p>
+      <p id="deathAdvice" class="death-advice"></p>
       <div class="death-screen__actions">
         <button type="button" data-action="tape-retry">重活一次</button>
         <button type="button" data-action="tape-menu">返回主菜单</button>

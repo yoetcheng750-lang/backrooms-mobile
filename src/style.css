@@ -1333,16 +1333,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .hud-heart[data-zone="danger"] b { color: #ff9b8a; }
 
-/* 危险区让心形跟着心跳脉动 */
-.hud-heart[data-zone="danger"] .hud-heart__icon {
-  animation: heart-beat .5s ease-in-out infinite;
-}
 
-@keyframes heart-beat {
-  0%, 100% { transform: scale(1); }
-  18%      { transform: scale(1.32); }
-  36%      { transform: scale(1); }
-}
 
 .hud-statrow {
   display: flex; align-items: center; gap: 7px;
@@ -1749,8 +1740,8 @@ input[type="range"]::-webkit-slider-thumb {
 #hud:not([data-mode="full"]) .hud-tools:not(.open),
 #hud:not([data-mode="full"]) .hud-quest,
 #hud:not([data-mode="full"]) .hud-hotbar,
-#hud:not([data-mode="compact"]) .hud-quest--mini,
-#hud[data-mode="immersive"] .hud-info { display: none; }
+#hud:not([data-mode="compact"]) .hud-quest--mini { display: none; }
+#hud[data-mode="immersive"] .hud-status > :not(#heartRow) { display: none; }
 #hud:not([data-mode="full"]) .hud-tools {
   position: absolute; top: 52px; right: 0;
   padding: 5px; border: 1px solid var(--line);
@@ -2008,3 +1999,17 @@ input[type="range"]::-webkit-slider-thumb {
 #hud button, #questPanel, .hud-panel { border-color: #b6a98b38; }
 #questPanel, .hud-panel { background-color: #24241dc4; backdrop-filter: blur(4px); }
 #motionBlur { color: #e4dfcf; background: #29261f; border: 1px solid #68614d; }
+
+/* UI integration: retain BPM in all modes; keep full HUD usable in narrow viewports. */
+#hud[data-mode="immersive"] .hud-heart { margin-top: 0; }
+@media (max-width: 620px) {
+  #hud[data-mode="full"] #btnHudTools { display: flex; }
+  #hud[data-mode="full"] .hud-tools:not(.open) { display: none; }
+  #hud[data-mode="full"] .hud-tools { position: absolute; top: 52px; right: 0; flex-wrap: wrap; width: max-content; max-width: 85vw; padding: 5px; background: rgba(12,13,10,.94); }
+}
+@media (prefers-reduced-motion: reduce) { .hud-heart__icon { transform: none !important; } }
+.death-advice { color: #ffe3c5; font-size: clamp(10px,2.4vmin,14px); text-align: center; margin: .4em 0; }
+#saveSeed { flex: 1; min-width: 0; }
+
+.death-screen__cause { margin-bottom: 8px; }
+.death-advice { margin: 0 0 18px; max-width: 90%; }

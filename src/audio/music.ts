@@ -68,6 +68,9 @@ export function createMusic(
   let watchTimer = 0;
   let armed = false;
   let active = true;
+  let wanted = false;
+  let generation = 0;
+  let crossTimer = 0;
   /** 正在交接时不要再启动第二次 */
   let crossing = false;
 
@@ -87,6 +90,7 @@ export function createMusic(
     // 真发生了就从起点重来，至少不会静音。
     for (const audio of players) {
       audio.addEventListener('ended', () => {
+        if (!active || !wanted || audio !== players[current]) return;
         seekToStart(audio);
         void audio.play().catch(() => {});
       });
@@ -119,7 +123,7 @@ export function createMusic(
 
   /** 主实例播到剩余 CROSSFADE_SECONDS 秒时，交接给另一个实例 */
   function startCrossfade(): void {
-    if (crossing || !active) return;
+    if (crossing || !active || !wanted) return;
     // 单实例（seamlessLoop 模式）时 (current+1) % 1 === current，
     // from 和 next 会是同一个元素，等于把正在放的歌重置回开头。
     // watch() 虽然不会在单实例下启动，这里仍然守一道。
@@ -136,17 +140,21 @@ export function createMusic(
       /* 未就绪就从头开始 */
     }
     next.volume = 0;
+    const token = generation;
     void next.play().then(() => {
+      if (token !== generation || !wanted || !active) return;
       // 交接期间由 fadeTo 同时压低旧实例、抬高新实例
       fadeTo(target, CROSSFADE_SECONDS * 1000, nextIndex);
       current = nextIndex;
-      window.setTimeout(() => {
+      crossTimer = window.setTimeout(() => {
+        crossTimer = 0;
+        if (token !== generation) return;
         from.pause();
         from.volume = 0;
         crossing = false;
       }, CROSSFADE_SECONDS * 1000 + 80);
     }).catch(() => {
-      crossing = false;
+      if (token === generation) crossing = false;
     });
   }
 
@@ -178,18 +186,19 @@ export function createMusic(
   }
 
   function armGesture(): void {
-    if (armed) return;
+    if (armed || !active || !wanted) return;
     armed = true;
     const resume = (): void => {
       window.removeEventListener('pointerdown', resume, true);
       pendingResume = undefined;
       armed = false;
       // 进游戏之后不再因为点击把音乐捞回来
-      if (!active) return;
+      if (!active || !wanted) return;
+      const token = generation;
       const audio = players[current]!;
       if (audio.paused) {
         seekToStart(audio);
-        void audio.play().then(() => fadeTo(target)).catch(() => {});
+        void audio.play().then(() => { if (token === generation && wanted && active) { fadeTo(target); watch(); } }).catch(() => {});
       }
     };
     pendingResume = resume;
@@ -201,20 +210,25 @@ export function createMusic(
       return players.some((audio) => !audio.paused);
     },
     play() {
-      if (!active) return;
+      if (!active || (wanted && players.some(audio => !audio.paused))) return;
+      wanted = true;
+      const token = ++generation;
       if (pauseTimer) window.clearTimeout(pauseTimer);
       pauseTimer = 0;
       const audio = players[current]!;
       seekToStart(audio);
       void audio.play().then(() => {
+        if (token !== generation || !wanted || !active) return;
         fadeTo(target);
         watch();
       }).catch(() => {
         // 被自动播放策略挡住，等下一次点击
-        armGesture();
+        if (token === generation && wanted && active) armGesture();
       });
     },
     pause() {
+      wanted = false; generation++; disarmGesture();
+      if (crossTimer) window.clearTimeout(crossTimer); crossTimer = 0; crossing = false;
       if (pauseTimer) window.clearTimeout(pauseTimer);
       fadeTo(0, 700);
       pauseTimer = window.setTimeout(() => {
@@ -225,6 +239,8 @@ export function createMusic(
       }, 760);
     },
     halt() {
+      wanted = false; generation++; disarmGesture();
+      if (crossTimer) window.clearTimeout(crossTimer); crossTimer = 0; crossing = false;
       disarmGesture();
       if (fadeTimer) window.clearInterval(fadeTimer);
       if (pauseTimer) window.clearTimeout(pauseTimer);
@@ -241,6 +257,8 @@ export function createMusic(
     setActive(next: boolean) {
       active = next;
       if (!next) {
+        wanted = false; generation++;
+        if (crossTimer) window.clearTimeout(crossTimer); crossTimer = 0; crossing = false;
         disarmGesture();
         if (fadeTimer) window.clearInterval(fadeTimer);
         if (watchTimer) window.clearInterval(watchTimer);
@@ -255,9 +273,11 @@ export function createMusic(
     },
     setVolume(volume: number) {
       target = Math.max(0, Math.min(1, volume));
-      if (players[current] && !players[current]!.paused) fadeTo(target, 300);
+      if (wanted && active && players[current] && !players[current]!.paused) fadeTo(target, 300);
     },
     dispose() {
+      wanted = false; generation++; disarmGesture();
+      if (crossTimer) window.clearTimeout(crossTimer); crossTimer = 0; crossing = false;
       disarmGesture();
       if (fadeTimer) window.clearInterval(fadeTimer);
       if (pauseTimer) window.clearTimeout(pauseTimer);

@@ -105,6 +105,25 @@ describe('存档系统', () => {
     expect(deleteSave('不存在')).toBe(false);
   });
 
+  it('拒绝覆盖损坏的原始存档数据', () => {
+    const raw = '{bad json';
+    localStorage.setItem('backrooms.saves.v1', raw);
+    expect(createSave({ name: 'A', note: '', seed: 1, levelId: 'level-0', snapshot: snapshot(1) })).toBeNull();
+    expect(localStorage.getItem('backrooms.saves.v1')).toBe(raw);
+  });
+  it('保留同一存档列表中不能识别的旧记录', () => {
+    const legacy = { id: 'legacy', unknown: 'preserve' };
+    localStorage.setItem('backrooms.saves.v1', JSON.stringify([legacy]));
+    const slot = createSave({ name: 'A', note: '', seed: 1, levelId: 'level-0', snapshot: snapshot(1) })!;
+    expect(updateSave(slot.id, { note: 'changed' })).toBe(true);
+    expect(deleteSave(slot.id)).toBe(true);
+    expect(JSON.parse(localStorage.getItem('backrooms.saves.v1')!)).toEqual([legacy]);
+  });
+  it('拒绝种子或层级与快照不一致的新档案', () => {
+    expect(createSave({ name: 'A', note: '', seed: 2, levelId: 'level-0', snapshot: snapshot(1) })).toBeNull();
+    expect(createSave({ name: 'B', note: '', seed: 1, levelId: 'level-1', snapshot: snapshot(1) })).toBeNull();
+  });
+
   it('游玩时长格式化', () => {
     expect(formatPlayTime(0)).toBe('00:00');
     expect(formatPlayTime(65)).toBe('01:05');
