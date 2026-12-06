@@ -11,13 +11,22 @@ export const LAYOUT_KEY = 'backrooms.layout.v2';
 export const DRAGGABLE = ['stick', 'interact', 'actions', 'hotbar', 'run'] as const;
 export type DraggableKey = (typeof DRAGGABLE)[number];
 
+/**
+ * 默认键位（按 YOET 提供的实机截图测量，1920×879）：
+ *   摇杆 12.5% / 84.8%，奔跑 45.1% / 47.8%，
+ *   交互 82.9% / 73.9%，手电与蹲下 94% / 45.5% ~ 59.2%，
+ *   快捷栏 51.6% / 89.3%（底部居中）
+ */
 export const DEFAULT_LAYOUT: Readonly<Record<DraggableKey, Readonly<ButtonLayout>>> = {
-  stick: { x: 0.15, y: 0.76, scale: 1 },
-  interact: { x: 0.88, y: 0.58, scale: 1 },
-  actions: { x: 0.93, y: 0.71, scale: 1 },
-  hotbar: { x: 0.5, y: 0.92, scale: 1 },
-  run: { x: 0.28, y: 0.72, scale: 1 },
+  stick: { x: 0.125, y: 0.848, scale: 1 },
+  run: { x: 0.451, y: 0.478, scale: 1 },
+  interact: { x: 0.829, y: 0.739, scale: 1 },
+  actions: { x: 0.94, y: 0.52, scale: 1 },
+  hotbar: { x: 0.516, y: 0.893, scale: 1 },
 };
+
+/** 默认键位改版号：老存档里的布局版本对不上就整体重置成新默认 */
+export const LAYOUT_VERSION = 3;
 
 export const MIN_SCALE = 0.75;
 export const MAX_SCALE = 1.5;
@@ -54,7 +63,13 @@ export function normalizeLayout(raw?: unknown): LayoutMap {
 export function loadLayout(): LayoutMap {
   try {
     localStorage.removeItem('backrooms.layout.v1');
-    return normalizeLayout(JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? 'null'));
+    const stored = localStorage.getItem(LAYOUT_KEY);
+    if (!stored) return normalizeLayout();
+    const parsed = JSON.parse(stored) as { version?: number; layout?: unknown } | null;
+    // 旧格式（没有 version 字段）或者版本号落后 —— 都按新默认重来，
+    // 否则玩家看到的还是上一套按错的键位。
+    if (!parsed || parsed.version !== LAYOUT_VERSION) return normalizeLayout();
+    return normalizeLayout(parsed.layout);
   } catch {
     return normalizeLayout();
   }
@@ -62,7 +77,10 @@ export function loadLayout(): LayoutMap {
 
 export function saveLayout(layout: LayoutMap): boolean {
   try {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify(normalizeLayout(layout)));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({
+      version: LAYOUT_VERSION,
+      layout: normalizeLayout(layout),
+    }));
     return true;
   } catch {
     return false;
