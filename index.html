@@ -231,11 +231,7 @@
               <p class="ui-row__note" id="diffNote">原始参数</p>
             </div>
             <p class="ui-row__note">难度在下一局生效。低档保护更久、追得更慢；高档反过来。</p>
-            <div class="ui-row">
-              <span class="ui-row__label">存档</span>
-              <button type="button" class="ui-btn" id="btnToMenu">回到主菜单</button>
-            </div>
-            <p class="ui-row__note">回到主菜单会立即停止当前游戏并保存进度。</p>
+            <p class="ui-row__note">退出游戏的按钮在设置面板最右下角。</p>
           </div>
 
           <!-- 开发者 -->
@@ -283,6 +279,7 @@
           <span id="settingsSaveState"></span>
           <span class="spacer"></span>
           <button type="button" class="ui-btn" id="btnSettingsReset">恢复默认</button>
+          <button type="button" class="ui-btn ui-btn--danger" id="btnToMenu">退回主菜单</button>
           <button type="button" class="ui-btn ui-btn--primary" id="btnCloseSettings2">完成</button>
         </footer>
       </section>
@@ -426,9 +423,6 @@
       <button type="button" id="btnFlyUp" class="hidden" aria-label="上升">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l7 8h-4v8h-6v-8H5z"/></svg>
         <span>上升</span>
-      </button>
-      <button type="button" class="hud-to-menu" id="btnHudToMenu" aria-label="返回主菜单">
-        <span>主菜单</span>
       </button>
     </div>
 

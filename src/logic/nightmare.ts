@@ -21,10 +21,14 @@ interface NightmareObserver extends WorldPosition {
   readonly eyeY: number;
 }
 
-export function nightmareEnabled(level: string, _difficulty: DifficultyId): boolean {
-  // 之前要求「不是最低难度」才出现，低难度下整关完全没有梦魇 ——
-  // 玩家看到的就是「以前有，现在没了」。Level 2 一律启用。
-  return level === 'level-2';
+/**
+ * 梦魇（笑魇）的出现条件：
+ *   简单档 —— 不出现
+ *   中等 / 困难 —— Level 2 出现
+ * 其它关卡一律不出现。
+ */
+export function nightmareEnabled(level: string, difficulty: DifficultyId): boolean {
+  return level === 'level-2' && difficulty !== 'calm';
 }
 
 function facing(observer: NightmareObserver, point: WorldPosition): number {

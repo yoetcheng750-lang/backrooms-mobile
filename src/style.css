@@ -100,6 +100,13 @@ html, body {
   font-weight: 600;
 }
 
+.run-summary__note {
+  font-size: 11.5px;
+  color: rgba(243, 234, 216, .48);
+  text-align: right;
+  margin-top: -2px;
+}
+
 .run-summary__grade {
   font-size: 15px;
   letter-spacing: .12em;
@@ -1197,12 +1204,6 @@ input[type="range"]::-webkit-slider-thumb {
   color: #bfe9ff;
 }
 .hud-actions button.on { border-color: var(--gold); color: #fff2cc; }
-.hud-actions .hud-to-menu {
-  flex-basis: var(--menu-button-height);
-  width: var(--menu-button-width);
-  border-radius: 999px;
-}
-.hud-actions .hud-to-menu span { font-size: 10px; letter-spacing: 0; white-space: nowrap; }
 
 /* 底部物品栏 */
 .hud-hotbar {

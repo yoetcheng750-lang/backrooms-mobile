@@ -418,8 +418,11 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   //   Level 0 —— 只有一个细菌
   //   Level 1 —— 细菌 + 狗
   //   Level 2 —— 细菌 + 梦魇（梦魇是独立遭遇，不占第二个 encounter 槽）
+  // 简单档只有细菌，不刷狗；中等以上按层分配
+  const calmRun = runDifficultyId === 'calm';
+  const primaryKind = map.id === 'level-1' && !calmRun ? 'hound' : 'bacteria';
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
-    map.id === 'level-1' ? 'hound' : 'bacteria', tuning);
+    primaryKind, tuning);
   const secondEncounter = map.id === 'level-1'
     ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'bacteria', tuning)
     : undefined;
@@ -1098,6 +1101,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     if (seconds > 1800) penalty += 1;
     const grade = penalty === 0 ? 'S' : penalty <= 2 ? 'A' : penalty <= 5 ? 'B' : 'C';
 
+    // 读档继续时，任务可能已经推进过大半（电池早就装好了），
+    // 玩家这局只顾着跑路，结算会出现「拾取 0 件 / 开启容器 0 个」。
+    // 光看数字容易被当成统计坏了，所以补一句解释。
+    const idleRun = runStats.itemsFound === 0 && runStats.propsOpened === 0;
     const rows: Array<[string, string]> = [
       ['用时', timeText],
       ['死亡', runStats.deathCount === 0 ? '一次都没有' : `${runStats.deathCount} 次`],
@@ -1107,7 +1114,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     ];
     box.innerHTML = rows
       .map(([k, v]) => `<div class="run-summary__row"><span>${k}</span><b>${v}</b></div>`)
-      .join('') + `<div class="run-summary__grade">评级 ${grade}</div>`;
+      .join('')
+      + (idleRun ? '<div class="run-summary__note">本局接着存档推进，未开启新容器</div>' : '')
+      + `<div class="run-summary__grade">评级 ${grade}</div>`;
     box.classList.remove('hidden');
   }
 
@@ -3265,20 +3274,7 @@ try {
     if (currentScreen === 'none') applyGameLayout();
   }).observe(hud);
   applyHudMode(hudMode);
-  const menuButton = document.getElementById('btnHudToMenu');
-  const requestMenu = (): void => {
-    if (running && currentScreen === 'none') askConfirm('返回主菜单？', quitToMenu, 'none');
-  };
-  menuButton?.addEventListener('click', requestMenu);
-  menuButton?.addEventListener('touchend', (event) => {
-    // Following a joystick gesture Chromium can deliver touchend without synthesizing click.
-    const releasedInside = Array.from(event.changedTouches).some(({ clientX, clientY }) =>
-      menuButton.contains(document.elementFromPoint(clientX, clientY)),
-    );
-    if (!releasedInside) return;
-    event.preventDefault();
-    requestMenu();
-  }, { passive: false });
+  // 「退回主菜单」现在只在设置面板底部，HUD 上不再占键位。
   document.getElementById('btnToMenu')?.addEventListener('click', () => {
     if (running && currentScreen === 'settings') askConfirm('返回主菜单？', quitToMenu, 'settings');
     else closeOverlay();

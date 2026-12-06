@@ -10,11 +10,11 @@ function corridor(): MazeGrid {
   return grid;
 }
 
-it('梦魇仅限 Level 2，且不受难度限制', () => {
+it('梦魇仅限 Level 2 的中高难度', () => {
   expect(nightmareEnabled('level-0', 'nightmare')).toBe(false);
   expect(nightmareEnabled('level-1', 'standard')).toBe(false);
-  // 低难度下也要有：之前这里返回 false，玩家看到的是「梦魇没了」
-  expect(nightmareEnabled('level-2', 'calm')).toBe(true);
+  // 简单档只有细菌，没有梦魇
+  expect(nightmareEnabled('level-2', 'calm')).toBe(false);
   expect(nightmareEnabled('level-2', 'standard')).toBe(true);
   expect(nightmareEnabled('level-2', 'nightmare')).toBe(true);
 });
