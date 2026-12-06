@@ -1,8 +1,8 @@
 import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
-import { createEntity, stepEntity } from './logic/entity';
-import { CELL_SIZE_METERS, generate, isWalkable, type GridPoint, type MazeGrid } from './logic/maze';
-import { createPlayer, stepPlayer } from './logic/player';
+import { createEntity, pickEntitySpawn, stepEntity } from './logic/entity';
+import { CELL_SIZE_METERS, generate, isWalkable, type MazeGrid } from './logic/maze';
+import { createPlayer, DEFAULT_PLAYER_CONFIG, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
 import { createAmbient, type Ambient } from './audio/samples';
 import { createSfx, type Sfx } from './audio/sfx';
@@ -29,7 +29,7 @@ import {
 import { createWorld, type WorldRender } from './render/world';
 import { QUALITY_PRESETS, type QualityLevel } from './render/quality';
 import { createRenderDevice } from './render/device';
-import { countWalls } from './logic/hearing';
+import { countWalls, type SoundEvent } from './logic/hearing';
 
 const params = new URLSearchParams(location.search);
 
@@ -114,7 +114,7 @@ let grid: MazeGrid | null = null;
 let level: LevelDef | null = null;
 let running = false;
 let exitCurrent: (() => boolean) | null = null;
-let stopFootsteps: (() => void) | null = null;
+let pauseGameAudio: ((paused: boolean) => void) | null = null;
 let menuScene: MenuScene | null = null;
 let menuRaf = 0;
 let music: MusicPlayer | null = null;
@@ -140,21 +140,6 @@ function showMenuScreen(heading: string, buttonText: string, tipText: string): v
   title.textContent = heading;
   first.textContent = buttonText;
   tip.textContent = tipText;
-}
-
-/** 找一个离出生点至少 8 格的可通行格 */
-function pickEntitySpawn(map: MazeGrid): GridPoint {
-  const spawn = map.spawn;
-  for (let ring = 8; ring <= 24; ring += 1) {
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      const angle = (attempt / 40) * Math.PI * 2 + ring;
-      const gx = Math.round(spawn.x + Math.cos(angle) * ring);
-      const gy = Math.round(spawn.y + Math.sin(angle) * ring);
-      if (gx <= 0 || gy <= 0 || gx >= map.w - 1 || gy >= map.h - 1) continue;
-      if (map.cells[gy * map.w + gx] === 1) return { x: gx, y: gy };
-    }
-  }
-  return { x: 1, y: 1 };
 }
 
 function labelOf(mode: string): string {
@@ -253,7 +238,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const remainingLoot = new Map<string, readonly ItemStack[]>();
   let powered = false;
   let cleared = false;
-  let growlTimer = 6;
+  const interactionSounds: SoundEvent[] = [];
   let interactTick = 0;
   let currentTarget: ReturnType<InteractRegistry['update']> = null;
   // 这次游戏会话的所有监听器都挂在它上面，退出时一次性清干净
@@ -262,7 +247,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   const player = createPlayer(grid);
   hudSession.player = player;
-  const entity = createEntity(grid, pickEntitySpawn(grid), seed);
+  const entity = createEntity(grid, pickEntitySpawn(grid, seed), seed);
   let initializedWorld: WorldRender | undefined;
   let exitTimer = 0;
   const timers = new Set<number>();
@@ -418,11 +403,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           setProp(def.id, 'active');
           quests.advance('level0-main', 'breakers');
           audio.cue('switch');
+          interactionSounds.push({ x: def.x, z: def.z, kind: 'switch', intensity: 0.72 });
           return true;
         }
 
         if (def.kind === 'mains') {
-          if (!quests.isStepDone('level0-main', 'breakers')) return false;
+          if (!quests.isStepDone('level0-main', 'breakers')) { audio.cue('blocked'); return false; }
           if (propState.get(def.id) === 'active') return false;
           setProp(def.id, 'active');
           powered = true;
@@ -432,14 +418,16 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           entity.mode = 'investigate';
           entity.alert = Math.max(entity.alert, 0.6);
           audio.cue('power');
+          interactionSounds.push({ x: def.x, z: def.z, kind: 'impact', intensity: 0.9 });
           return true;
         }
 
         if (def.kind === 'exit') {
-          if (!powered) return false;
+          if (!powered) { audio.cue('blocked'); return false; }
           setProp(def.id, 'open');
           amb.door();
           audio.cue('door');
+          interactionSounds.push({ x: def.x, z: def.z, kind: 'door', intensity: 0.85 });
           if (!cleared) {
             cleared = true;
             quests.complete('level0-main', 'escape');
@@ -476,6 +464,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         if (gained.length) {
           if (def.kind === 'archive') archives.add(def.id);
           audio.cue(def.kind === 'archive' ? 'paper' : 'locker');
+          if (def.kind === 'locker') interactionSounds.push({ x: def.x, z: def.z, kind: 'door', intensity: 0.48 });
         }
         return gained.length > 0;
       },
@@ -542,10 +531,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   interactBtn?.addEventListener('click', () => {
     if (currentScreen !== 'none' || dying > 0) return;
     const label = registry.trigger();
-    if (label) {
-      ensureSfx().play('click');
-      refreshHotbar();
-    }
+    if (label) refreshHotbar();
+    else if (!registry.target) audio.cue('empty');
   }, { capture: true, signal: sig });
 
   function refreshQuestMini(): void {
@@ -725,7 +712,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   const audio = createAudio({ volume: settings.volume });
   updateGameVolume = audio.setVolume;
-  stopFootsteps = audio.stopFootsteps;
+  pauseGameAudio = audio.setPaused;
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
   });
@@ -809,7 +796,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       raf = 0;
     } else if (raf === 0) {
       amb.startWind();
-      audio.setPaused(false);
+      audio.setPaused(currentScreen !== 'none' && currentScreen !== 'cutscene');
       last = performance.now();
       raf = requestAnimationFrame(loop);
     }
@@ -838,7 +825,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     applyGameQuality = null;
     activeQuality = null;
     exitCurrent = null;
-    stopFootsteps = null;
+    pauseGameAudio = null;
     running = false;
     hudSession.grid = null;
     hudSession.selectSlot = () => {};
@@ -893,8 +880,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         // 蹲着几乎没声，跑动最响
         const loudness = player.crouching
           ? (result.speed < 0.2 ? 0 : 0.12)
-          : (result.speed < 0.3 ? 0 : Math.min(1, result.speed / 3.2));
-        const info = stepEntity(grid!, entity, player, loudness, dt);
+          : (result.speed < 0.3 ? 0 : Math.min(1, result.speed / DEFAULT_PLAYER_CONFIG.runSpeed));
+        const info = stepEntity(activeGrid, entity, player, loudness, dt, undefined, interactionSounds);
+        interactionSounds.length = 0;
         const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
 
@@ -916,26 +904,6 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           }
           raf = requestAnimationFrame(loop);
           return;
-        }
-
-        // 交互检测
-        // 实体低吼：追逐时频繁，靠近时偶尔
-        growlTimer -= dt;
-        if (growlTimer <= 0) {
-          const chasing = entity.mode === 'chase' || entity.mode === 'grab';
-          const near = Math.hypot(entity.x - player.x, entity.z - player.z) < 16;
-          if (chasing || near) {
-            const angle = Math.atan2(entity.z - player.z, entity.x - player.x);
-            const pan = Math.sin(angle - yaw);
-            const wallsBetween = countWalls(activeGrid, player.x, player.z, entity.x, entity.z);
-            const strength = (chasing ? 1 : 0.63) / (1 + dist * 0.07);
-            const blocked = 0.54 ** wallsBetween;
-            amb.growl(strength * blocked);
-            audio.entityCue(pan, strength * blocked, wallsBetween > 0);
-            growlTimer = chasing ? 2.4 + Math.random() * 1.8 : 7 + Math.random() * 6;
-          } else {
-            growlTimer = 4;
-          }
         }
 
         interactTick += 1;
@@ -977,6 +945,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           mode: entity.mode,
           powered,
           movement: player.mode,
+          exhausted: player.exhausted,
+          threat: {
+            distance: dist,
+            pan: Math.sin(Math.atan2(entity.z - player.z, entity.x - player.x) - yaw),
+            walls: dist <= 40 ? countWalls(activeGrid, player.x, player.z, entity.x, entity.z) : 2,
+          },
         });
 
         // 被抓：先播 1.4 秒死亡镜头，再结算
@@ -1055,7 +1029,7 @@ const defaultLayout = normalizeLayout();
 
 function applyGameLayout(): void {
   applyLayout(layout, hud);
-  if (inspectLayout(hud, true).length > 0) applyLayout(defaultLayout, hud);
+  if (inspectLayout(hud).length > 0) applyLayout(defaultLayout, hud);
 }
 let layoutDraft = normalizeLayout(layout);
 let activePresetName = '';
@@ -1063,6 +1037,20 @@ const layoutStage = document.getElementById('layoutStage')!;
 const layoutScale = document.querySelector<HTMLInputElement>('#layoutScale')!;
 const layoutScaleValue = document.getElementById('layoutScaleValue')!;
 let layoutTarget: HTMLElement | null = null;
+
+function validateLayoutDraft(): LayoutMap | undefined {
+  const draft = normalizeLayout(layoutDraft);
+  hud.classList.add('is-measuring');
+  try {
+    applyLayout(draft, hud);
+    const [issue] = inspectLayout(hud);
+    if (!issue) return draft;
+    notify(issue.kind === 'overlap' ? '实战区域的控件会重叠，请拉开间距' : '控件超出实战可用区域，请移入或缩小', 'warn');
+  } finally {
+    applyGameLayout();
+    hud.classList.remove('is-measuring');
+  }
+}
 
 function selectLayoutControl(el: HTMLElement | null): void {
   layoutTarget?.classList.remove('dragging');
@@ -1170,32 +1158,13 @@ function bindLayoutEditorControls(): void {
 
   document.getElementById('btnLayoutClose')?.addEventListener('click', closeLayoutEditor);
   document.getElementById('btnLayoutSave')?.addEventListener('click', () => {
-    const issues = inspectLayout(layoutStage);
-    if (issues.length) {
-      notify('请先分开重叠的控件，或调小超出边界的控件', 'warn');
-      return;
-    }
-    // Check the actual game area as well, since the editor stage has different dimensions.
-    const probe = hud.cloneNode(true) as HTMLElement;
-    probe.querySelectorAll('#btnHudTools, #questMini, #hudModePanel').forEach((node) => node.remove());
-    probe.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
-    probe.removeAttribute('id');
-    probe.className = 'hud-probe';
-    probe.setAttribute('aria-hidden', 'true');
-    probe.inert = true;
-    document.body.appendChild(probe);
-    applyLayout(layoutDraft, probe);
-    const gameIssues = inspectLayout(probe, true);
-    probe.remove();
-    if (gameIssues.length) {
-      notify('实战区域的控件会重叠，请拉开间距', 'warn');
-      return;
-    }
-    if (!saveLayout(layoutDraft)) {
+    const draft = validateLayoutDraft();
+    if (!draft) return;
+    if (!saveLayout(draft)) {
       notify('无法保存按键布局', 'warn');
       return;
     }
-    layout = normalizeLayout(layoutDraft);
+    layout = draft;
     closeLayoutEditor();
     notify('按键布局已保存', 'good');
   });
@@ -1205,10 +1174,12 @@ function bindLayoutEditorControls(): void {
     renderLayoutDraft();
   });
   document.getElementById('btnPresetNew')?.addEventListener('click', () => {
+    const draft = validateLayoutDraft();
+    if (!draft) return;
     let number = 1;
     while (presets.some((preset) => preset.name === `预设 ${number}`)) number += 1;
     const name = `预设 ${number}`;
-    if (!storePresets([...presets, { name, layout: normalizeLayout(layoutDraft) }])) return;
+    if (!storePresets([...presets, { name, layout: draft }])) return;
     activePresetName = name;
     renderLayoutDraft();
   });
@@ -1420,7 +1391,6 @@ let currentScreen: ScreenName = 'menu';
 function showScreen(id: ScreenName): void {
   if (id !== 'none') {
     resetGameInput?.();
-    stopFootsteps?.();
     setHudPopovers(null);
   }
   for (const screen of ALL_SCREENS) {
@@ -1428,6 +1398,7 @@ function showScreen(id: ScreenName): void {
   }
   hud.classList.toggle('hidden', id !== 'none' || !running);
   currentScreen = id;
+  pauseGameAudio?.(document.hidden || (id !== 'none' && id !== 'cutscene'));
   if (id === 'none') applyGameLayout();
 }
 
@@ -1835,7 +1806,9 @@ function bindUiSounds(): void {
   document.addEventListener('pointerdown', (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
-    if (target.closest('button, [data-action], [data-quality]')) ensureSfx().play('click');
+    if (!target.closest('#btnInteract') && target.closest('button, [data-action], [data-quality]')) {
+      ensureSfx().play('click');
+    }
   }, true);
   document.addEventListener('pointerenter', (event) => {
     const target = event.target as HTMLElement | null;

@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+import { createServer } from 'vite';
+
+const sources = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+const { generate, CELL_SIZE_METERS, isWalkable } = await sources.ssrLoadModule('/src/logic/maze.ts');
+const { createLevel0 } = await sources.ssrLoadModule('/src/logic/level.ts');
+const { pickEntitySpawn } = await sources.ssrLoadModule('/src/logic/entity.ts');
+await sources.close();
+
+const seed = 20261205;
+const grid = generate(seed, { w: 44, h: 58 });
+const spawn = pickEntitySpawn(grid, seed);
+const exit = createLevel0(grid, grid.spawn.x, grid.spawn.y, seed).props.find((prop) => prop.id === 'exit');
+const doorPlayer = {
+  x: exit.x - exit.wall.dx * 1.65, z: exit.z - exit.wall.dz * 1.65,
+  yaw: Math.atan2(exit.wall.dz, exit.wall.dx), pitch: 0,
+};
+const axis = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([dx, dz]) =>
+  [1, 2, 3, 4].every((step) => isWalkable(grid, spawn.x + dx * step, spawn.y + dz * step)));
+assert.ok(axis, 'fixture has an unobstructed 12 m chase route');
+const [dx, dz] = axis;
+const chasePlayer = {
+  x: (spawn.x + dx * 4 + 0.5) * CELL_SIZE_METERS, z: (spawn.y + dz * 4 + 0.5) * CELL_SIZE_METERS,
+  yaw: Math.atan2(-dz, -dx), pitch: 0,
+};
+
+function makeSlot(player, powered) {
+  return {
+    id: 'chase-test', name: 'Chase smoke', note: '', createdAt: 1, updatedAt: 1, playTime: 0,
+    snapshot: {
+      seed, levelId: 'level-0', player,
+      inventory: { slots: [null, null, null, null, null], selected: 0 },
+      torch: { on: true, charge: 1 }, archives: [],
+      quest: { id: 'level0-main', steps: powered ? [
+        { id: 'breakers', done: true, progress: 2 }, { id: 'mains', done: true, progress: 1 },
+      ] : [] },
+      propStates: powered ? { 'breaker-1': 'active', 'breaker-2': 'active', mains: 'active' } : {},
+    },
+  };
+}
+
+const base = 'http://backrooms.test/';
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH,
+  args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+    '--autoplay-policy=no-user-gesture-required'] });
+const page = await browser.newPage({ viewport: { width: 915, height: 412 }, hasTouch: true });
+const errors = [];
+page.on('pageerror', (error) => errors.push(error.message));
+page.on('console', (message) => {
+  if (/Shader Error|INVALID_OPERATION/.test(message.text())) errors.push(message.text());
+});
+
+try {
+  await page.route(`${base}**`, async (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    const path = pathname === '/' ? 'index.html' : pathname.slice(1);
+    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
+    try {
+      const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
+      return route.fulfill({ contentType, body });
+    } catch {
+      return route.fulfill({ status: 404, body: '' });
+    }
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('backrooms.settings.v1', JSON.stringify({ quality: 'low', fpsCap: 30 }));
+    const start = AudioBufferSourceNode.prototype.start;
+    const connect = AudioBufferSourceNode.prototype.connect;
+    const filters = new WeakMap();
+    window.voiceEvents = { chase: 0, growl: 0, door: 0 };
+    AudioBufferSourceNode.prototype.connect = function (destination, ...args) {
+      if (destination instanceof BiquadFilterNode) filters.set(this, destination.frequency.value);
+      return connect.call(this, destination, ...args);
+    };
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.loop && this.buffer?.duration === 6) window.voiceEvents.chase += 1;
+      if (args.length === 3 && [720, 3300].includes(filters.get(this))) window.voiceEvents.growl += 1;
+      if (args.length === 2 && filters.get(this) === 285) window.voiceEvents.door += 1;
+      return start.apply(this, args);
+    };
+  });
+  await page.goto(base);
+
+  async function enter(slot) {
+    await page.evaluate((saved) => localStorage.setItem('backrooms.saves.v1', JSON.stringify([saved])), slot);
+    await page.locator('#menu [data-action="start"]').tap();
+    await page.locator('#saveList [data-save]').first().tap();
+    await page.locator('#btnContinue').tap();
+    await page.waitForFunction(() => document.querySelector('#view')?.dataset.entityModel === 'tendril' &&
+      !document.querySelector('#hud').classList.contains('hidden'), null, { timeout: 45_000 });
+  }
+
+  await enter(makeSlot(doorPlayer, true));
+  await page.getByRole('button', { name: '推开门' }).tap();
+  await page.getByText('你离开了这一层', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.saves.v1'))[0].snapshot.propStates.exit), 'open');
+  assert.equal(await page.evaluate(() => window.voiceEvents.door), 1);
+  console.log('✓ 墙上出口可交互，播放开门声并保存已开启状态');
+
+  await page.reload();
+  await enter(makeSlot(chasePlayer, false));
+  await page.waitForFunction(() => window.voiceEvents.growl >= 1 && window.voiceEvents.chase === 1);
+  await page.getByText('它找到你了', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.voiceEvents), { chase: 1, growl: 1, door: 0 });
+  assert.deepEqual(errors, []);
+  console.log('✓ 近距离嘶吼、追逐循环和实体抓取均由实战触发');
+} finally {
+  await browser.close();
+}

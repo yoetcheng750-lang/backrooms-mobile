@@ -97,17 +97,23 @@ export function applyLayout(layout: LayoutMap, container: HTMLElement | null = d
 
 export interface LayoutIssue {
   key: string;
-  kind: 'outside' | 'overlap' | 'invalid';
+  kind: 'outside' | 'overlap';
   detail: string;
 }
 
 /** Inspect rendered rectangles so safe areas, screen size and scale are included. */
-export function inspectLayout(container: HTMLElement, includeHudChrome = false): LayoutIssue[] {
+export function inspectLayout(container: HTMLElement): LayoutIssue[] {
   const boundary = container.getBoundingClientRect();
-  const selector = includeHudChrome ? '[data-drag], .hud-info, .hud-icons' : '[data-drag]';
+  const selector = '[data-drag="stick"], [data-drag="interact"], [data-drag="run"], ' +
+    '.hud-actions > button, .hud-hotbar > button, .hud-status, .hud-quest, .hud-quest--mini, ' +
+    '.hud-icons > button, .hud-tools > button';
   const controls = Array.from(container.querySelectorAll<HTMLElement>(selector))
     .filter((el) => el.getClientRects().length > 0)
-    .map((el) => ({ key: el.dataset.drag ?? el.className, rect: el.getBoundingClientRect() }));
+    .map((el) => ({
+      key: el.getAttribute('aria-label') || el.dataset.drag || el.id || el.className,
+      rect: el.getBoundingClientRect(),
+    }))
+    .filter(({ rect }) => rect.width > 0 && rect.height > 0);
   const issues: LayoutIssue[] = [];
   for (const [index, { key, rect }] of controls.entries()) {
     if (rect.left < boundary.left - 1 || rect.right > boundary.right + 1 ||
@@ -115,8 +121,9 @@ export function inspectLayout(container: HTMLElement, includeHudChrome = false):
       issues.push({ key, kind: 'outside', detail: '控件超出可用区域' });
     }
     for (const other of controls.slice(index + 1)) {
-      if (rect.left < other.rect.right && rect.right > other.rect.left &&
-          rect.top < other.rect.bottom && rect.bottom > other.rect.top) {
+      const width = Math.min(rect.right, other.rect.right) - Math.max(rect.left, other.rect.left);
+      const height = Math.min(rect.bottom, other.rect.bottom) - Math.max(rect.top, other.rect.top);
+      if (width > 1 && height > 1) {
         issues.push({ key: `${key}/${other.key}`, kind: 'overlap', detail: '两个控件区域相交' });
       }
     }

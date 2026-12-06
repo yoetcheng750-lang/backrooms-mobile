@@ -8,6 +8,7 @@ import {
   type Material,
 } from 'three';
 import type { PropKind } from '../logic/level';
+import { DOOR_FRAME_HEIGHT, DOOR_FRAME_WIDTH } from './doorway';
 
 /**
  * 关卡物件的 3D 表现。全是基础几何体，状态用少量材质变色表示。
@@ -18,6 +19,7 @@ export type PropState = 'idle' | 'active' | 'open';
 export interface PropView {
   readonly group: Group;
   setState(state: PropState): void;
+  update(dt: number): void;
   dispose(): void;
 }
 
@@ -62,9 +64,15 @@ export function createPropView(kind: PropKind): PropView {
     group.add(frame);
 
     // 指示灯
+    const fascia = new Mesh(track(new BoxGeometry(w - 0.08, h - 0.08, 0.022)), trimMat);
+    fascia.position.set(0, box.position.y, 0.137);
+    group.add(fascia);
+    const plate = new Mesh(track(new BoxGeometry(w * 0.48, 0.055, 0.008)), paperMat);
+    plate.position.set(0, box.position.y + h * 0.3, 0.153);
+    group.add(plate);
     const lampGeo = track(new BoxGeometry(0.08, 0.08, 0.03));
     const lamp = new Mesh(lampGeo, lampMat);
-    lamp.position.set(w * 0.3, box.position.y + h * 0.3, 0.14);
+    lamp.position.set(w * 0.3, box.position.y + h * 0.3, 0.16);
     group.add(lamp);
 
     if (isMains) {
@@ -76,8 +84,8 @@ export function createPropView(kind: PropKind): PropView {
       group.add(lever);
     }
   } else if (kind === 'exit') {
-    const frameW = 1.5;
-    const frameH = 2.3;
+    const frameW = DOOR_FRAME_WIDTH;
+    const frameH = DOOR_FRAME_HEIGHT;
     const jambWidth = 0.11;
     const headerHeight = 0.16;
     for (const side of [-1, 1]) {
@@ -170,15 +178,18 @@ export function createPropView(kind: PropKind): PropView {
     // 档案：地上一叠纸 + 一个小夹子
     const stackGeo = track(new BoxGeometry(0.34, 0.05, 0.26));
     const stack = new Mesh(stackGeo, paperMat);
-    stack.position.y = 0.04;
+    stack.position.y = 0.027;
     stack.rotation.y = 0.3;
     group.add(stack);
 
     const topGeo = track(new BoxGeometry(0.36, 0.006, 0.28));
     const top = new Mesh(topGeo, trimMat);
-    top.position.set(0.01, 0.075, 0.01);
+    top.position.set(0.008, 0.056, 0.01);
     top.rotation.y = 0.36;
     group.add(top);
+    const clip = new Mesh(track(new BoxGeometry(0.055, 0.009, 0.026)), trimMat);
+    clip.position.set(-0.062, 0.063, -0.071);
+    group.add(clip);
   }
 
   let state: PropState = 'idle';
@@ -192,12 +203,15 @@ export function createPropView(kind: PropKind): PropView {
         if (lever) lever.rotation.x = state === 'active' ? 0.5 : -0.5;
       } else if (kind === 'exit') {
         lampMat.color.setHex(state === 'open' ? LAMP_ON : LAMP_OFF);
-        if (hinge) hinge.rotation.y = state === 'open' ? -Math.PI / 2 : 0;
-      } else if (kind === 'locker') {
-        if (hinge) hinge.rotation.y = state === 'open' ? -Math.PI / 2 : 0;
       } else if (kind === 'archive') {
         group.visible = state !== 'open';
       }
+    },
+    update(dt) {
+      if (!hinge) return;
+      const target = state === 'open' ? -Math.PI / 2 : 0;
+      const difference = target - hinge.rotation.y;
+      hinge.rotation.y = Math.abs(difference) < 0.004 ? target : hinge.rotation.y + difference * Math.min(1, dt * 12);
     },
     dispose() {
       for (const item of disposables) item.dispose();

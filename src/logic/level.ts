@@ -14,6 +14,16 @@ import type { QuestDef } from './quest';
 
 export type PropKind = 'breaker' | 'mains' | 'exit' | 'locker' | 'archive';
 
+export interface WallMount {
+  readonly gx: number;
+  readonly gy: number;
+  /** Outward grid direction, from the reachable floor to the solid neighbor. */
+  readonly dx: number;
+  readonly dz: number;
+}
+
+const WALL_DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+
 export interface PropDef {
   readonly id: string;
   readonly kind: PropKind;
@@ -22,6 +32,7 @@ export interface PropDef {
   readonly z: number;
   /** 交互半径（米） */
   readonly radius: number;
+  readonly wall?: WallMount;
   /** 储物柜/档案的内容；配电箱等为 undefined */
   readonly loot?: readonly { id: ItemId; count: number }[];
   /** 面板上显示的名字 */
@@ -83,7 +94,16 @@ interface Cell {
   y: number;
   wx: number;
   wz: number;
+  wall?: WallMount;
   dist: number;
+}
+
+/** Mount points are inset so interaction and minimap lookups still address a floor cell. */
+function wallPosition(cell: Cell, inset: number) {
+  if (!cell.wall) throw new Error('缺少物件墙面锚点');
+  const { dx, dz } = cell.wall;
+  const offset = CELL_SIZE_METERS / 2 - inset;
+  return { x: cell.wx + dx * offset, z: cell.wz + dz * offset, wall: cell.wall };
 }
 
 /**
@@ -111,7 +131,9 @@ export function placeLevel(
   for (const [key, dist] of reach) {
     const [x, y] = key.split(',').map(Number) as [number, number];
     const { x: wx, z: wz } = centerOf(x, y);
-    cells.push({ x, y, wx, wz, dist });
+    const sides = WALL_DIRECTIONS.filter(([dx, dz]) => !isWalkable(grid, x + dx, y + dz));
+    const side = sides.length ? sides[((seed + x * 11 + y * 19) >>> 0) % sides.length] : undefined;
+    cells.push({ x, y, wx, wz, dist, wall: side ? { gx: x, gy: y, dx: side[0], dz: side[1] } : undefined });
   }
 
   if (cells.length === 0) {
@@ -132,10 +154,10 @@ export function placeLevel(
       return meters >= u.radius + radius + 0.6;
     });
 
-  const pick = (minRatio: number, maxRatio: number, gap: number, radius = 0.5): Cell | null => {
+  const pick = (minRatio: number, maxRatio: number, gap: number, radius: number, mount = true): Cell | null => {
     const lo = Math.floor(maxDist * minRatio);
     const hi = Math.ceil(maxDist * maxRatio);
-    const pool = cells.filter((c) => c.dist >= lo && c.dist <= hi && isFree(c, gap, radius));
+    const pool = cells.filter((c) => c.dist >= lo && c.dist <= hi && (!mount || c.wall) && isFree(c, gap, radius));
     if (pool.length === 0) return null;
     // 用 seed 做稳定的伪随机
     let h = seed >>> 0;
@@ -171,8 +193,7 @@ export function placeLevel(
     props.push({
       id: `breaker-${i + 1}`,
       kind: 'breaker',
-      x: cell.wx,
-      z: cell.wz,
+      ...wallPosition(cell, 0.125),
       radius: 2.4,
       name: '配电箱',
     });
@@ -181,8 +202,7 @@ export function placeLevel(
   if (mains) props.push({
     id: 'mains',
     kind: 'mains',
-    x: mains.wx,
-    z: mains.wz,
+    ...wallPosition(mains, 0.125),
     radius: 2.4,
     name: '总闸',
   });
@@ -190,8 +210,7 @@ export function placeLevel(
   if (exit) props.push({
     id: 'exit',
     kind: 'exit',
-    x: exit.wx,
-    z: exit.wz,
+    ...wallPosition(exit, 0.1),
     radius: 2.8,
     name: '出口门',
   });
@@ -203,8 +222,7 @@ export function placeLevel(
     props.push({
       id: `locker-${i + 1}`,
       kind: 'locker',
-      x: cell.wx,
-      z: cell.wz,
+      ...wallPosition(cell, 0.26),
       radius: 2.2,
       name: '储物柜',
       loot: i === 0
@@ -217,7 +235,7 @@ export function placeLevel(
 
   // 两份档案
   for (let i = 0; i < 2; i += 1) {
-    const cell = pick(0.15, 0.75, 8, FOOTPRINT.archive);
+    const cell = pick(0.15, 0.75, 8, FOOTPRINT.archive, false);
     if (!cell) continue;
     props.push({
       id: `archive-${i + 1}`,
@@ -253,6 +271,13 @@ export function validateLevel(
     const cellX = Math.floor(prop.x / CELL_SIZE_METERS);
     const cellY = Math.floor(prop.z / CELL_SIZE_METERS);
     const cell = `${cellX},${cellY}`;
+    if (prop.kind !== 'archive') {
+      const wall = prop.wall;
+      if (!wall || wall.gx !== cellX || wall.gy !== cellY || Math.abs(wall.dx) + Math.abs(wall.dz) !== 1 ||
+          isWalkable(grid, wall.gx + wall.dx, wall.gy + wall.dz)) {
+        problems.push(`${prop.name}（${prop.id}）缺少有效墙面锚点`);
+      }
+    }
     if (occupied.has(cell)) problems.push(`${prop.name}（${prop.id}）与其他物件重叠`);
     occupied.add(cell);
     if (!reach.has(cell)) {

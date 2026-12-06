@@ -125,6 +125,15 @@ describe('感知与状态机', () => {
 });
 
 describe('移动', () => {
+  it('两个墙角之间无法直视或隔墙触发抓取', () => {
+    const grid = makeGrid(7, 7, (gx, gy) => (gx === 2 && gy === 3) || (gx === 3 && gy === 2));
+    expect(hasLineOfSight(grid, { x: 2, y: 2 }, { x: 3, y: 3 })).toBe(false);
+    const entity = createEntity(grid, { x: 2, y: 2 });
+    entity.x = entity.z = 8.8;
+    const result = stepEntity(grid, entity, { x: 9.2, z: 9.2 }, 0, 1 / 60);
+    expect(result.grabbed).toBe(false);
+  });
+
   it('追人时每一步所在格都可通行，不会穿墙', () => {
     const grid = makeGrid(26, 14, (gx, gy) => gx % 6 === 0 && gy < 12);
     const entity = createEntity(grid, { x: 2, y: 2 }, 13);

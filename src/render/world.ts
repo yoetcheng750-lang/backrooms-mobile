@@ -22,7 +22,8 @@ import { CELL_SIZE_METERS, type MazeGrid } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import type { BakedLibrary } from './bakeTextures';
 import type { PropDef } from '../logic/level';
-import { createBacteria } from './bacteria';
+import { createTendril } from './tendril';
+import { createDoorway, createDoorwayBacking, DOOR_FRAME_WIDTH } from './doorway';
 import { createPropView, type PropState, type PropView } from './props';
 import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
 import { createPostFX } from './post';
@@ -150,6 +151,12 @@ export function createWorld(init: WorldInit): WorldRender {
     metalness: 0,
   });
 
+  const propDefs = init.props ?? [];
+  const exit = propDefs.find((prop) => prop.kind === 'exit' && prop.wall);
+  const opening = exit?.wall;
+  const doorway = opening ? new Mesh(createDoorway(WALL_HEIGHT), wallMat) : undefined;
+  const backing = opening ? new Mesh(createDoorwayBacking(), new MeshBasicMaterial({ color: 0x0c0a08 })) : undefined;
+
   // ---- 统计 ----
   let floorCount = 0;
   let wallCount = 0;
@@ -183,11 +190,11 @@ export function createWorld(init: WorldInit): WorldRender {
   const floors = new InstancedMesh(tile, floorMat, floorCount);
   const ceilings = new InstancedMesh(tile, ceilMat, floorCount);
   const wallTile = new PlaneGeometry(CELL_SIZE_METERS, WALL_HEIGHT);
-  const walls = new InstancedMesh(wallTile, wallMat, wallCount);
+  const walls = new InstancedMesh(wallTile, wallMat, wallCount - Number(!!opening));
   wallMat.shadowSide = DoubleSide;
   const trimGeo = new BoxGeometry(CELL_SIZE_METERS, 0.11, 0.036);
   const trimMat = new MeshStandardMaterial({ color: 0x4e4330, roughness: 0.78 });
-  const trims = new InstancedMesh(trimGeo, trimMat, wallCount);
+  const trims = new InstancedMesh(trimGeo, trimMat, wallCount + Number(!!opening));
 
   const dummy = new Object3D();
   const tint = wallMat.color.clone();
@@ -195,6 +202,7 @@ export function createWorld(init: WorldInit): WorldRender {
 
   let fi = 0;
   let wi = 0;
+  let ti = 0;
 
   for (let gy = 0; gy < grid.h; gy += 1) {
     for (let gx = 0; gx < grid.w; gx += 1) {
@@ -221,6 +229,28 @@ export function createWorld(init: WorldInit): WorldRender {
 
       for (const edge of EDGES) {
         if (isFloor(grid, gx + edge.dx, gy + edge.dz)) continue;
+        if (opening?.gx === gx && opening.gy === gy && opening.dx === edge.dx && opening.dz === edge.dz && doorway && backing) {
+          doorway.position.set(cx + edge.dx * CELL_SIZE_METERS / 2, 0, cz + edge.dz * CELL_SIZE_METERS / 2);
+          doorway.rotation.y = edge.rotY;
+          backing.position.copy(doorway.position);
+          backing.position.x += edge.dx * 0.36;
+          backing.position.y = 1.12;
+          backing.position.z += edge.dz * 0.36;
+          backing.rotation.y = edge.rotY;
+          const trimLength = (CELL_SIZE_METERS - DOOR_FRAME_WIDTH) / 2;
+          for (const side of [-1, 1]) {
+            const shift = side * (DOOR_FRAME_WIDTH + trimLength) / 2;
+            dummy.position.set(doorway.position.x - edge.dx * 0.017 + Math.cos(edge.rotY) * shift, 0.055,
+              doorway.position.z - edge.dz * 0.017 - Math.sin(edge.rotY) * shift);
+            dummy.rotation.set(0, edge.rotY, 0);
+            dummy.scale.x = trimLength / CELL_SIZE_METERS;
+            dummy.updateMatrix();
+            trims.setMatrixAt(ti++, dummy.matrix);
+          }
+          dummy.scale.x = 1;
+          scene.add(doorway, backing);
+          continue;
+        }
         dummy.position.set(
           cx + (edge.dx * CELL_SIZE_METERS) / 2,
           WALL_HEIGHT / 2,
@@ -234,7 +264,7 @@ export function createWorld(init: WorldInit): WorldRender {
         dummy.position.set(cx + edge.dx * (CELL_SIZE_METERS / 2 - 0.017), 0.055,
                            cz + edge.dz * (CELL_SIZE_METERS / 2 - 0.017));
         dummy.updateMatrix();
-        trims.setMatrixAt(wi, dummy.matrix);
+        trims.setMatrixAt(ti++, dummy.matrix);
         wi += 1;
       }
     }
@@ -284,10 +314,10 @@ export function createWorld(init: WorldInit): WorldRender {
   const shadowTexture = new CanvasTexture(shadowCanvas);
   const contactMat = new MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false, color: 0x0a0805 });
   const contactGeo = new PlaneGeometry(1, 1);
-  const propDefs = init.props ?? [];
-  const contacts = new InstancedMesh(contactGeo, contactMat, propDefs.length);
-  for (const [index, def] of propDefs.entries()) {
-    const radius = def.kind === 'exit' ? 1.95 : def.kind === 'archive' ? 0.65 : 1.35;
+  const contactProps = propDefs.filter((prop) => prop.kind !== 'archive');
+  const contacts = new InstancedMesh(contactGeo, contactMat, contactProps.length);
+  for (const [index, def] of contactProps.entries()) {
+    const radius = def.kind === 'exit' ? 1.35 : 0.97;
     dummy.position.set(def.x, 0.009, def.z);
     dummy.rotation.set(-Math.PI / 2, 0, 0);
     dummy.scale.set(radius, radius * 0.75, 1);
@@ -352,19 +382,18 @@ export function createWorld(init: WorldInit): WorldRender {
   for (const def of propDefs) {
     const view = createPropView(def.kind);
     view.group.position.set(def.x, 0, def.z);
-    // 面向地图中心，让箱子正面朝向走廊
-    view.group.rotation.y = Math.atan2(-def.x, -def.z);
+    if (def.wall) view.group.rotation.y = Math.atan2(-def.wall.dx, -def.wall.dz);
     view.group.traverse((mesh) => { if (mesh instanceof Mesh) mesh.castShadow = mesh.receiveShadow = true; });
     scene.add(view.group);
     propViews.set(def.id, view);
   }
 
   // ---- 实体：Bacteria（瘦长人形，会追人） ----
-  const entityModel = createBacteria();
+  const entityModel = createTendril((ready) => { canvas.dataset.entityModel = ready ? 'tendril' : 'fallback'; });
   const entityGroup = entityModel.group;
   entityGroup.visible = false;
-  entityGroup.scale.setScalar(1.05);
-  entityGroup.traverse((mesh) => { if (mesh instanceof Mesh) mesh.castShadow = mesh.receiveShadow = true; });
+  let previousEntity: { x: number; z: number } | undefined;
+  let facing = Number.NaN;
   scene.add(entityGroup);
 
   let torchOn = true;
@@ -394,6 +423,7 @@ export function createWorld(init: WorldInit): WorldRender {
     }
     floors.receiveShadow = walls.receiveShadow = ceilings.receiveShadow = trims.receiveShadow = renderer.shadowMap.enabled;
     walls.castShadow = renderer.shadowMap.enabled;
+    if (doorway) doorway.castShadow = doorway.receiveShadow = renderer.shadowMap.enabled;
     for (const [index, light] of lights.entries()) {
       if (index < quality.lights) scene.add(light);
       else scene.remove(light);
@@ -458,12 +488,23 @@ export function createWorld(init: WorldInit): WorldRender {
       if (visible) {
         entityGroup.position.set(entity.x, 0, entity.z);
         entityContact.position.set(entity.x, 0.013, entity.z);
-        entityGroup.rotation.y = Math.PI / 2 - entity.yaw;
+        const goalYaw = -entity.yaw - Math.PI / 2;
+        const difference = goalYaw - facing;
+        facing = Number.isFinite(facing) && dt > 0
+          ? facing + Math.atan2(Math.sin(difference), Math.cos(difference)) * Math.min(1, dt * 11)
+          : goalYaw;
+        entityGroup.rotation.y = facing;
         const chasing = entity.mode === 'chase' || entity.mode === 'grab';
-        // 玩家离得越远，它跑得越快（视觉上步频跟上）
-        const speed = chasing ? 5.4 : 1.4;
+        const speed = previousEntity && dt > 0
+          ? Math.min(7, Math.hypot(entity.x - previousEntity.x, entity.z - previousEntity.z) / dt) : 0;
         entityModel.update(dt, speed, chasing);
       }
+      if (!previousEntity) previousEntity = { x: entity.x, z: entity.z };
+      else {
+        previousEntity.x = entity.x;
+        previousEntity.z = entity.z;
+      }
+      for (const view of propViews.values()) view.update(dt);
 
       const dx = entity.x - state.x;
       const dz = entity.z - state.z;
@@ -496,6 +537,9 @@ export function createWorld(init: WorldInit): WorldRender {
     dispose() {
       tile.dispose();
       wallTile.dispose();
+      doorway?.geometry.dispose();
+      backing?.geometry.dispose();
+      backing?.material.dispose();
       floors.dispose();
       ceilings.dispose();
       walls.dispose();

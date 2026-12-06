@@ -56,7 +56,7 @@ try {
   await page.route(`${base}**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
-    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg' }[path.split('.').at(-1)];
+    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
     if (!contentType) return route.fulfill({ status: 404, body: '' });
     try {
       const body = await readFile(new URL(`../dist/${path}`, import.meta.url));

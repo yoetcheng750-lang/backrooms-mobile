@@ -267,6 +267,8 @@ input[type="range"]::-webkit-slider-thumb {
   display: block;
 }
 #hud.hidden { display: none; }
+#hud.is-measuring { display: block; visibility: hidden; }
+#hud.is-measuring * { transition: none; animation: none; scale: none; }
 
 /* ============================================================
    探索档案中心
@@ -871,7 +873,7 @@ input[type="range"]::-webkit-slider-thumb {
 /* ============================================================
    HUD 重排（按设计稿）
    ============================================================ */
-#hud .ico, .hud-probe .ico { width: 15px; height: 15px; fill: currentColor; opacity: .85; flex: 0 0 auto; }
+#hud .ico { width: 15px; height: 15px; fill: currentColor; opacity: .85; flex: 0 0 auto; }
 
 /* 左上状态卡 */
 .hud-status {
@@ -1135,7 +1137,7 @@ input[type="range"]::-webkit-slider-thumb {
 .map-grid i.player { background: #ffdf75; }
 
 /* The same control sizes and center-based bounds apply in the HUD and the editor. */
-#hud, #layoutStage, .hud-probe {
+#hud, #layoutStage {
   --stick-size: clamp(86px, 27vh, 124px);
   --action-size: clamp(50px, 13vh, 60px);
   --menu-button-width: 56px;
@@ -1150,11 +1152,10 @@ input[type="range"]::-webkit-slider-thumb {
   --nav-size: clamp(44px, 6vw, 54px);
   --control-gap: 8px;
 }
-#hud, .hud-probe {
+#hud {
   inset: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
          max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
-.hud-probe { position: fixed; visibility: hidden; pointer-events: none; }
 .hud-info {
   position: absolute; top: 0; left: 0;
   display: grid; gap: 8px;
@@ -1216,7 +1217,7 @@ input[type="range"]::-webkit-slider-thumb {
   --default-x: 50%;
   --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));
 }
-#hud [data-drag], #layoutStage [data-drag], .hud-probe [data-drag] {
+#hud [data-drag], #layoutStage [data-drag] {
   --scale: var(--control-scale, 1);
   --half-x: calc(var(--control-width) * var(--scale) / 2);
   --half-y: calc(var(--control-height) * var(--scale) / 2);
@@ -1232,7 +1233,7 @@ input[type="range"]::-webkit-slider-thumb {
 #layoutStage [data-drag] > * { pointer-events: none; }
 
 @media (max-width: 690px) {
-  #hud, #layoutStage, .hud-probe { --slot-size: clamp(29px, 5.5vw, 36px); }
+  #hud, #layoutStage { --slot-size: clamp(29px, 5.5vw, 36px); }
   [data-drag="run"] {
     --default-x: calc(var(--stick-size) + var(--control-width) / 2 + var(--control-gap));
     --default-y: calc(100% - var(--control-height) / 2 - var(--control-gap));

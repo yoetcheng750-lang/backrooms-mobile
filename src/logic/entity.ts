@@ -1,4 +1,5 @@
 import { HEARING_THRESHOLD, hears, type SoundEvent } from './hearing';
+import { reachableCells } from './level';
 import { CELL_SIZE_METERS, findPath, isWalkable, type GridPoint, type MazeGrid } from './maze';
 
 export type EntityMode = 'dormant' | 'patrol' | 'investigate' | 'chase' | 'grab';
@@ -21,8 +22,8 @@ export interface EntityConfig {
 
 export const DEFAULT_ENTITY: EntityConfig = {
   patrolSpeed: 1.3,
-  // 玩家冲刺 5.0，它必须更快一点才追得上
-  chaseSpeed: 5.35,
+  // 玩家冲刺 5.4 m/s；实体只略快，玩家仍可利用转角。
+  chaseSpeed: 5.65,
   sightRadius: 20,
   hearingRadius: 24,
   grabRadius: 1.5,
@@ -74,6 +75,16 @@ export function entityCell(state: EntityState): GridPoint {
   };
 }
 
+/** Spawn on the connected floor, away from the player's designated starting cell. */
+export function pickEntitySpawn(grid: MazeGrid, seed: number): GridPoint {
+  const reach = [...reachableCells(grid, grid.spawn.x, grid.spawn.y)];
+  const candidates = reach.filter(([, distance]) => distance >= 8 && distance <= 13);
+  const [cell] = candidates.length ? candidates[(seed >>> 0) % candidates.length]! : reach.at(-1) ?? [];
+  if (!cell) return grid.spawn;
+  const [x, y] = cell.split(',').map(Number);
+  return { x: x!, y: y! };
+}
+
 function cellWorld(gx: number, gy: number): { x: number; z: number } {
   return { x: (gx + 0.5) * CELL_SIZE_METERS, z: (gy + 0.5) * CELL_SIZE_METERS };
 }
@@ -111,10 +122,12 @@ export function hasLineOfSight(grid: MazeGrid, a: GridPoint, b: GridPoint): bool
   let err = dx - dy;
 
   for (let guard = 0; guard < 4096; guard += 1) {
-    if (x0 === x1 && y0 === y1) return true;
     if (!isWalkable(grid, x0, y0)) return false;
+    if (x0 === x1 && y0 === y1) return true;
 
     const e2 = err * 2;
+    if (e2 > -dy && e2 < dx &&
+        !isWalkable(grid, x0 + sx, y0) && !isWalkable(grid, x0, y0 + sy)) return false;
     if (e2 > -dy) {
       err -= dy;
       x0 += sx;
@@ -175,6 +188,21 @@ function followPath(state: EntityState, speed: number, dt: number): void {
   }
 }
 
+function worldLineClear(
+  grid: MazeGrid, x: number, z: number, endX: number, endZ: number, margin = 0,
+): boolean {
+  const steps = Math.max(1, Math.ceil(Math.hypot(endX - x, endZ - z) / 0.22));
+  const offsets = margin ? [[margin, 0], [-margin, 0], [0, margin], [0, -margin]] as const : [[0, 0]] as const;
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps;
+    for (const [ox, oz] of offsets) {
+      if (!isWalkable(grid, Math.floor((x + (endX - x) * t + ox) / CELL_SIZE_METERS),
+        Math.floor((z + (endZ - z) * t + oz) / CELL_SIZE_METERS))) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * 看见人之后的直线扑击：不走格子中心，直接朝玩家位置推进。
  * 只有在目标格确实可通行时才采用，否则退回 A*。
@@ -195,19 +223,7 @@ function pursueDirect(
   const nx = state.x + (dx / dist) * step;
   const nz = state.z + (dz / dist) * step;
 
-  // 中途点也要检查，避免贴着墙角时一步跨进墙里
-  const midX = state.x + (dx / dist) * step * 0.5;
-  const midZ = state.z + (dz / dist) * step * 0.5;
-  const midCell = {
-    x: Math.floor(midX / CELL_SIZE_METERS),
-    y: Math.floor(midZ / CELL_SIZE_METERS),
-  };
-  const cell = {
-    x: Math.floor(nx / CELL_SIZE_METERS),
-    y: Math.floor(nz / CELL_SIZE_METERS),
-  };
-
-  if (!isWalkable(grid, midCell.x, midCell.y) || !isWalkable(grid, cell.x, cell.y)) return false;
+  if (!worldLineClear(grid, state.x, state.z, nx, nz, 0.32)) return false;
 
   state.x = nx;
   state.z = nz;
@@ -233,7 +249,9 @@ export function stepEntity(
     y: Math.floor(player.z / CELL_SIZE_METERS),
   };
 
-  const sees = distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell);
+  const sees = distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell) &&
+    worldLineClear(grid, state.x, state.z, player.x, player.z);
+  const previousMode = state.mode;
 
   // 听觉：脚步声 + 额外声源，都要经过墙体衰减
   let heardStrength = 0;
@@ -267,7 +285,7 @@ export function stepEntity(
   if (sees) {
     state.alert = Math.min(1, state.alert + dt * 3.2);
     state.lastKnown = { x: player.x, z: player.z };
-    state.memory = config.memoryTime;
+    if (previousMode === 'chase' || state.alert >= config.chaseThreshold) state.memory = config.memoryTime;
   } else if (hearsSomething && heardAt) {
     // 声音只引来查看，不建立长期记忆；定位是模糊的
     state.alert = Math.min(1, state.alert + dt * 1.6 * heardStrength);
@@ -279,7 +297,7 @@ export function stepEntity(
   if (state.memory > 0) state.memory = Math.max(0, state.memory - dt);
 
   // ---- 抓取判定 ----
-  if (distance <= config.grabRadius) {
+  if (distance <= config.grabRadius && sees) {
     state.mode = 'grab';
     state.grabbed = true;
     return { mode: state.mode, distance, grabbed: true };
@@ -300,35 +318,35 @@ export function stepEntity(
   // 近身且有视线：直接扑，不再绕格子中心
   if (state.mode === 'chase' && sees && distance < config.directPursuitRange) {
     if (pursueDirect(grid, state, player, speed, dt)) {
+      state.path = [];
+      state.pathIndex = 0;
+      state.repel = 0;
       return { mode: state.mode, distance, grabbed: state.grabbed };
     }
   }
 
   // ---- 路径规划 ----
   state.repel -= dt;
-  const needPath = state.path.length === 0 || state.repel <= 0;
+  const needPath = state.mode !== previousMode || (state.repel <= 0 && (state.mode === 'chase' || state.path.length === 0));
 
   if (needPath) {
     state.repel = state.mode === 'chase' ? config.repathInterval : 1.6;
 
-    if (state.mode === 'chase' || state.mode === 'investigate') {
-      const goal = state.lastKnown
-        ? {
-            x: Math.floor(state.lastKnown.x / CELL_SIZE_METERS),
-            y: Math.floor(state.lastKnown.z / CELL_SIZE_METERS),
-          }
-        : null;
-      if (goal && isWalkable(grid, goal.x, goal.y)) {
-        state.path = findPath(grid, selfCell, goal);
-        state.pathIndex = 0;
-      }
+    const known = state.lastKnown;
+    let goal: GridPoint | null = null;
+    if (state.mode === 'patrol') {
+      state.seed = (Math.imul(state.seed, 1664525) + 1013904223) >>> 0;
+      goal = pickPatrolTarget(grid, selfCell, lcg(state.seed));
+    } else if (known) {
+      goal = { x: Math.floor(known.x / CELL_SIZE_METERS), y: Math.floor(known.z / CELL_SIZE_METERS) };
+    }
+    state.path = goal ? findPath(grid, selfCell, goal) : [];
+    const next = state.path[1];
+    if (next) {
+      const waypoint = cellWorld(next.x, next.y);
+      state.pathIndex = worldLineClear(grid, state.x, state.z, waypoint.x, waypoint.z, 0.29) ? 1 : 0;
     } else {
-      const random = lcg((state.seed + state.repel * 100) | 0);
-      const target = pickPatrolTarget(grid, selfCell, random);
-      if (target) {
-        state.path = findPath(grid, selfCell, target);
-        state.pathIndex = 0;
-      }
+      state.pathIndex = 0;
     }
   }
 

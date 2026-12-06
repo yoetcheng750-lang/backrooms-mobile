@@ -1,8 +1,9 @@
 import type { MoveMode } from '../logic/player';
 import { createFootsteps } from './footsteps';
+import { createDangerAudio, type ThreatPosition } from './danger';
 
 /** Procedural environment and interaction layers mixed with the recorded samples. */
-export type AudioCue = 'switch' | 'door' | 'locker' | 'paper' | 'battery' | 'power';
+export type AudioCue = 'switch' | 'door' | 'locker' | 'paper' | 'battery' | 'power' | 'blocked' | 'empty';
 
 export interface AudioState {
   /** 玩家速度（米/秒） */
@@ -14,6 +15,8 @@ export interface AudioState {
   powered?: boolean;
   /** 碰撞处理后的移动档位，用于播放脚步。 */
   movement?: MoveMode;
+  exhausted?: boolean;
+  threat?: ThreatPosition;
 }
 
 export interface AudioRig {
@@ -23,7 +26,6 @@ export interface AudioRig {
   setPaused(value: boolean): void;
   stopFootsteps(): void;
   cue(name: AudioCue): void;
-  entityCue(pan: number, strength: number, occluded: boolean): void;
   update(dt: number, state: AudioState): void;
   /** 被抓的那一下：低频重击 + 噪声爆裂 */
   impact(): void;
@@ -46,6 +48,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
   let noise: AudioBuffer | null = null;
 
   let footsteps: ReturnType<typeof createFootsteps> | null = null;
+  let danger: ReturnType<typeof createDangerAudio> | null = null;
   let beatTimer = 0;
   let metalTimer = 12;
   let running = false;
@@ -191,6 +194,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         master.gain.value = volume;
         master.connect(context.destination);
         footsteps = createFootsteps(context, master, noise);
+        danger = createDangerAudio(context, master, noise);
         humGain = startHum(context, master);
         startLayers(context, master);
         // 进场提示音：一声低沉闷响，确认真的出声了
@@ -207,7 +211,10 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
 
     setPaused(value) {
       paused = value;
-      if (value) footsteps?.reset();
+      if (value) {
+        footsteps?.reset();
+        danger?.reset();
+      }
       const context = ctx;
       if (!context || !master || disposed) return;
       master.gain.setTargetAtTime(value ? 0 : volume, context.currentTime, 0.025);
@@ -219,6 +226,12 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       if (!ctx || !master || !running || paused) return;
       const now = ctx.currentTime;
       switch (name) {
+        case 'blocked':
+          noiseBurst(ctx, master, 0.105, 390, 1.45, 0.08);
+          break;
+        case 'empty':
+          noiseBurst(ctx, master, 0.042, 740, 1.15, 0.039);
+          break;
         case 'switch':
           noiseBurst(ctx, master, 0.055, 1900, 1.1, 0.082, 'highpass');
           break;
@@ -244,11 +257,6 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       }
     },
 
-    entityCue(pan, strength, occluded) {
-      if (!ctx || !master || !running || paused || !(strength > 0.015)) return;
-      noiseBurst(ctx, master, 0.49, occluded ? 135 : 265, 1.25, 0.27 * strength, 'bandpass', pan);
-    },
-
     update(dt: number, state: AudioState) {
       if (!ctx || !master || !running || paused) return;
 
@@ -265,6 +273,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       if (airGain) airGain.gain.value = 0.018 + 0.005 * Math.sin(ctx.currentTime * 0.25);
 
       footsteps?.update(dt, state.speed, state.movement ?? 'idle');
+      danger?.update(dt, state.threat, state.mode === 'chase', state.exhausted ?? false);
 
       // 心跳：追逐时最明显
       if (state.stress > 0.18) {
@@ -307,6 +316,8 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       running = false;
       footsteps?.dispose();
       footsteps = null;
+      danger?.dispose();
+      danger = null;
       humGain = airGain = pressureGain = null;
       master = null;
       if (ctx && ctx.state !== 'closed') {

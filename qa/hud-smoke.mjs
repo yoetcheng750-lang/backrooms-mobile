@@ -29,7 +29,7 @@ try {
   await page.route(`${base}**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
-    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg' }[path.split('.').at(-1)];
+    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
     if (!contentType) return route.fulfill({ status: 404, body: '' });
     try {
       const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
@@ -65,6 +65,7 @@ try {
   await page.locator('#btnSaveFormOk').tap();
   await page.locator('#hud').waitFor({ state: 'visible', timeout: 60_000 });
   await hidden(page, '#loading');
+  await page.waitForFunction(() => document.querySelector('#view')?.dataset.entityModel === 'tendril');
   console.log('✓ WebGL scene initialized');
 
   const canvasSize = () => page.locator('#view').evaluate(({ width, height }) => [width, height]);
@@ -146,10 +147,30 @@ try {
   await visible(page, '#settings');
   assert.equal(await page.evaluate(() => localStorage.getItem('backrooms.layout.v2')), null);
   await page.locator('#btnLayoutEdit').tap();
+  const stage = page.locator('#layoutStage');
+  async function moveControl(key, targetX, targetY) {
+    const current = await stage.locator(`[data-drag="${key}"]`).boundingBox();
+    const target = await stage.boundingBox();
+    await page.mouse.move(current.x + current.width / 2, current.y + current.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width * targetX, target.y + target.height * targetY, { steps: 5 });
+    await page.mouse.up();
+  }
+  await moveControl('stick', 0.5, 0.5);
+  await moveControl('interact', 0.5, 0.5);
+  await page.locator('#btnPresetNew').tap();
+  assert.match(await page.locator('#notice').textContent(), /实战区域的控件会重叠/);
+  assert.equal(await page.locator('#layoutPresets button').count(), 1);
+  await page.locator('#btnLayoutReset').tap();
+  await moveControl('interact', 0.5, 0.5);
+  await page.locator('#btnPresetNew').tap();
+  assert.equal(await page.locator('#layoutPresets button.active').textContent(), '预设 1');
   await page.locator('#btnLayoutSave').tap();
   assert.ok(await page.locator('#layoutEditor').evaluate((el) => el.classList.contains('hidden')), await page.locator('#notice').textContent());
   await visible(page, '#settings');
-  assert.ok(await page.evaluate(() => localStorage.getItem('backrooms.layout.v2')));
+  const position = await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.layout.v2')).interact);
+  assert.ok(Math.abs(position.x - 0.5) < 0.01 && Math.abs(position.y - 0.5) < 0.01);
+  console.log('✓ Centered presets save and genuine overlap is rejected');
   await page.locator('#btnCloseSettings2').tap();
   await page.locator('#btnSettings').tap();
   await page.locator('#settingsNav [data-tab="game"]').tap();

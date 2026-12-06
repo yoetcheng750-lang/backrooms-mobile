@@ -1,6 +1,7 @@
-import { Box3, Group, Mesh, Vector3 } from 'three';
+import { Box3, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { createPropView } from './props';
+import { createDoorway } from './doorway';
 
 describe('门板与合页', () => {
   for (const [kind, frameFront] of [['locker', 0.26], ['exit', 0.1]] as const) {
@@ -12,6 +13,7 @@ describe('门板与合页', () => {
         const handle = hinge.children[1] as Mesh;
         const previousHandle = handle.getWorldPosition(new Vector3());
         view.setState('open');
+        for (let frame = 0; frame < 90; frame += 1) view.update(1 / 60);
         const openAngle = hinge.rotation.y;
         expect(openAngle).toBeCloseTo(-Math.PI / 2);
         expect(handle.getWorldPosition(new Vector3()).distanceTo(previousHandle)).toBeGreaterThan(0.5);
@@ -21,10 +23,25 @@ describe('门板与合页', () => {
           expect(new Box3().setFromObject(leaf).min.z).toBeGreaterThan(frameFront + 0.005);
         }
         view.setState('idle');
+        for (let frame = 0; frame < 90; frame += 1) view.update(1 / 60);
         expect(handle.getWorldPosition(new Vector3()).distanceTo(previousHandle)).toBeLessThan(0.00001);
       } finally {
         view.dispose();
       }
     });
+  }
+});
+
+it('出口墙体只在门洞内让视线穿过，左右和门楣仍是墙', () => {
+  const wall = new Mesh(createDoorway(3), new MeshBasicMaterial());
+  const ray = new Raycaster();
+  try {
+    for (const [x, y, expected] of [[0, 1.45, false], [-1, 1.45, true], [1, 1.45, true], [0, 2.5, true]] as const) {
+      ray.set(new Vector3(x, y, 2), new Vector3(0, 0, -1));
+      expect(ray.intersectObject(wall).length > 0).toBe(expected);
+    }
+  } finally {
+    wall.geometry.dispose();
+    wall.material.dispose();
   }
 });

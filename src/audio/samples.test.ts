@@ -23,11 +23,11 @@ afterEach(() => vi.unstubAllGlobals());
 it('同一条采样回到播放池时音量不累乘，静音也不漏音', () => {
   const ambient = createAmbient(0.8);
   window.dispatchEvent(new Event('pointerdown'));
-  for (let i = 0; i < 8; i += 1) ambient.growl(0.5);
+  for (let i = 0; i < 8; i += 1) ambient.playSample('door', 0.5);
   expect(Sample.played[0]?.source).toBe(Sample.played[4]?.source);
-  expect(Sample.played.every(({ volume }) => Math.abs(volume - 0.34) < 0.000001)).toBe(true);
+  expect(Sample.played.every(({ volume }) => Math.abs(volume - 0.28) < 0.000001)).toBe(true);
   ambient.setVolume(0);
-  ambient.growl(1);
+  ambient.playSample('door');
   expect(Sample.played.at(-1)?.volume).toBe(0);
   ambient.dispose();
 });
