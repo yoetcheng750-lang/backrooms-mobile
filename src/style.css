@@ -1422,7 +1422,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: radial-gradient(circle at 50% 44%, rgba(38,34,22,.8), rgba(10,11,9,.6));
   color: var(--text-sub);
 }
-.hud-interact svg { width: 24px; height: 24px; fill: currentColor; }
+.hud-interact svg { width: 21px; height: 21px; fill: currentColor; }
 .hud-interact span { font-size: 10px; letter-spacing: 1px; }
 .hud-interact.on {
   border-color: var(--gold); color: #fff2cc;
@@ -1614,7 +1614,8 @@ input[type="range"]::-webkit-slider-thumb {
   --menu-button-height: 44px;
   --action-width: max(var(--action-size), var(--menu-button-width));
   --action-height: calc(2 * var(--action-size) + 2 * var(--action-gap) + var(--menu-button-height));
-  --interact-size: calc(var(--action-size) + 8px);
+  /* 交互键原来比动作键大 8px，手机上视觉过重，缩到同级 */
+  --interact-size: var(--action-size);
   --action-gap: 8px;
   --slot-size: clamp(30px, 5.5vw, 50px);
   --arrow-size: 22px;

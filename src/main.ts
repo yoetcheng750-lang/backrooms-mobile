@@ -1248,6 +1248,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let crouching = false;
   let activeHideSpot: HideSpot | null = null;
   let hideBlend = 0;
+  /** 躲藏时长：满 5 秒触发一次「脱身」把实体赶远 */
+  let hideRestTimer = 0;
   /** 洞口探头：以洞口正前方为 0，左右各 54°（比原来的 34° 明显得多） */
   const PEEK_LIMIT = 0.95;
   let hideTransition: { spot: HideSpot; entering: boolean; elapsed: number; fromX: number; fromZ: number; fromYaw: number } | null = null;
@@ -1296,6 +1298,44 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     updateCrouchButton();
   }
 
+  /**
+   * 躲在洞里满 5 秒：所有实体被赶到 20 米外。
+   * 目标必须是可达、可走、且离玩家至少 20 米的格子，不会穿墙。
+   */
+  function repelEntities(): void {
+    const targets = [entity, secondEntity].filter((e): e is EntityState => !!e);
+    if (!targets.length) return;
+    let moved = 0;
+    for (const active of targets) {
+      const gx = Math.floor(player.x / CELL_SIZE_METERS);
+      const gz = Math.floor(player.z / CELL_SIZE_METERS);
+      const far: Array<{ x: number; y: number; dist: number }> = [];
+      const radius = 22;
+      for (let y = gz - radius; y <= gz + radius; y += 1) {
+        for (let x = gx - radius; x <= gx + radius; x += 1) {
+          if (!isWalkable(activeGrid, x, y)) continue;
+          const wx = (x + 0.5) * CELL_SIZE_METERS;
+          const wz = (y + 0.5) * CELL_SIZE_METERS;
+          const meters = Math.hypot(wx - player.x, wz - player.z);
+          // 20~26 米之间挑：足够远，又不至于跑出地图
+          if (meters >= 20 && meters <= 26) far.push({ x, y, dist: meters });
+        }
+      }
+      if (!far.length) continue;
+      const pick = far[Math.floor(Math.random() * far.length)]!;
+      active.x = (pick.x + 0.5) * CELL_SIZE_METERS;
+      active.z = (pick.y + 0.5) * CELL_SIZE_METERS;
+      active.path.length = 0;
+      active.pathIndex = 0;
+      active.mode = 'patrol';
+      active.alert = 0;
+      active.memory = 0;
+      active.lastKnown = null;
+      moved += 1;
+    }
+    if (moved) notify('它们暂时走远了', 'good');
+  }
+
   function hidingCheckpoint() {
     const spot = activeHideSpot ?? hideTransition?.spot;
     return spot ? { x: spot.entryX, z: spot.entryZ, yaw: hideViewYaw(spot), pitch: 0 }
@@ -1338,9 +1378,29 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }
 
   hideBtn?.addEventListener('click', () => {
-    if (currentScreen !== 'none' || dying > 0) return;
-    if (activeHideSpot || hideTransition || godMode) return;
-    toggleCrouchOrHide();
+    if (currentScreen !== 'none' || dying > 0 || godMode) return;
+    // 已经在洞里：按这个键就出来
+    if (activeHideSpot && !hideTransition) {
+      toggleCrouchOrHide();
+      return;
+    }
+    if (hideTransition) return;
+    // 不看朝向，直接挑最近的可用洞口 —— 按钮出现的前提就是站在洞边
+    const nearest = level.hideSpots
+      .filter((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 2.6)
+      .sort((a, b) => Math.hypot(player.x - a.entryX, player.z - a.entryZ) - Math.hypot(player.x - b.entryX, player.z - b.entryZ))[0];
+    if (!nearest) {
+      notify('附近没有可以进入的洞口', 'warn');
+      return;
+    }
+    if ((hideCooldowns.get(nearest.id) ?? 0) > 0) {
+      notify('这个洞口还没冷却完', 'warn');
+      return;
+    }
+    hideTransition = { spot: nearest, entering: true, elapsed: 0, fromX: player.x, fromZ: player.z, fromYaw: yaw };
+    crouching = true;
+    audio.cue('locker');
+    updateCrouchButton();
   }, { signal: sig });
 
   crouchButton?.classList.remove('on');
@@ -1720,6 +1780,16 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
         let speed = result.speed;
         if (hiding && player.chocolate) player.chocolate = Math.max(0, player.chocolate - dt);
+        // 躲进洞里：体力快速回复，同时启动「脱身」计时
+        if (hiding) {
+          player.stamina = Math.min(1, player.stamina + dt * 0.55);
+          hideRestTimer += dt;
+          if (hideRestTimer >= 5) {
+            hideRestTimer = -999;   // 一次躲藏只触发一次
+            repelEntities();
+          }
+        }
+        else hideRestTimer = 0;
         for (const car of parkingCars) {
           const nx = -car.wall!.dx; const nz = -car.wall!.dz;
           const x = car.x + nx*.58; const z = car.z + nz*.58;
