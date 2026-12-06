@@ -395,14 +395,27 @@ export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map:
   });
   const depth = Math.max(...reach.values());
   function availableWalls() { return wallCandidates.filter(cell => !occupied.has(cell.key)); }
-  function add(id: string, name: string, feature: Operation, fraction: number, loot?: PropDef['loot'], circuit?: string): void {
-    const candidates = availableWalls().filter(c => !grid.warehouseExit || c.x < grid.warehouseExit.gate.x);
-    candidates.sort((a,b) => Math.abs(a.dist - depth * fraction) - Math.abs(b.dist - depth * fraction));
-    const cell = candidates[(seed >>> 0) % Math.max(1, Math.min(6, candidates.length))];
-    if (!cell) return;
+  function add(id: string, name: string, feature: Operation, fraction: number, loot?: PropDef['loot'], circuit?: string): boolean {
+    // 原来候选为空就直接 return，不报错也不重试：
+    // 极端情况下 steam-1..4 一个都放不下，整关的危险机制会静默消失，
+    // 而 requiredObjectives 只查 mains/isolation/exit，查不出这种缺失。
+    // 现在退化为「在剩余候选里按距离挑最接近的」，一个候选都没有才失败并记录。
+    const preferred = availableWalls().filter(c => !grid.warehouseExit || c.x < grid.warehouseExit.gate.x);
+    const pool = preferred.length ? preferred : availableWalls();
+    if (!pool.length) {
+      missingProps.push(`${id}(${feature})`);
+      return false;
+    }
+    pool.sort((a, b) => Math.abs(a.dist - depth * fraction) - Math.abs(b.dist - depth * fraction));
+    const window = Math.max(1, Math.min(6, pool.length));
+    const cell = pool[(seed >>> 0) % window]!;
     occupied.add(cell.key);
     props.push({ id, name, feature, circuit, kind: 'locker', radius: 2.5, ...wallPosition(cell, 0.32), loot });
+    return true;
   }
+
+  /** 放不下的物件（墙面不够时），交给 validateLevel 报告 */
+  const missingProps: string[] = [];
 
   const stock = { id: 'power_cell', count: 1 } as const;
   const snack = { id: 'chocolate', count: 1 } as const;
@@ -410,11 +423,11 @@ export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map:
   const pipes = map.id === 'level-2';
   if (parking || pipes) {
     const main = props.findIndex((prop) => prop.id === 'mains');
-    if (main >= 0) props[main] = { ...props[main]!, name: parking ? '卷帘门控制器' : '应急控制系统', feature: parking && !grid.warehouseExit ? 'shutter' : undefined };
+    if (main >= 0) props[main] = { ...props[main]!, radius: 2.5, name: parking ? '卷帘门控制器' : '应急控制系统', feature: parking && !grid.warehouseExit ? 'shutter' : undefined };
     const oldBreakers = props.filter(({ kind }) => kind === 'breaker');
     for (const [i, p] of oldBreakers.entries()) {
       const index = props.indexOf(p);
-      props[index] = { ...p, id: parking ? `light-${i + 1}` : `isolation-${i + 1}`, kind: 'locker',
+      props[index] = { ...p, id: parking ? `light-${i + 1}` : `isolation-${i + 1}`, kind: 'locker', radius: 2.5,
         name: parking ? `区域照明 ${i + 1}` : `主回路隔离阀 ${i + 1}`, feature: parking ? 'light' : 'isolation', circuit: String(i + 1) };
     }
   }

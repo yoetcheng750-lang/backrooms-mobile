@@ -1,5 +1,5 @@
 import { GAME_CONFIG, DIFFICULTIES, type DifficultyId } from './config';
-import { BATTERIES_REQUIRED, CAUSE_LABELS, ESCAPE_SECONDS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
+import { BATTERIES_REQUIRED, CAUSE_LABELS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
 import { loadSanity, restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
 import { createAudio } from './audio/rig';
@@ -1125,7 +1125,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         const advanced = updateSave(active.id, { playTime: active.playTime + Math.floor((performance.now() - savedThrough) / 1000),
           snapshot: { seed, levelId: next, sanity, player: { x: 0, z: 0, yaw: 0, pitch: 0 },
             inventory: { slots: nextInventory, selected: inventory.selected }, torch: { ...torch },
-            quest: { id: questIdFor(nextMap), steps: [] }, archives: [] } });
+            quest: { id: questIdFor(nextMap), steps: [] }, archives: [...archives] } });
         if (advanced) { stop(false); void begin(getSave(active.id), true); return; }
         notify('无法写入存档，已保留关卡进度。请再次推门。', 'warn');
         cleared = false;
@@ -1379,7 +1379,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     input.dispose();
     // 3) 停掉 AudioContext 与采样（风声、脚步、低吼）
     audio.dispose();
-    levelMusic?.halt();
+    stopLevelMusic();
     ambient?.stopWind();
     ambient?.setDucked(false);
     // 4) 释放渲染资源，画布交回菜单场景
@@ -1571,7 +1571,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     }
     if (nightmareStatus && !status) status = nightmareStatus;
     if (health < 1 && map.id === 'level-2' && !status) status = `蒸汽损伤 · 剩余生命 ${Math.max(0, Math.ceil(health * 100))}%`;
-    if (health <= 0) beginDeath('steam');
+    if (health <= 0 && !godMode) beginDeath('steam');
     if (sanity === 0) status = `理智耗尽 · ${Math.max(0, Math.ceil(SANITY_COUNTDOWN - zeroElapsed))} 秒内饮用杏仁水`;
     if ((player.chocolate ?? 0) > 0 && !status) status = `巧克力增益 · ${Math.ceil(player.chocolate!)} 秒`;
     if (status !== lastStatus) {
@@ -1708,7 +1708,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           }
           const event = stepEntity(activeGrid, active, player, loudness, dt, entityConfig(active.kind, lit, diff),
             interactionSounds, concealed, concealed ? lastHideExit : undefined, player.flyY ?? 0);
-          if (event.grabbed && !exitTimer) {
+          // 上帝模式：抓取判定整条跳过。否则站在地面上开上帝模式照样被抓死
+          // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
+          if (event.grabbed && !exitTimer && !godMode) {
             const start = (active === secondEntity ? secondEncounter : encounter)?.spawn;
             if (start) recentDefeats.set(encounterKey, { spawnedAt: start, caughtAt: { x: player.x, z: player.z } });
             beginDeath(active.kind);
@@ -3158,7 +3160,7 @@ function bindMenu(): void {
         deathSaveId = null;
         const retry = slot ? { ...slot, snapshot: { ...slot.snapshot, sanity: lastDeathCause === 'sanity' && (slot.snapshot.sanity ?? 1) === 0 ? 0.15 : slot.snapshot.sanity,
           operation: slot.snapshot.operation ? { ...slot.snapshot.operation, health: 1, zeroElapsed: 0,
-            escape: slot.snapshot.operation.escape === undefined ? undefined : ESCAPE_SECONDS } : undefined } } : null;
+            escape: slot.snapshot.operation.escape === undefined ? undefined : DIFFICULTIES[settings.difficulty ?? 'standard'].escapeSeconds } : undefined } } : null;
         void begin(retry);
       } else {
         deathSaveId = null;

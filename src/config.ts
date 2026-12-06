@@ -75,7 +75,11 @@ export const GAME_CONFIG = {
     // 原来是 10 秒周期、1.6 秒喷射。喷射期每秒扣 0.68 血，等于站进去 1.5 秒就死，
     // 玩家来不及判断节奏。改成周期 11 秒、喷射 1.2 秒、伤害 0.34。
     steamCycleSeconds: 11,
-    steamEmergencyCycleSeconds: 6.7,
+    // 关完两处隔离阀后蒸汽进入"紧急"周期。
+    // 原来是 6.7 秒（普通 11 秒），等于玩家刚推进完主线、压力反而翻倍，
+    // 而这个时候倒计时才开始，很容易直接被逼死。改成 9 秒：
+    // 仍然比平时紧，但留得出一次完整的「预警 → 喷射 → 冷却」判断。
+    steamEmergencyCycleSeconds: 9,
     steamCycleStep: 0.8,
     steamPhaseOffset: 1.81,
     steamPressureTail: 5,
