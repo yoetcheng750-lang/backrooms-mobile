@@ -13,7 +13,9 @@ export type AudioCue =
   /** 卷帘门启动：链条拉动 + 帘片卷起的连续哗啦 */
   | 'shutter'
   /** 梦魇刷出：短促的追逐 stinger */
-  | 'dream';
+  | 'dream'
+  /** 成就解锁：两声上扬的清脆电子音，模仿 Steam 成就提示 */
+  | 'achievement';
 
 export interface AudioLampSource {
   readonly x: number;
@@ -492,6 +494,31 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           noiseBurst(ctx, normalMix, 0.095, 2420, 1.7, 0.095);
           thump(ctx, normalMix, now + 0.08, 0.18);
           break;
+        case 'achievement': {
+          // 两声上行：A5 → E6，各约 0.18 秒，第二声更亮
+          for (const [index, freq] of [880, 1318.5].entries()) {
+            const context = ctx;
+            window.setTimeout(() => {
+              if (ctx !== context || !normalMix || paused) return;
+              const start = context.currentTime;
+              for (const [mult, gainValue] of [[1, 0.19], [2, 0.06]] as const) {
+                const osc = context.createOscillator();
+                const gain = context.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq * mult, start);
+                osc.connect(gain);
+                gain.connect(normalMix!);
+                gain.gain.setValueAtTime(0.0001, start);
+                gain.gain.exponentialRampToValueAtTime(gainValue, start + 0.008);
+                gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.42);
+                osc.start(start);
+                osc.stop(start + 0.44);
+                osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+              }
+            }, index * 165);
+          }
+          break;
+        }
         case 'dream': {
           // 梦魇刷出：先一记低频压迫，再叠三层上行嘶鸣，制造「被盯上」的瞬间
           thump(ctx, normalMix, now, 0.62);

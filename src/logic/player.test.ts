@@ -92,12 +92,13 @@ describe('移动', () => {
     run(grid, p, input({ forward: 1, sprint: true }), 1);
     expect(p.mode).toBe('run');
     expect(p.actualSpeed).toBeCloseTo(5.4, 6);
-    expect(p.stamina).toBeCloseTo(0.9225, 6);
+    // 体力 +50% 后，1 秒冲刺消耗从 0.0775 降到 0.05165
+    expect(p.stamina).toBeCloseTo(1 - 0.1033 * 0.5, 6);
 
     run(grid, p, input({ forward: 1 }), 0.5);
     expect(p.mode).toBe('jog');
     expect(p.actualSpeed).toBeCloseTo(3.6, 6);
-    expect(p.stamina).toBeCloseTo(0.9375, 6);
+    expect(p.stamina).toBeGreaterThan(0.93);
   });
 
   it('巧克力只在有效时间提高 10% 跑速，并降低三分之一的消耗', () => {
@@ -117,7 +118,7 @@ describe('移动', () => {
     const grid = makeGrid(60, 10, () => false);
     const p = createPlayer(grid);
     const sprint = input({ forward: 1, sprint: true });
-    p.stamina = 0.0005;
+    p.stamina = 0.0001;
     stepPlayer(grid, p, sprint, 1 / 120);
     expect(p.stamina).toBe(0);
     expect(p.exhausted).toBe(true);

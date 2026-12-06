@@ -43,7 +43,8 @@ export const DEFAULT_PLAYER_CONFIG: PlayerConfig = {
   accel: 42,
   friction: 14,
   bobRate: 2.4,
-  staminaRun: 0.155,
+  // 消耗速率降到 1/1.5，等效体力总量 +50%（满体力冲刺从 12.9 秒延长到 19.3 秒）
+  staminaRun: 0.1033,
   staminaJogRegen: 0.06,
   staminaWalkRegen: 0.1,
   staminaIdleRegen: 0.28,

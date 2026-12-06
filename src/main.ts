@@ -1,4 +1,8 @@
 import { GAME_CONFIG, DIFFICULTIES, type DifficultyId } from './config';
+import {
+  achievementById, evaluateAchievements, loadUnlocked, saveUnlocked,
+  type AchievementId, type AchievementSignals,
+} from './logic/achievements';
 import { BATTERIES_REQUIRED, CAUSE_LABELS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
 import { restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
@@ -51,6 +55,40 @@ let godMode = false;
  * 放在模块级是为了跨层累积 —— 通关进入下一层时 begin() 会重新执行，
  * 如果统计写在 begin() 里，Level 0 捡的东西到结算页就全丢了。
  */
+/** 已解锁的成就（跨局保留） */
+const unlockedAchievements = loadUnlocked();
+let achievementToastTimer = 0;
+/** 由 begin() 注册：成就音效要用关卡内的 WebAudio 上下文 */
+let achievementCue: (() => void) | undefined;
+
+function showAchievement(id: AchievementId): void {
+  const def = achievementById(id);
+  const box = document.getElementById('achievementToast');
+  const name = document.getElementById('achvName');
+  const note = document.getElementById('achvNote');
+  if (!box) return;
+  if (name) name.textContent = def.name;
+  if (note) note.textContent = def.note;
+  box.classList.remove('hidden');
+  // 强制回流，让滑入动画每次都重新播
+  void box.offsetWidth;
+  box.classList.add('show');
+  window.clearTimeout(achievementToastTimer);
+  achievementToastTimer = window.setTimeout(() => {
+    box.classList.remove('show');
+    window.setTimeout(() => box.classList.add('hidden'), 320);
+  }, 3200);
+  achievementCue?.();
+}
+
+/** 解锁并提示；已经解过的直接跳过 */
+function unlock(id: AchievementId): void {
+  if (unlockedAchievements.has(id)) return;
+  unlockedAchievements.add(id);
+  saveUnlocked(unlockedAchievements);
+  showAchievement(id);
+}
+
 const runStats = {
   /** 累计游玩毫秒（各层用时相加） */
   elapsedMs: 0,
@@ -463,6 +501,30 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let sanity = 1;
   // 背包右侧的大脑面板读这个
   hudSession.getSanity = () => sanity;
+  // 成就音效要用关卡内的 WebAudio 上下文
+  achievementCue = () => audio.cue('achievement');
+
+  // ---- 成就信号 ----
+  let achievementClock = 0;
+  const signals: {
+    travelled: number;
+    openedContainers: number;
+    hidInNiche: boolean;
+    pickedWrench: boolean;
+    chasedByEntity: boolean;
+    restoredPower: boolean;
+    escapedLevel: boolean;
+    banishedNightmare: boolean;
+  } = {
+    travelled: 0, openedContainers: 0, hidInNiche: false, pickedWrench: false,
+    chasedByEntity: false, restoredPower: false, escapedLevel: false, banishedNightmare: false,
+  };
+  function tickAchievements(delta: number): void {
+    achievementClock += delta;
+    if (achievementClock < 0.5) return;
+    achievementClock = 0;
+    for (const id of evaluateAchievements(signals satisfies AchievementSignals)) unlock(id);
+  }
   let wasLost = false;
   let sanityPercent = -1;
 
@@ -775,6 +837,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           if (propState.get(def.id) === 'active') return false;
           setProp(def.id, 'active');
           powered = true;
+          signals.restoredPower = true;
           if (map.id === 'level-0') world.setPowered(true);
           quests.complete(questId, 'mains');
           if (map.id === 'level-1') {
@@ -826,6 +889,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           const added = addItem(inventory, entry.id, entry.count);
           if (added > 0) {
             gained.push(`${ITEMS[entry.id].name}${added > 1 ? ` ×${added}` : ''}`);
+            if (entry.id === 'wrench') signals.pickedWrench = true;
             runStats.itemsFound += added;
           }
           if (added < entry.count) pending.push({ id: entry.id, count: entry.count - added });
@@ -838,6 +902,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           remainingLoot.delete(def.id);
           setProp(def.id, 'open');
           runStats.propsOpened += 1;
+          signals.openedContainers += 1;
           notify(`获得 ${gained.join('、')}`, 'good');
         }
 
@@ -1164,6 +1229,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   }
 
   function finishLevel(): void {
+    signals.escapedLevel = true;
+    tickAchievements(1);
     // 累加本层用时后按整次运行结算
   runStats.elapsedMs += performance.now() - startedAt;
   const seconds = Math.floor(runStats.elapsedMs / 1000);
@@ -1366,6 +1433,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
       if (transition.entering) {
         activeHideSpot = transition.spot;
         hideBlend = 1;
+        signals.hidInNiche = true;
         notify('按住屏幕左右拖动可以探头观察', 'info');
       } else {
         hideCooldowns.set(transition.spot.id, 20);
@@ -1780,6 +1848,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
         let speed = result.speed;
         if (hiding && player.chocolate) player.chocolate = Math.max(0, player.chocolate - dt);
+        // 成就：累计水平位移
+        signals.travelled += Math.hypot(player.x - before.x, player.z - before.z);
+        tickAchievements(dt);
+
         // 躲进洞里：体力快速回复，同时启动「脱身」计时
         if (hiding) {
           player.stamina = Math.min(1, player.stamina + dt * 0.55);
@@ -1860,6 +1932,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
             interactionSounds, concealed, concealed ? lastHideExit : undefined, player.flyY ?? 0, crouching);
           // 上帝模式：抓取判定整条跳过。否则站在地面上开上帝模式照样被抓死
           // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
+          if (active.mode === 'chase') signals.chasedByEntity = true;
           if (event.grabbed && !exitTimer && !godMode) {
             const start = (active === secondEntity ? secondEncounter : encounter)?.spawn;
             if (start) recentDefeats.set(encounterKey, { spawnedAt: start, caughtAt: { x: player.x, z: player.z } });
@@ -1930,7 +2003,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
         // 手电耗电（每帧只改数值，UI 按 4% 步进刷新，避免每帧重排）
         if (torch.on) {
-          torch.charge = Math.max(0, torch.charge - dt * 0.006);
+          // 手电耐久翻倍：0.6%/秒 → 0.3%/秒，满电从 166 秒延长到 333 秒
+          torch.charge = Math.max(0, torch.charge - dt * 0.003);
           if (torch.charge <= 0) {
             setTorchOn(false);
             refreshTorch();
@@ -1960,6 +2034,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         nightmareStatus = presence && apparition?.watching
           ? `梦魇 · 注视 ${Math.floor(presence.gazeSeconds)}/${NIGHTMARE_GAZE_SECONDS} 秒 · 别靠近` : '';
         world.setNightmare(presence);
+        if (apparition?.banished) signals.banishedNightmare = true;
         if (apparition?.killed) beginDeath('nightmare');
         canvas.style.filter = zeroElapsed > 0 ? `brightness(${Math.max(.17, 1 - zeroElapsed / SANITY_COUNTDOWN * .83)})` : '';
         world.setSubject(undefined);

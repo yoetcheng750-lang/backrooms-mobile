@@ -274,6 +274,50 @@ html, body {
   color: rgba(205, 216, 242, .3);
 }
 
+/* 成就解锁提示：右上角滑入 */
+.achv {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 60;
+  display: grid;
+  gap: 2px;
+  min-width: 190px;
+  padding: 10px 16px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 214, 130, .5);
+  background: linear-gradient(180deg, rgba(40, 34, 18, .94), rgba(16, 14, 8, .94));
+  box-shadow: 0 6px 26px rgba(0, 0, 0, .55);
+  transform: translateX(115%);
+  opacity: 0;
+  transition: transform .3s cubic-bezier(.2, .9, .3, 1), opacity .3s ease;
+  pointer-events: none;
+}
+
+.achv.show {
+  transform: translateX(0);
+  opacity: 1;
+}
+
+.achv.hidden { display: none; }
+
+.achv__tag {
+  font-size: 10px;
+  letter-spacing: .24em;
+  color: rgba(255, 214, 130, .72);
+}
+
+.achv__name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff2cc;
+}
+
+.achv__note {
+  font-size: 11px;
+  color: rgba(243, 234, 216, .52);
+}
+
 .run-summary {
   display: grid;
   gap: 6px;
