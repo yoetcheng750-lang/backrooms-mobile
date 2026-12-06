@@ -52,9 +52,19 @@ export function chooseEncounterStart(grid: MazeGrid, player: WorldPosition, prev
   return pool[Math.floor(random() * pool.length)]?.cell;
 }
 
-export function createEncounter(grid: MazeGrid, seed: number, previous?: PreviousEncounter, random = Math.random, kind: EntityKind = 'wanderer') {
+export function createEncounter(
+  grid: MazeGrid,
+  seed: number,
+  previous?: PreviousEncounter,
+  random = Math.random,
+  kind: EntityKind = 'wanderer',
+  /** 难度覆盖：未传则用 GAME_CONFIG 的默认值 */
+  tuning?: { graceSeconds: number; spawnProtectionSeconds: number },
+) {
+  const grace = tuning?.graceSeconds ?? SPAWN_GRACE_SECONDS;
+  const protection = tuning?.spawnProtectionSeconds ?? GAME_CONFIG.encounter.spawnProtectionSeconds;
   let elapsed = 0;
-  let nextAttempt = SPAWN_GRACE_SECONDS;
+  let nextAttempt = grace;
   let entity: EntityState | undefined;
   let spawnedAt: WorldPosition | undefined;
   return {
@@ -71,11 +81,11 @@ export function createEncounter(grid: MazeGrid, seed: number, previous?: Previou
         nextAttempt = elapsed + 1;
         return undefined;
       }
-      entity = createEntity(grid, cell, seed, GAME_CONFIG.encounter.spawnProtectionSeconds, kind);
+      entity = createEntity(grid, cell, seed, protection, kind);
       spawnedAt = { x: entity.x, z: entity.z };
       return entity;
     },
     get spawn() { return spawnedAt; },
-    get protectionLeft() { return Math.max(0, SPAWN_GRACE_SECONDS - elapsed); },
+    get protectionLeft() { return Math.max(0, grace - elapsed); },
   };
 }

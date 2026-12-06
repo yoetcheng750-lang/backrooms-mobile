@@ -836,6 +836,30 @@ input[type="range"]::-webkit-slider-thumb {
 .ui-row__note {
   font-size: 10px; line-height: 1.6; color: rgba(163, 164, 154, .55);
 }
+.ui-segment {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+
+.ui-segment button {
+  flex: 1 1 0;
+  padding: 9px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(0, 0, 0, .3);
+  color: rgba(243, 234, 216, .72);
+  font-size: 13px;
+  letter-spacing: .04em;
+  transition: background .12s, border-color .12s, color .12s;
+}
+
+.ui-segment button.active {
+  border-color: rgba(255, 214, 130, .62);
+  background: rgba(255, 214, 130, .16);
+  color: #ffe9b8;
+}
+
 .ui-inline {
   display: flex;
   gap: 8px;

@@ -1,4 +1,4 @@
-import { GAME_CONFIG } from './config';
+import { GAME_CONFIG, DIFFICULTIES, type DifficultyId } from './config';
 import { BATTERIES_REQUIRED, CAUSE_LABELS, ESCAPE_SECONDS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamPhase, type DeathCause } from './logic/operations';
 import { loadSanity, restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
@@ -64,6 +64,8 @@ interface Settings {
   motionBlur: number;
   /** 帧率上限，30 / 60 / 90 / 120 */
   fpsCap: number;
+  /** 难度档位 */
+  difficulty?: DifficultyId;
   /** 开发者·上帝模式是否已用指令码解锁（解锁后开关才可用） */
   godUnlocked?: boolean;
   /** 上帝模式当前是否开启 */
@@ -101,6 +103,7 @@ function loadSettings(): Settings {
       soundDirection: typeof parsed.soundDirection === 'boolean' ? parsed.soundDirection : fallback.soundDirection,
       motionBlur: boundedSetting(parsed.motionBlur, .35, 0, 1),
       fpsCap: FPS_CAPS.includes(parsed.fpsCap ?? 0) ? parsed.fpsCap! : fallback.fpsCap,
+      difficulty: parsed.difficulty === 'calm' || parsed.difficulty === 'nightmare' ? parsed.difficulty : 'standard',
       godUnlocked: parsed.godUnlocked === true,
       godMode: parsed.godMode === true,
     };
@@ -371,9 +374,13 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   player.chocolate = finiteRange(operation?.chocolate, 0, CHOCOLATE_SECONDS);
   hudSession.player = player;
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
+  const diff = DIFFICULTIES[settings.difficulty ?? 'standard'];
+  const tuning = { graceSeconds: diff.graceSeconds, spawnProtectionSeconds: diff.spawnProtectionSeconds };
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
-    map.id === 'level-0' ? 'bacteria' : map.id === 'level-1' ? 'hound' : 'wanderer');
-  const secondEncounter = map.id === 'level-1' ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'skinstealer') : undefined;
+    map.id === 'level-0' ? 'bacteria' : map.id === 'level-1' ? 'hound' : 'wanderer', tuning);
+  const secondEncounter = map.id === 'level-1'
+    ? createEncounter(activeGrid, seed ^ 0x4642, recentDefeats.get(encounterKey), Math.random, 'skinstealer', tuning)
+    : undefined;
   let secondEntity: EntityState | undefined;
   const nightmare = createNightmare(activeGrid);
   const sanityCanvas = document.querySelector<HTMLCanvasElement>('#sanityOverlay')!;
@@ -1523,7 +1530,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const lights = world.getAudioLights(player.x, player.z);
         const delta = Math.min(frameTime, 0.5);
         const lit = world.isNightmareLit(player.x, player.z, player, yaw, pitch);
-        sanity = stepSanity(sanity, delta);
+        sanity = stepSanity(sanity, delta, diff.sanityDrain);
         // 上帝模式：理智锁定要放在 stepSanity 之后 —— 放在前面会被这一步直接覆盖掉，
         // 表现为开着上帝模式理智还在往下掉。
         if (godMode) {
@@ -1558,7 +1565,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
             active.memory = 3;
             active.lastKnown = { x: player.x, z: player.z };
           }
-          const event = stepEntity(activeGrid, active, player, loudness, dt, entityConfig(active.kind, lit),
+          const event = stepEntity(activeGrid, active, player, loudness, dt, entityConfig(active.kind, lit, diff),
             interactionSounds, concealed, concealed ? lastHideExit : undefined);
           if (event.grabbed && !exitTimer) {
             const start = (active === secondEntity ? secondEncounter : encounter)?.spawn;
@@ -2648,6 +2655,14 @@ function persistSettings(): void {
 }
 
 function syncSettingsUi(): void {
+  // 难度按钮（模块级同步，设置面板打开时刷新）
+  const currentDiff = settings.difficulty ?? 'standard';
+  document.querySelectorAll<HTMLElement>('#diffSegment [data-diff]').forEach((button) => {
+    button.classList.toggle('active', button.dataset.diff === currentDiff);
+  });
+  const diffNote = document.getElementById('diffNote');
+  if (diffNote) diffNote.textContent = DIFFICULTIES[currentDiff].note;
+
   document.querySelectorAll<HTMLButtonElement>('#shadowGroup [data-shadow]').forEach((button) => {
     const selected = button.dataset.shadow === settings.shadows;
     button.classList.toggle('active', selected);
@@ -2784,6 +2799,18 @@ function bindSettings(): void {
     levelMusic?.setVolume(settings.musicVolume);
     syncSettingsUi();
     markSettingsChanged();
+  });
+
+  // ---- 难度（点击处理；界面同步在 syncSettingsUi 里）----
+  document.querySelectorAll<HTMLElement>('#diffSegment [data-diff]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.diff;
+      if (id !== 'calm' && id !== 'standard' && id !== 'nightmare') return;
+      settings.difficulty = id;
+      syncSettingsUi();
+      markSettingsChanged();
+      ensureSfx().play('toggle');
+    });
   });
 
   // 开发者开关

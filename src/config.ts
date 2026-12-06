@@ -1,4 +1,67 @@
 /** Central gameplay and presentation tuning. Keep behavior changes data-only where possible. */
+/**
+ * 难度档位：每档只覆盖少数关键参数，其余沿用 GAME_CONFIG。
+ * 数值改动集中在这里，玩起来的手感差异主要来自刷新保护、追逐速度与容错时间。
+ */
+export type DifficultyId = 'calm' | 'standard' | 'nightmare';
+
+export interface DifficultyPreset {
+  readonly id: DifficultyId;
+  readonly label: string;
+  readonly note: string;
+  readonly graceSeconds: number;
+  readonly spawnProtectionSeconds: number;
+  readonly chaseSpeed: number;
+  readonly sightRadius: number;
+  readonly hearingRadius: number;
+  readonly escapeSeconds: number;
+  readonly steamDamagePerSecond: number;
+  /** 理智消耗速度倍率（1 = 原速） */
+  readonly sanityDrain: number;
+}
+
+export const DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyPreset>> = {
+  calm: {
+    id: 'calm',
+    label: '低 · 巡夜',
+    note: '保护 120 秒，追得慢，容错高',
+    graceSeconds: 120,
+    spawnProtectionSeconds: 6,
+    chaseSpeed: 4.2,
+    sightRadius: 16,
+    hearingRadius: 18,
+    escapeSeconds: 60,
+    steamDamagePerSecond: 0.45,
+    sanityDrain: 0.6,
+  },
+  standard: {
+    id: 'standard',
+    label: '中 · 标准',
+    note: '原始参数',
+    graceSeconds: 60,
+    spawnProtectionSeconds: 4,
+    chaseSpeed: 4.65,
+    sightRadius: 20,
+    hearingRadius: 24,
+    escapeSeconds: 45,
+    steamDamagePerSecond: 0.68,
+    sanityDrain: 1,
+  },
+  nightmare: {
+    id: 'nightmare',
+    label: '高 · 噩梦',
+    note: '保护 20 秒，追得快，理智掉得凶',
+    graceSeconds: 20,
+    spawnProtectionSeconds: 2,
+    chaseSpeed: 5.25,
+    sightRadius: 25,
+    hearingRadius: 30,
+    escapeSeconds: 32,
+    steamDamagePerSecond: 0.95,
+    sanityDrain: 1.5,
+  },
+};
+
 export const GAME_CONFIG = {
   operations: {
     batteriesRequired: 3,

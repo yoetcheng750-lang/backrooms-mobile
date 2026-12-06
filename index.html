@@ -219,6 +219,16 @@
 
           <!-- 游戏 -->
           <div class="ui-panel" data-panel="game">
+            <div class="ui-row ui-row--stack">
+              <span class="ui-row__label">难度</span>
+              <div class="ui-segment" id="diffSegment">
+                <button type="button" data-diff="calm">低 · 巡夜</button>
+                <button type="button" data-diff="standard">中 · 标准</button>
+                <button type="button" data-diff="nightmare">高 · 噩梦</button>
+              </div>
+              <p class="ui-row__note" id="diffNote">原始参数</p>
+            </div>
+            <p class="ui-row__note">难度在下一局生效。低档保护更久、追得更慢；高档反过来。</p>
             <div class="ui-row">
               <span class="ui-row__label">存档</span>
               <button type="button" class="ui-btn" id="btnToMenu">回到主菜单</button>

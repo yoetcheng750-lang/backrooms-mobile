@@ -50,11 +50,32 @@ const SKINSTEALER_DARK: EntityConfig = Object.freeze({
   memoryTime: GAME_CONFIG.entity.skinstealer.memoryTime,
 });
 
-/** Return shared immutable presets; avoid allocating a config object on every simulation tick. */
-export function entityConfig(kind: EntityKind, lit: boolean): EntityConfig {
-  if (kind === 'hound') return HOUND_ENTITY;
-  if (kind === 'skinstealer') return lit ? SKINSTEALER_LIT : SKINSTEALER_DARK;
-  return DEFAULT_ENTITY;
+/**
+ * 返回共享的只读配置，避免每帧为实体模拟创建对象。
+ *
+ * 难度非标准时返回对应的预生成变体（模块加载时算好，运行时零分配）。
+ */
+const DIFFICULTY_CACHE = new Map<string, EntityConfig>();
+
+function scaled(base: EntityConfig, chaseSpeed: number, sightRadius: number, hearingRadius: number): EntityConfig {
+  const key = `${base.chaseSpeed}|${base.sightRadius}|${base.hearingRadius}|${chaseSpeed}|${sightRadius}|${hearingRadius}`;
+  const cached = DIFFICULTY_CACHE.get(key);
+  if (cached) return cached;
+  const next: EntityConfig = { ...base, chaseSpeed, sightRadius, hearingRadius };
+  DIFFICULTY_CACHE.set(key, next);
+  return next;
+}
+
+export function entityConfig(
+  kind: EntityKind,
+  lit: boolean,
+  tuning?: { chaseSpeed: number; sightRadius: number; hearingRadius: number },
+): EntityConfig {
+  const base = kind === 'hound' ? HOUND_ENTITY
+    : kind === 'skinstealer' ? (lit ? SKINSTEALER_LIT : SKINSTEALER_DARK)
+    : DEFAULT_ENTITY;
+  if (!tuning) return base;
+  return scaled(base, tuning.chaseSpeed, tuning.sightRadius, tuning.hearingRadius);
 }
 
 export interface EntityState {
