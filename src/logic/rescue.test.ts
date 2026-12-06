@@ -97,8 +97,8 @@ describe('independent rescue systems', () => {
   });
 });
 describe('minimum loading presentation', () => {
-  it('normal and forced are 6 and 10 seconds respectively', () => {
-    expect(loadingMinimum('normal')).toBe(6_000);
+  it('normal and forced are 4 and 10 seconds respectively', () => {
+    expect(loadingMinimum('normal')).toBe(4_000);
     expect(loadingMinimum('forced')).toBe(10000);
     for (const mode of ['normal','forced'] as const) {
       const minimum = loadingMinimum(mode);
