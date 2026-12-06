@@ -1245,6 +1245,8 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   let crouching = false;
   let activeHideSpot: HideSpot | null = null;
   let hideBlend = 0;
+  /** 洞口探头：以洞口正前方为 0，左右各 34° */
+  const PEEK_LIMIT = 0.6;
   let hideTransition: { spot: HideSpot; entering: boolean; elapsed: number; fromX: number; fromZ: number; fromYaw: number } | null = null;
   let crouchKeyWasDown = false;
   const hideCooldowns = new Map<string, number>();
@@ -1668,8 +1670,19 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           return;
         }
         const look = input.takeLook();
-        yaw += look.yaw;
-        pitch = Math.max(-1.2, Math.min(1.2, pitch + look.pitch));
+        if (activeHideSpot && !hideTransition) {
+          // 洞口探头：基准是「朝向洞口」，允许左右各偏 34° 观察附近。
+          // 不出这个范围，因为相机在墙体内部，偏太多会看到背板。
+          const base = hideViewYaw(activeHideSpot);
+          const offset = Math.atan2(Math.sin(yaw - base), Math.cos(yaw - base));
+          const next = Math.max(-PEEK_LIMIT, Math.min(PEEK_LIMIT, offset + look.yaw));
+          yaw = base + next;
+          // 探头时俯仰也收窄，避免看到凹室内部
+          pitch = Math.max(-0.22, Math.min(0.34, pitch + look.pitch * 0.7));
+        } else {
+          yaw += look.yaw;
+          pitch = Math.max(-1.2, Math.min(1.2, pitch + look.pitch));
+        }
         // 上帝模式下蹲下键兼作下降，不再触发蹲下/躲藏；
         // 否则一旦躲进洞口，stepPlayer 会被 hidden 分支跳过，人就没法飞了。
         if (!godMode && input.state.crouch && !crouchKeyWasDown) toggleCrouchOrHide();
@@ -2180,12 +2193,21 @@ function openHudPanel(kind: HudPanel): void {
 
   title.textContent = { bag: '背包', map: '附近地图', archive: '调查档案' }[kind];
   if (kind === 'bag') {
+    // 分格布局：每格一个方块，左上角是序号，中间是物品简写，右下角是数量。
+    // 格子按物品类型着色，一眼能分出补给 / 工具 / 任务品。
+    const TONE: Record<string, string> = {
+      power_cell: 'mission', archive: 'mission', key: 'mission', keycard: 'mission',
+      wrench: 'tool', flashlight: 'tool',
+      almond_water: 'supply', chocolate: 'supply', battery: 'supply',
+    };
     const rows = inventory.slots.map((stack, index) => {
       const active = index === inventory.selected ? ' active' : '';
-      const name = stack ? ITEMS[stack.id].name : '空';
-      const count = stack ? `<span class="cnt">×${stack.count}</span>` : '';
-      return `<button type="button" data-bag-slot="${index}" class="bag-row${active}" aria-pressed="${!!active}">
-        <b>${index + 1}</b><span class="grow">${name}</span>${count}
+      const tone = stack ? TONE[stack.id] ?? 'misc' : 'empty';
+      const label = stack ? ITEMS[stack.id].short : '空';
+      const count = stack && stack.count > 1 ? `<em>${stack.count}</em>` : '';
+      return `<button type="button" data-bag-slot="${index}" class="bag-cell bag-cell--${tone}${active}"
+        aria-pressed="${!!active}" aria-label="${stack ? ITEMS[stack.id].name : '空'}">
+        <b>${index + 1}</b><span>${label}</span>${count}
       </button>`;
     }).join('');
     const selected = inventory.slots[inventory.selected]?.id;
