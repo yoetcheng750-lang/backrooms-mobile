@@ -1,3 +1,4 @@
+import { GAME_CONFIG } from '../config';
 import {
   BoxGeometry,
   BufferGeometry,
@@ -125,7 +126,7 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     plasma = track(new MeshBasicMaterial({ color: 0xb8c9cc, transparent: true, opacity: 0, depthWrite: false }));
     effectModel = new Group();
     group.add(effectModel);
-    for (let n = 0; n < 5; n += 1) {
+    for (let n = 0; n < GAME_CONFIG.steam.plumeCount; n += 1) {
       const plume = new Mesh(track(new CylinderGeometry(.07 + n*.034,.09 + n*.04,.48,7)),plasma);
       plume.rotation.x = Math.PI/2;
       plume.position.set(Math.sin(n)*.09, 1.09 + n*.028,.52+n*.34);
@@ -339,12 +340,12 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
       action = value;
       if (plasma) {
         if (feature === 'alarm-car' || feature === 'car') plasma.color.setHex(value > 0 ? 0xffb835 : 0x7d2a1a);
-        else plasma.opacity = feature === 'steam' ? value * .22 : value;
+        else plasma.opacity = feature === 'steam' ? value * GAME_CONFIG.steam.opacity : value;
       }
       if ((feature === 'shutter' || feature === 'rollup') && effectModel) effectModel.position.y = value * 2.45;
     },
     update(dt) {
-      if (feature === 'steam' && effectModel && action > 0) effectModel.rotation.z += dt * .25;
+      if (feature === 'steam' && effectModel && action > 0) effectModel.rotation.z += dt * GAME_CONFIG.steam.rotationSpeed;
       if (!hinge) return;
       if (feature === 'car' || feature === 'alarm-car') {
         hinge.rotation.z += ((state === 'open' ? .9 : 0) - hinge.rotation.z) * Math.min(1, dt*9);

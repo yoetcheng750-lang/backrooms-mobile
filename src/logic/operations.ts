@@ -1,3 +1,5 @@
+import { GAME_CONFIG } from '../config';
+
 export type Operation = 'car' | 'alarm-car' | 'crate' | 'light' | 'valve' | 'isolation' | 'pipe' | 'shutter' | 'rollup' | 'steam' | 'anomaly';
 export type DeathCause = 'bacteria' | 'hound' | 'skinstealer' | 'wanderer' | 'sanity' | 'steam' | 'anomaly';
 export const CAUSE_LABELS: Record<DeathCause, string> = {
@@ -10,11 +12,11 @@ export const CAUSE_LABELS: Record<DeathCause, string> = {
   anomaly: 'Fatal anomaly · 越过了异常区域',
 };
 
-export const BATTERIES_REQUIRED = 3;
-export const SHUTTER_SECONDS = 15;
-export const ESCAPE_SECONDS = 45;
-export const LIGHT_SECONDS = 42;
-export const LIGHT_RECHARGE = 25;
+export const BATTERIES_REQUIRED = GAME_CONFIG.operations.batteriesRequired;
+export const SHUTTER_SECONDS = GAME_CONFIG.operations.shutterSeconds;
+export const ESCAPE_SECONDS = GAME_CONFIG.operations.escapeSeconds;
+export const LIGHT_SECONDS = GAME_CONFIG.operations.lightSeconds;
+export const LIGHT_RECHARGE = GAME_CONFIG.operations.lightRecharge;
 
 export interface OperationSave {
   cells?: number;
@@ -34,10 +36,10 @@ export function finiteRange(value: unknown, fallback: number, max: number, min =
 }
 
 export function steamPhase(time: number, index: number, emergency: boolean): 'pressure' | 'warning' | 'jet' | 'cooldown' {
-  const cycle = (emergency ? 6.7 : 10) + index % 3 * 0.8;
-  const phase = (time + index * 1.81) % cycle;
-  if (phase < cycle - 5) return 'pressure';
-  if (phase < cycle - 3.6) return 'warning';
-  if (phase < cycle - 1.6) return 'jet';
+  const cycle = (emergency ? GAME_CONFIG.operations.steamEmergencyCycleSeconds : GAME_CONFIG.operations.steamCycleSeconds) + index % 3 * GAME_CONFIG.operations.steamCycleStep;
+  const phase = (time + index * GAME_CONFIG.operations.steamPhaseOffset) % cycle;
+  if (phase < cycle - GAME_CONFIG.operations.steamPressureTail) return 'pressure';
+  if (phase < cycle - GAME_CONFIG.operations.steamWarningTail) return 'warning';
+  if (phase < cycle - GAME_CONFIG.operations.steamJetTail) return 'jet';
   return 'cooldown';
 }

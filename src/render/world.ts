@@ -1,3 +1,4 @@
+import { GAME_CONFIG } from '../config';
 import type { DeathCause } from '../logic/operations';
 import type { EntityKind } from '../logic/entity';
 import {
@@ -49,7 +50,7 @@ const WALL_HEIGHT = 3.0;
 const EYE_HEIGHT = 1.62;
 const HIDE_PITCH_LIMIT = 0.36;
 const STRESS_DISTANCE = 22;
-const TORCH_INTENSITY = 48;
+const TORCH_INTENSITY = GAME_CONFIG.post.torchIntensity;
 const THEMES = {
   lobby: { fog: 0x14130d, sky: 0xfff0cf, ground: 0x5c5535, lamp: 0xffedc4, bake: 0xfff4d5, shade: 0x726044, floor: 'carpet' },
   warehouse: { fog: 0x11191a, sky: 0xd3e9ee, ground: 0x3f5052, lamp: 0xd6e7ee, bake: 0xe5f3ff, shade: 0x475453, floor: 'wall',
@@ -474,7 +475,7 @@ export function createWorld(init: WorldInit): WorldRender {
   scene.add(contacts, entityContact);
 
   // 手电筒：挂在相机上，跟随转向
-  const torch = new SpotLight(0xfff3d3, TORCH_INTENSITY, 23, Math.PI / 6.2, 0.68, 1.65);
+  const torch = new SpotLight(0xfff0d0, TORCH_INTENSITY, GAME_CONFIG.post.torchDistance, GAME_CONFIG.post.torchAngle, 0.72, 1.65);
   torch.shadow.bias = -0.00022;
   torch.shadow.normalBias = 0.018;
   torch.shadow.camera.near = 0.21;
@@ -500,14 +501,6 @@ export function createWorld(init: WorldInit): WorldRender {
     const id = lampCircuit.get(lamp);
     return lampOutput(lamp, elapsed) * (id && (circuits.get(id) ?? 0) <= 0 ? .32 : 1);
   }
-  const beamGeometry = new CylinderGeometry(.22, 1.55, 2.1, 9, 1, true);
-  const beamMaterial = new MeshBasicMaterial({ color: theme.lamp, blending: AdditiveBlending, transparent: true, opacity: .019, depthWrite: false, side: DoubleSide });
-  const beams = lights.slice(0, 4).map(() => {
-    const beam = new Mesh(beamGeometry, beamMaterial);
-    beam.visible = false;
-    scene.add(beam);
-    return beam;
-  });
   const lampColor = glassMat.color.clone();
   const lastLampOutputs = new Float32Array(lamps.length).fill(1);
   // Initialize instance colors before animating only the deterministic faulty subset.
@@ -544,7 +537,6 @@ export function createWorld(init: WorldInit): WorldRender {
       const light = lights[i]!;
       if (!lamp) {
         light.intensity = 0;
-        if (beams[i]) beams[i]!.visible = false;
         continue;
       }
       light.position.set(lamp.x, WALL_HEIGHT - 0.22, lamp.z);
@@ -552,10 +544,6 @@ export function createWorld(init: WorldInit): WorldRender {
       light.intensity = (powered ? 14 : 7.5) * output;
       light.color.setHex(emergency ? 0xff593b : theme.lamp);
       if (emergency) light.intensity *= .6 + .22 * Math.sin(elapsed * 4);
-      if (beams[i]) {
-        beams[i]!.visible = output > .68 && quality.shortEdge > 540;
-        beams[i]!.position.set(lamp.x, 1.64, lamp.z);
-      }
     }
   }
 
@@ -823,8 +811,8 @@ export function createWorld(init: WorldInit): WorldRender {
       const dist = entity ? Math.hypot(entity.x - state.x, entity.z - state.z) : Infinity;
       const stress = Math.max(0, Math.min(1, 1 - dist / STRESS_DISTANCE));
 
-      const exposure = (powered ? 1.06 : 1) * (1 - stress * 0.075);
-      ambient.intensity = powered ? 0.19 : 0.12;
+      const exposure = (powered ? GAME_CONFIG.post.exposurePowered : GAME_CONFIG.post.exposureUnpowered) * (1 - stress * GAME_CONFIG.post.stressExposureLoss);
+      ambient.intensity = powered ? GAME_CONFIG.post.ambientPowered : GAME_CONFIG.post.ambientUnpowered;
       glassMat.color.setHex(powered ? theme.bake : theme.lamp);
       if (glasses.instanceColor) {
         let lampColorsChanged = false;
@@ -851,7 +839,7 @@ export function createWorld(init: WorldInit): WorldRender {
       const rotation = previousYaw === undefined ? 0 : Math.abs(Math.sin(yaw - previousYaw)) / Math.max(dt, .02);
       previousYaw = yaw;
       post.setHeat(heat);
-      post.setAnalog(elapsed, style === 'lobby' ? 1 : .42,
+      post.setAnalog(elapsed, style === 'lobby' ? GAME_CONFIG.post.analogLobby : GAME_CONFIG.post.analogOther,
         reducedMotion.matches ? 0 : motionBlur * Math.min(1, state.actualSpeed / 9 + rotation * .19 + (dying > 0 ? .8 : 0)),
         dying > 0 && !entity ? Math.min(.83, dying * .5) : 0);
       post.render(scene, camera, exposure, stress, hideBlend);
@@ -929,8 +917,6 @@ export function createWorld(init: WorldInit): WorldRender {
       lobbyLighting.dispose();
       torch.shadow.dispose();
       entityModel.dispose();
-      beamGeometry.dispose();
-      beamMaterial.dispose();
       secondaryGeometry.dispose();
       secondaryMaterial.dispose();
       houndMaterial.dispose();

@@ -1,3 +1,4 @@
+import { GAME_CONFIG } from './config';
 import { BATTERIES_REQUIRED, CAUSE_LABELS, ESCAPE_SECONDS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamPhase, type DeathCause } from './logic/operations';
 import { loadSanity, restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
@@ -1253,6 +1254,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }
 
   const steamSources = level.props.filter(p => p.feature === 'steam');
+  const steamVisuals = new Map<string, number>();
   const anomaly = nearestControl('anomaly');
   const alarmCars = level.props.filter(p => p.feature === 'alarm-car');
   const parkingCars = level.props.filter(p => p.feature === 'car' || p.feature === 'alarm-car');
@@ -1330,18 +1332,22 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       const cutoff = nearestControl('valve', source.circuit);
       const phase = (cutoff && valves.has(cutoff.id)) ? 'cooldown' : steamPhase(worldAge, index, emergency);
       const visual = phase === 'jet' ? 1 : phase === 'warning' ? 0.24 : phase === 'pressure' ? 0.10 : 0;
-      world.setPropEffect(source.id, visual);
+      const previousVisual = steamVisuals.get(source.id);
+      if (previousVisual === undefined || Math.abs(previousVisual - visual) > GAME_CONFIG.steam.visualUpdateEpsilon) {
+        world.setPropEffect(source.id, visual);
+        steamVisuals.set(source.id, visual);
+      }
       const dx = -source.wall!.dx; const dz = -source.wall!.dz;
       const px = player.x - source.x; const pz = player.z - source.z;
       const reach = dx * px + dz * pz;
       const near = Math.hypot(px, pz);
-      if (near < 7 && phase === 'jet') heat = Math.max(heat, 1 - near / 7);
-      if (near < 7 && phase === 'warning' && worldAge > nextSteamSound) {
+      if (near < GAME_CONFIG.operations.steamReach && phase === 'jet') heat = Math.max(heat, 1 - near / GAME_CONFIG.operations.steamReach);
+      if (near < GAME_CONFIG.operations.steamReach && phase === 'warning' && worldAge > nextSteamSound) {
         nextSteamSound = worldAge + 1.1;
         audio.cue('steam', source);
       }
-      if (!hiding && phase === 'jet' && reach > 0 && reach < 2.65 &&
-          Math.abs(px * dz - pz * dx) < 0.65 && countWalls(activeGrid, player.x, player.z, source.x, source.z) === 0) health -= delta * 0.68;
+      if (!hiding && phase === 'jet' && reach > 0 && reach < GAME_CONFIG.operations.steamLaneLength &&
+          Math.abs(px * dz - pz * dx) < GAME_CONFIG.operations.steamLaneHalfWidth && countWalls(activeGrid, player.x, player.z, source.x, source.z) === 0) health -= delta * GAME_CONFIG.operations.steamDamagePerSecond;
     }
     world.setEmergency(emergency, heat);
     if (anomaly && !hiding) {

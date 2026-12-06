@@ -1,12 +1,13 @@
+import { GAME_CONFIG } from '../config';
 import { createEntity, hasLineOfSight, type EntityState, type EntityKind } from './entity';
 import { reachableCells } from './level';
 import { CELL_SIZE_METERS, type GridPoint, type MazeGrid } from './maze';
 
-export const SPAWN_GRACE_SECONDS = 60;
-export const SPAWN_RADIUS_METERS = 20;
-const SPAWN_TOLERANCE_METERS = 2;
-const RESPAWN_MAX_METERS = 50;
-const RETRY_CLEARANCE_METERS = 8;
+export const SPAWN_GRACE_SECONDS = GAME_CONFIG.encounter.graceSeconds;
+export const SPAWN_RADIUS_METERS = GAME_CONFIG.encounter.spawnRadiusMeters;
+const SPAWN_TOLERANCE_METERS = GAME_CONFIG.encounter.spawnToleranceMeters;
+const RESPAWN_MAX_METERS = GAME_CONFIG.encounter.respawnMaxMeters;
+const RETRY_CLEARANCE_METERS = GAME_CONFIG.encounter.retryClearanceMeters;
 
 export interface WorldPosition {
   readonly x: number;
@@ -33,8 +34,8 @@ export function chooseEncounterStart(grid: MazeGrid, player: WorldPosition, prev
     const [x, y] = key.split(',').map(Number) as [number, number];
     const point = { x: (x + 0.5) * CELL_SIZE_METERS, z: (y + 0.5) * CELL_SIZE_METERS };
     const meters = distance(player, point);
-    if (meters < (yaw === undefined ? 17 : 20) || meters > (yaw === undefined ? 27 : RESPAWN_MAX_METERS)) continue;
-    if (hideExit && distance(hideExit, point) < 7) continue;
+    if (meters < (yaw === undefined ? GAME_CONFIG.encounter.minimumSpawnMeters : GAME_CONFIG.encounter.minimumSpawnWithFacingMeters) || meters > (yaw === undefined ? GAME_CONFIG.encounter.maximumSpawnWithoutFacingMeters : RESPAWN_MAX_METERS)) continue;
+    if (hideExit && distance(hideExit, point) < GAME_CONFIG.encounter.hideExitClearanceMeters) continue;
     if (yaw !== undefined && (Math.cos(yaw) * (point.x - player.x) + Math.sin(yaw) * (point.z - player.z)) / meters > 0.68 &&
         hasLineOfSight(grid, origin, { x, y })) continue;
     if (previous && (distance(previous.spawnedAt, point) < RETRY_CLEARANCE_METERS ||
@@ -70,7 +71,7 @@ export function createEncounter(grid: MazeGrid, seed: number, previous?: Previou
         nextAttempt = elapsed + 1;
         return undefined;
       }
-      entity = createEntity(grid, cell, seed, 4, kind);
+      entity = createEntity(grid, cell, seed, GAME_CONFIG.encounter.spawnProtectionSeconds, kind);
       spawnedAt = { x: entity.x, z: entity.z };
       return entity;
     },

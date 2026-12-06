@@ -1,3 +1,4 @@
+import { GAME_CONFIG } from '../config';
 import { HEARING_THRESHOLD, hears, type SoundEvent } from './hearing';
 import { CELL_SIZE_METERS, findPath, isWalkable, neighbors, type GridPoint, type MazeGrid } from './maze';
 
@@ -22,23 +23,37 @@ export interface EntityConfig {
 }
 
 export const DEFAULT_ENTITY: EntityConfig = {
-  patrolSpeed: 1.3,
-  // The player's 5.4 m/s sprint opens distance on a clear route.
-  chaseSpeed: 4.65,
-  sightRadius: 20,
-  hearingRadius: 24,
-  grabRadius: 1.5,
-  alertDecay: 0.28,
-  investigateThreshold: 0.35,
-  chaseThreshold: 0.85,
-  repathInterval: 0.32,
-  memoryTime: 4.0,
-  directPursuitRange: 15,
+  patrolSpeed: GAME_CONFIG.entity.patrolSpeed,
+  chaseSpeed: GAME_CONFIG.entity.chaseSpeed,
+  sightRadius: GAME_CONFIG.entity.sightRadius,
+  hearingRadius: GAME_CONFIG.entity.hearingRadius,
+  grabRadius: GAME_CONFIG.entity.grabRadius,
+  alertDecay: GAME_CONFIG.entity.alertDecay,
+  investigateThreshold: GAME_CONFIG.entity.investigateThreshold,
+  chaseThreshold: GAME_CONFIG.entity.chaseThreshold,
+  repathInterval: GAME_CONFIG.entity.repathInterval,
+  memoryTime: GAME_CONFIG.entity.memoryTime,
+  directPursuitRange: GAME_CONFIG.entity.directPursuitRange,
 };
 
+const HOUND_ENTITY: EntityConfig = Object.freeze({ ...DEFAULT_ENTITY, ...GAME_CONFIG.entity.hound });
+const SKINSTEALER_LIT: EntityConfig = Object.freeze({
+  ...DEFAULT_ENTITY,
+  hearingRadius: GAME_CONFIG.entity.skinstealer.hearingRadius,
+  sightRadius: GAME_CONFIG.entity.skinstealer.sightRadiusLit,
+  memoryTime: GAME_CONFIG.entity.skinstealer.memoryTime,
+});
+const SKINSTEALER_DARK: EntityConfig = Object.freeze({
+  ...DEFAULT_ENTITY,
+  hearingRadius: GAME_CONFIG.entity.skinstealer.hearingRadius,
+  sightRadius: GAME_CONFIG.entity.skinstealer.sightRadiusDark,
+  memoryTime: GAME_CONFIG.entity.skinstealer.memoryTime,
+});
+
+/** Return shared immutable presets; avoid allocating a config object on every simulation tick. */
 export function entityConfig(kind: EntityKind, lit: boolean): EntityConfig {
-  if (kind === 'hound') return { ...DEFAULT_ENTITY, hearingRadius: 40, sightRadius: 13, patrolSpeed: 1.65, chaseSpeed: 4.95, investigateThreshold: 0.22 };
-  if (kind === 'skinstealer') return { ...DEFAULT_ENTITY, hearingRadius: 22, sightRadius: lit ? 18 : 25, memoryTime: 6 };
+  if (kind === 'hound') return HOUND_ENTITY;
+  if (kind === 'skinstealer') return lit ? SKINSTEALER_LIT : SKINSTEALER_DARK;
   return DEFAULT_ENTITY;
 }
 
@@ -385,7 +400,11 @@ export function stepEntity(
   const last = state.path.at(-1);
   const targetChanged = known && (!last || last.x !== Math.floor(known.x / CELL_SIZE_METERS) ||
     last.y !== Math.floor(known.z / CELL_SIZE_METERS));
-  const needPath = state.mode !== previousMode || (state.repel <= 0 &&
+  const modeChanged = state.mode !== previousMode;
+  const sameDestination = !!known && !!last && last.x === Math.floor(known.x / CELL_SIZE_METERS) &&
+    last.y === Math.floor(known.z / CELL_SIZE_METERS);
+  // A chase/investigate transition does not invalidate an already valid route to the same cell.
+  const needPath = (modeChanged && (!known || !sameDestination)) || (state.repel <= 0 &&
     (state.path.length === 0 || (state.mode !== 'patrol' && targetChanged)));
 
   if (needPath) {

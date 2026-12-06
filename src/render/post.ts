@@ -11,6 +11,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 
+import { GAME_CONFIG } from '../config';
 import { setPostResolution } from './postResolution';
 
 const vertexShader = /* glsl */ `
@@ -31,6 +32,10 @@ uniform float uSharpness;
 uniform vec4 uAnalog;
 uniform float uHeat;
 uniform vec2 uResolution;
+uniform float uVignette;
+uniform float uGrain;
+uniform float uScanline;
+uniform float uWarmGrade;
 varying vec2 vUv;
 
 float luma(vec3 color) {
@@ -84,16 +89,17 @@ void main() {
                   texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb) * 0.25;
   color += (color - average) * uSharpness;
   vec2 centered = (vUv - 0.5) * vec2(1.15, 1.0);
-  float vignette = smoothstep(0.07, 0.52, dot(centered, centered));
+  float vignette = smoothstep(0.055, 0.49, dot(centered, centered));
   float hideVignette = uHide * smoothstep(0.02, 0.56, dot(centered, centered));
-  color *= uExposure * (1.0 - vignette * (uFilm + uStress * 0.08));
+  color *= uExposure * (1.0 - vignette * (uVignette + uFilm * 0.12 + uStress * 0.08));
   color *= 1.0 - hideVignette * 0.31;
+  color = mix(color, vec3(luma(color)) * vec3(1.055, 1.0, 0.91), uWarmGrade);
   color *= vec3(1.018, 1.0, 0.965);
-  float noise = fract(sin(dot(floor(gl_FragCoord.xy / 1.5),vec2(12.9898,78.233)) + tick) * 43758.5453) - .5;
-  float scan = sin(gl_FragCoord.y * 1.9);
+  float noise = fract(sin(dot(floor(gl_FragCoord.xy / 3.0),vec2(12.9898,78.233)) + tick) * 43758.5453) - .5;
+  float scan = sin(gl_FragCoord.y * 1.2);
   color = mix(color, vec3(luma(color)), .16 * uAnalog.y);
-  color *= (1.0 - .12 * uAnalog.y) * (1.0 - uAnalog.w) + scan * .018 * uAnalog.y;
-  color += noise * (.024 + jump * .034) * uAnalog.y;
+  color *= (1.0 - .07 * uAnalog.y) * (1.0 - uAnalog.w) + scan * uScanline * uAnalog.y;
+  color += noise * uGrain * (1.0 + jump * .25) * uAnalog.y;
   gl_FragColor = vec4(max(color,0.0), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -107,13 +113,17 @@ export function createPostFX(renderer: WebGLRenderer) {
     fragmentShader,
     uniforms: {
       tDiffuse: { value: target.texture },
-      uExposure: { value: 1 },
+      uExposure: { value: 0.97 },
       uStress: { value: 0 },
-      uFilm: { value: 0.16 },
+      uFilm: { value: 0.12 },
       uHide: { value: 0 },
-      uSharpness: { value: -0.065 },
+      uSharpness: { value: -0.035 },
       uAnalog: { value: new Float32Array(4) },
       uHeat: { value: 0 },
+      uVignette: { value: GAME_CONFIG.post.vignetteStrength },
+      uGrain: { value: GAME_CONFIG.post.grainStrength },
+      uScanline: { value: GAME_CONFIG.post.scanlineStrength },
+      uWarmGrade: { value: GAME_CONFIG.post.warmGrade },
       uResolution: { value: new Float32Array([1, 1]) },
     },
     depthTest: false,

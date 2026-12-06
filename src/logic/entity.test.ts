@@ -5,10 +5,20 @@ import {
   DEFAULT_ENTITY,
   createEntity,
   entityCell,
+  entityConfig,
   hasLineOfSight,
   stepEntity,
   type EntityState,
 } from './entity';
+
+describe('entity configuration presets', () => {
+  it('reuses immutable presets instead of allocating a config per simulation tick', () => {
+    expect(entityConfig('hound', false)).toBe(entityConfig('hound', true));
+    expect(entityConfig('skinstealer', true)).toBe(entityConfig('skinstealer', true));
+    expect(entityConfig('skinstealer', true)).not.toBe(entityConfig('skinstealer', false));
+    expect(entityConfig('wanderer', false)).toBe(DEFAULT_ENTITY);
+  });
+});
 
 /** 全开地图，可选地把某些格设为墙 */
 function makeGrid(w: number, h: number, solid: (gx: number, gy: number) => boolean = () => false): MazeGrid {
