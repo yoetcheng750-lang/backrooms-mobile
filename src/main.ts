@@ -1406,7 +1406,11 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           dying += dt;
           const creature = dangerReason === 'bacteria' || dangerReason === 'hound' || dangerReason === 'skinstealer' || dangerReason === 'wanderer';
           world.setSubject(dangerReason);
-          world.render(player, yaw, pitch, creature ? [entity, secondEntity].find(e => e?.kind === dangerReason) : undefined, dt, dying);
+          // 处决期间每帧执行：直接按 kind 取，避免建数组和闭包。
+          const subject = !creature ? undefined
+            : entity?.kind === dangerReason ? entity
+            : secondEntity?.kind === dangerReason ? secondEntity : undefined;
+          world.render(player, yaw, pitch, subject, dt, dying);
           deathTape.capture(dying, dying >= GRAB_DURATION);
           if (dying >= GRAB_DURATION) {
             showDeathTape(now - startedAt);
@@ -1469,8 +1473,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         }
         const concealed = hiding && !isWalkable(activeGrid, Math.floor(player.x / CELL_SIZE_METERS), Math.floor(player.z / CELL_SIZE_METERS));
         updateOperations(dt, delta, speed, concealed);
-        const visibleEntities = sanityLost ? [] : [entity, secondEntity].filter((candidate): candidate is EntityState => !!candidate);
-        for (const active of visibleEntities) {
+        // 每帧执行：实体最多两个，直接顺序处理，避免 filter/map/some 产生临时数组和闭包。
+        const sanityLostNow = sanityLost;
+        const passOne = sanityLostNow ? undefined : entity;
+        const passTwo = sanityLostNow ? undefined : secondEntity;
+        for (const active of [passOne, passTwo]) {
+          if (!active) continue;
           if (escape !== undefined && active.spawnProtection <= 0 && !hiding) {
             active.mode = 'chase';
             active.memory = 3;
@@ -1484,13 +1492,23 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
             beginDeath(active.kind);
           }
         }
-        const visibleEntity = visibleEntities.reduce<EntityState | undefined>((nearest, active) =>
-          !nearest || Math.hypot(active.x - player.x, active.z - player.z) < Math.hypot(nearest.x - player.x, nearest.z - player.z)
-            ? active : nearest, undefined);
-        const chaseMix = visibleEntities.some(e => e.mode === 'chase') ? 1 :
-          Math.max(0, ...visibleEntities.map(e => e.mode === 'search' ? 1 - (e.searchTime ?? 0) / 9 : 0));
+        // 最近实体与追逐混合度：单次遍历算出，距离只开方一次。
+        let visibleEntity: EntityState | undefined;
+        let nearestSq = Infinity;
+        let chaseMix = 0;
+        for (const active of [passOne, passTwo]) {
+          if (!active) continue;
+          const dx = active.x - player.x;
+          const dz = active.z - player.z;
+          const distanceSq = dx * dx + dz * dz;
+          if (distanceSq < nearestSq) { nearestSq = distanceSq; visibleEntity = active; }
+          if (active.mode === 'chase') chaseMix = 1;
+          else if (chaseMix < 1 && active.mode === 'search') {
+            chaseMix = Math.max(chaseMix, 1 - (active.searchTime ?? 0) / 9);
+          }
+        }
         interactionSounds.length = 0;
-        const dist = visibleEntity ? Math.hypot(visibleEntity.x - player.x, visibleEntity.z - player.z) : Infinity;
+        const dist = visibleEntity ? Math.sqrt(nearestSq) : Infinity;
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
         if (soundDirection) {
           if (settings.soundDirection && visibleEntity && dist <= 25 && dist > 0.1) {
@@ -1543,7 +1561,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         canvas.style.filter = zeroElapsed > 0 ? `brightness(${Math.max(.17, 1 - zeroElapsed / SANITY_COUNTDOWN * .83)})` : '';
         world.setSubject(undefined);
         world.setMotionBlur(settings.motionBlur);
-        world.setSecondary(visibleEntities.find(candidate => candidate !== visibleEntity));
+        world.setSecondary(visibleEntity === passOne ? passTwo : passOne);
         world.render(player, yaw, pitch, visibleEntity, dt, 0, hideBlend);
         sanityOverlay.render(sanity, dt, zeroElapsed / SANITY_COUNTDOWN);
         audio.update(dt, {

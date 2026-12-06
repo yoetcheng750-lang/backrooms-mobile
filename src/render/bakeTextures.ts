@@ -12,11 +12,16 @@ import {
 } from 'three';
 
 /**
- * 材质烘焙器。
+ * 材质来源与烘焙器。
  *
  * 关键点：**不在每帧的片元着色器里算噪声**（Mali GPU 会掉帧）。
- * 首次进入（或材质版本/画质变化时）用 GPU 渲染一次，把
- * albedo / normal / roughness 存成 PNG 放进 IndexedDB，之后直接读缓存。
+ *
+ * 实际取用顺序（见 bakeLibrary）：
+ *   1. 打包的 public/materials/*.webp（有就直接解码，最快）
+ *   2. IndexedDB 里的烘焙缓存
+ *   3. 都没有时才用 GPU 渲染一次并写回 IndexedDB（兜底）
+ *
+ * 所以 GPU 烘焙是最后手段，不是主路径。
  */
 
 export type MaterialKind = 'wall' | 'carpet' | 'ceiling' | 'lamp';
@@ -292,7 +297,7 @@ async function readPackagedMaterial(kind: Exclude<MaterialKind, 'lamp'>, size: n
   }
 }
 
-/** 烘焙四种材质；有缓存就直接读 */
+/** 取四种材质：打包 WebP → IndexedDB 缓存 → GPU 烘焙（兜底）。 */
 export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
   const { renderer, size, onProgress, signal } = options;
   signal?.throwIfAborted();

@@ -503,14 +503,15 @@ export function createWorld(init: WorldInit): WorldRender {
   }
   const lampColor = glassMat.color.clone();
   const lastLampOutputs = new Float32Array(lamps.length).fill(1);
-  // Initialize instance colors before animating only the deterministic faulty subset.
-  if (faultyLamps.length > 0) {
-    lampColor.setScalar(1);
-    for (let index = 0; index < lamps.length; index += 1) {
-      glasses.setColorAt(index, lampColor);
-      tubes.setColorAt(index * 2, lampColor);
-      tubes.setColorAt(index * 2 + 1, lampColor);
-    }
+  // instanceColor 只在 setColorAt 时才被分配。之前整段放在 faultyLamps.length > 0 里，
+  // 一旦某张图恰好没有故障灯，glasses.instanceColor 就一直是 null，
+  // 下面按电路调光的 if (glasses.instanceColor) 整块被跳过 —— 表现是拉闸后灯不灭。
+  // 这里无条件初始化一次（只在建场景时跑，不进帧循环）。
+  lampColor.setScalar(1);
+  for (let index = 0; index < lamps.length; index += 1) {
+    glasses.setColorAt(index, lampColor);
+    tubes.setColorAt(index * 2, lampColor);
+    tubes.setColorAt(index * 2 + 1, lampColor);
   }
   let lastLightCell = -1;
   function placeLights(state: PlayerState): void {
@@ -655,8 +656,13 @@ export function createWorld(init: WorldInit): WorldRender {
     contactMat.opacity = shadows.contact;
     canvas.dataset.shadowMap = String(shadows.map);
     floors.receiveShadow = walls.receiveShadow = ceilings.receiveShadow = trims.receiveShadow = renderer.shadowMap.enabled;
-    walls.castShadow = renderer.shadowMap.enabled;
-    nicheSurrounds.castShadow = nicheSurrounds.receiveShadow = renderer.shadowMap.enabled;
+    // 墙体是一个覆盖整张地图的 InstancedMesh，包围球包住全关 → 视锥剔除完全失效。
+    // 让它投阴影等于每次阴影 pass 都把全关墙体顶点提交一遍，
+    // 而手电阴影本身只有 23 米远。墙面的明暗已由烘焙 AO + 接触阴影负责，
+    // 所以墙体只接收阴影、不投射；投射交给 props 与实体。
+    walls.castShadow = false;
+    nicheSurrounds.castShadow = false;
+    nicheSurrounds.receiveShadow = renderer.shadowMap.enabled;
     if (doorway) doorway.castShadow = doorway.receiveShadow = renderer.shadowMap.enabled;
   }
 
@@ -675,22 +681,26 @@ export function createWorld(init: WorldInit): WorldRender {
   applyPreset();
 
   function getAudioLights(x: number, z: number): AudioLampSource[] {
-    // 只维护最近三盏灯，避免每帧为全部灯创建数组并完整排序。
-    const nearest: Array<{ lamp: Lamp; distance: number }> = [];
+    // 每帧调用，lamps 在 Level 0 有上千盏：先用平方距离筛掉 30 米外的，
+    // 只对通过筛选的少数灯开方，避免每帧上千次 Math.hypot。
+    const nearest: Array<{ lamp: Lamp; distanceSq: number }> = [];
+    const maxSq = 30 * 30;
     for (const lamp of lamps) {
-      const distance = Math.hypot(lamp.x - x, lamp.z - z);
-      if (distance > 30) continue;
-      let index = nearest.findIndex((entry) => distance < entry.distance);
+      const dx = lamp.x - x;
+      const dz = lamp.z - z;
+      const distanceSq = dx * dx + dz * dz;
+      if (distanceSq > maxSq) continue;
+      let index = nearest.findIndex((entry) => distanceSq < entry.distanceSq);
       if (index < 0) index = nearest.length;
       if (index >= 3) continue;
-      nearest.splice(index, 0, { lamp, distance });
+      nearest.splice(index, 0, { lamp, distanceSq });
       if (nearest.length > 3) nearest.pop();
     }
-    return nearest.map(({ lamp, distance }) => ({
+    return nearest.map(({ lamp, distanceSq }) => ({
       x: lamp.x,
       y: WALL_HEIGHT - 0.22,
       z: lamp.z,
-      distance,
+      distance: Math.sqrt(distanceSq),
       walls: countWalls(grid, x, z, lamp.x, lamp.z),
       output: outputFor(lamp),
     }));
@@ -780,9 +790,15 @@ export function createWorld(init: WorldInit): WorldRender {
 
       // 除了明确休眠，实体始终参与渲染（之前会莫名消失）
       const visible = !!entity && entity.mode !== 'dormant' && entity.kind !== 'hound' && entity.kind !== 'skinstealer';
-      const others = (dying > 0 ? [entity] : [entity, extra]).filter(e => e?.kind === 'hound' || e?.kind === 'skinstealer');
-      placeSecondary(others.find(e => e?.kind === 'skinstealer'), dying ? .6 : .45, 0);
-      placeSecondary(others.find(e => e?.kind === 'hound'), dying ? .6 : .45, 1);
+      // 每帧执行：原先 [a, b].filter(...) 加两次 find 会产生 3 个临时数组和 3 个闭包。
+      // 处决期间只看 entity，平时看 entity 和 extra；按 kind 取第一个匹配项，行为等价且零分配。
+      const poolB = dying > 0 ? undefined : extra;
+      const skinstealer = entity?.kind === 'skinstealer' ? entity
+        : poolB?.kind === 'skinstealer' ? poolB : undefined;
+      const hound = entity?.kind === 'hound' ? entity
+        : poolB?.kind === 'hound' ? poolB : undefined;
+      placeSecondary(skinstealer, dying ? .6 : .45, 0);
+      placeSecondary(hound, dying ? .6 : .45, 1);
       entityGroup.visible = visible;
       entityContact.visible = visible;
       if (visible && entity) {

@@ -12,6 +12,12 @@ export function createDeathTape(source: HTMLCanvasElement) {
   const frames: Frame[] = [];
   let frameTime = -Infinity;
 
+  /** frames 与 frameTime 必须一起清：只清 frames 会让下一次死亡的采样节流一直命中。 */
+  function reset(): void {
+    frames.length = 0;
+    frameTime = -Infinity;
+  }
+
   return {
     capture(time: number, final = false): void {
       if ((!final && time - frameTime < CAPTURE_INTERVAL) || frames.length >= MAX_FRAMES) return;
@@ -48,7 +54,7 @@ export function createDeathTape(source: HTMLCanvasElement) {
         draw(frames.at(-1)!);
         mode.textContent = 'Ⅱ PAUSE';
         target.parentElement?.classList.add('ended');
-        frames.length = 0;
+        reset();
       }
 
       function tick(now: number): void {
@@ -70,7 +76,7 @@ export function createDeathTape(source: HTMLCanvasElement) {
 
       return () => {
         cancelAnimationFrame(handle);
-        frames.length = 0;
+        reset();
         target.width = target.height = 1;
       };
     },

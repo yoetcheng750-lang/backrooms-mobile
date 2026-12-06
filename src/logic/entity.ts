@@ -363,6 +363,11 @@ export function stepEntity(
 
   if (state.memory > 0) state.memory = Math.max(0, state.memory - dt);
 
+  // grabbed 是「这一帧抓到了」的单帧事件，不是持久状态。
+  // 不复位的话，一旦抓过一次就会永久为 true：
+  // 死亡重试复用实体、或玩家脱离抓取范围后，会立刻再次触发处决。
+  state.grabbed = false;
+
   // ---- 抓取判定 ----
   if (!spawnProtected && distance <= config.grabRadius && sees) {
     state.mode = 'grab';
@@ -390,7 +395,7 @@ export function stepEntity(
       state.path = [];
       state.pathIndex = 0;
       state.repel = 0;
-      return { mode: state.mode, distance, grabbed: state.grabbed };
+      return { mode: state.mode, distance, grabbed: false };
     }
   }
 
@@ -428,5 +433,5 @@ export function stepEntity(
 
   followPath(state, speed, dt);
 
-  return { mode: state.mode, distance, grabbed: state.grabbed };
+  return { mode: state.mode, distance, grabbed: false };
 }

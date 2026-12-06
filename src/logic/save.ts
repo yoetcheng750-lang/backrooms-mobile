@@ -95,6 +95,13 @@ export function getSave(id: string): SaveSlot | null {
   return readAll().find((slot) => slot.id === id) ?? null;
 }
 
+/**
+ * 新建档案。
+ *
+ * 注意 seed / levelId 是冗余入参：真正持久化的是 `snapshot.seed` 与
+ * `snapshot.levelId`，这两个字段只用于调用方自校验，本函数不写入任何槽位字段。
+ * 取 seed 一律读 `slot.snapshot.seed`。
+ */
 export function createSave(input: {
   name: string;
   note: string;

@@ -59,8 +59,14 @@ export function createTorch(): TorchState {
 
 /** 加物品，返回实际加进去的数量（背包满时可能少于请求值） */
 export function addItem(inv: InventoryState, id: ItemId, count = 1): number {
+  // 负数或非有限数会产生负的 take，把已有堆叠减掉并返回负数；
+  // 这里直接拒绝，添加操作只接受正整数。
+  if (!Number.isFinite(count) || count <= 0) return 0;
   const def = ITEMS[id];
-  let remaining = count;
+  // 实际可添加的数量按整数算；返回值也用这个值，
+  // 否则 addItem(1.5) 只塞进 1 个却返回 1.5，调用方对账会出错。
+  const wanted = Math.floor(count);
+  let remaining = wanted;
 
   // 先叠到已有的未满堆
   for (const slot of inv.slots) {
@@ -69,7 +75,7 @@ export function addItem(inv: InventoryState, id: ItemId, count = 1): number {
     const take = Math.min(def.stack - slot.count, remaining);
     slot.count += take;
     remaining -= take;
-    if (remaining <= 0) return count;
+    if (remaining <= 0) return wanted;
   }
 
   // 再找空格
@@ -78,7 +84,7 @@ export function addItem(inv: InventoryState, id: ItemId, count = 1): number {
     const take = Math.min(def.stack, remaining);
     inv.slots[i] = { id, count: take };
     remaining -= take;
-    if (remaining <= 0) return count;
+    if (remaining <= 0) return wanted;
   }
 
   return count - remaining;

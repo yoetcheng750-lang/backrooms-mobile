@@ -16,7 +16,10 @@ export interface PlayerConfig {
   readonly accel: number;
   readonly friction: number;
   readonly bobRate: number;
-  /** 每秒消耗或恢复的体力比例 */
+  /**
+   * 体力速率配置值。实际每秒变化量是这个数再乘 STAMINA_RATE_SCALE（0.5），
+   * 即 staminaRun=0.155 时实际每秒掉 7.75%。
+   */
   readonly staminaRun: number;
   readonly staminaJogRegen: number;
   readonly staminaWalkRegen: number;
@@ -24,6 +27,9 @@ export interface PlayerConfig {
   /** 耗尽后解锁奔跑所需的体力比例。 */
   readonly staminaRunResume: number;
 }
+
+/** 体力配置值到实际每秒速率的换算系数（见 staminaRun 注释）。 */
+const STAMINA_RATE_SCALE = 0.5;
 
 export const DEFAULT_PLAYER_CONFIG: PlayerConfig = {
   radius: PLAYER_RADIUS,
@@ -296,9 +302,12 @@ export function stepPlayer(
 
     const moved = Math.min(intendedDistance, Math.hypot(state.x - beforeX, state.z - beforeZ));
     distance += moved;
+    // bob 是累计步态相位：停下后冻结在原值是刻意设计（画面静止、偏移固定，
+    // 玩家察觉不到）。若改成停下归零会与「静止时不变」的测试契约冲突，
+    // 且会让相机在每次停步时产生一次可见的回落。
     state.bob += moved * config.bobRate;
     if (running && moved > MOVING_SPEED * sub) {
-      state.stamina = Math.max(0, state.stamina - config.staminaRun * sub * 0.5 * (fueled ? 2 / 3 : 1));
+      state.stamina = Math.max(0, state.stamina - config.staminaRun * STAMINA_RATE_SCALE * sub * (fueled ? 2 / 3 : 1));
       if (state.stamina === 0) {
         state.exhausted = true;
         state.mode = regularMode;
@@ -307,7 +316,7 @@ export function stepPlayer(
       const regen = moved <= MOVING_SPEED * sub || regularMode === 'idle' || regularMode === 'crouch'
         ? config.staminaIdleRegen
         : walking ? config.staminaWalkRegen : config.staminaJogRegen;
-      state.stamina = Math.min(1, state.stamina + regen * sub * 0.5);
+      state.stamina = Math.min(1, state.stamina + regen * STAMINA_RATE_SCALE * sub);
     }
   }
 
