@@ -20,6 +20,11 @@ html, body {
   padding: max(22px, env(safe-area-inset-top)) max(28px, env(safe-area-inset-right))
            max(18px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left));
 }
+/* 通用隐藏：项目里的 .hidden 一直是按元素单独写规则的，
+   新加的按钮挂上 .hidden 没有任何样式接管，会一直显示。
+   !important 是为了压过 .hud-actions button { display: flex } 这类更具体的选择器。 */
+.hidden { display: none !important; }
+
 .screen.hidden { display: none; }
 
 /* ---------- 主菜单 ---------- */
