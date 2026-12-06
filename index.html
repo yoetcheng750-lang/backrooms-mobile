@@ -485,6 +485,11 @@
   <canvas id="sanityOverlay" aria-hidden="true" hidden></canvas>
   <!-- 死亡界面：全屏蓝屏，不做老式电视机 -->
   <section id="deathTape" class="screen death-screen hidden" aria-labelledby="deathEnd">
+    <!-- 全屏 CRT 信号丢失效果：扫描线 + 一道横向亮线掠过 -->
+    <div class="death-screen__crt" aria-hidden="true">
+      <div class="death-screen__beam"></div>
+      <div class="death-screen__noise"></div>
+    </div>
     <div class="death-screen__body">
       <span class="death-screen__eject">EJECT ▶</span>
       <div class="death-screen__rule" aria-hidden="true"></div>
