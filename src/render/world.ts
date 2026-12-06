@@ -11,7 +11,7 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
-  PCFShadowMap,
+  PCFSoftShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
   PointLight,
@@ -31,7 +31,7 @@ import { createPostFX } from './post';
 import { createRenderDevice } from './device';
 import { QUALITY_PRESETS, renderSize, resolveShadows, type QualityPreset, type ShadowQuality } from './quality';
 import { countWalls } from '../logic/hearing';
-import { createLobbyLighting, lampFlickerSchedule, lampOutput, lampSeed, type CeilingLamp } from './lobbyLighting';
+import { createLobbyLighting, lampOutput, lampSeed, type CeilingLamp } from './lobbyLighting';
 import { grabPose } from './grab';
 
 const WALL_HEIGHT = 3.0;
@@ -66,6 +66,8 @@ export interface WorldRender {
   toggleTorch?(): boolean;
   /** 更新某个关卡物件的表现 */
   setPropState(id: string, state: PropState): void;
+  /** True only when the requested prop has a visible, non-empty scene view. */
+  hasProp(id: string): boolean;
   /** 供电恢复：全部灯管拉满 */
   setPowered(on: boolean): void;
   resize(width: number, height: number): void;
@@ -144,18 +146,17 @@ export function createWorld(init: WorldInit): WorldRender {
   const renderer = init.renderer ?? createRenderDevice(canvas, context);
   renderer.setPixelRatio(1);
   renderer.setClearColor(theme.fog, 1);
-  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.type = PCFSoftShadowMap;
   renderer.toneMapping = ACESFilmicToneMapping;
   const bufferLimit = Math.min(renderer.capabilities.maxTextureSize, context.getParameter(context.MAX_RENDERBUFFER_SIZE));
+  const shadowTextureLimit = Math.min(renderer.capabilities.maxTextureSize, context.getParameter(context.MAX_TEXTURE_SIZE));
 
 
   let width = canvas.clientWidth || Math.max(1, window.innerWidth);
   let height = canvas.clientHeight || Math.max(1, window.innerHeight);
 
   const scene = new Scene();
-  // Start atmospheric blending just after the local-light falloff zone so the
-  // fog and shader distance trim do not darken the same near-field interval.
-  const fog = new Fog(theme.fog, 15, quality.fogFar);
+  const fog = new Fog(theme.fog, 12, quality.fogFar);
   scene.fog = fog;
 
   const camera = new PerspectiveCamera(74, width / Math.max(1, height), 0.08, quality.fogFar + 8);
@@ -221,15 +222,14 @@ export function createWorld(init: WorldInit): WorldRender {
       const rowLight = rowCorridor && (gx + gy * 2) % 4 === 0;
       const columnLight = columnCorridor && (gy + gx * 2 + 1) % 4 === 0;
       if (rowLight || columnLight || (gx === grid.spawn.x && gy === grid.spawn.y)) {
-        const seed = lampSeed(gx, gy);
-        const flickerSchedule = lampFlickerSchedule(seed);
+        const x = (gx + 0.5) * CELL_SIZE_METERS;
+        const z = (gy + 0.5) * CELL_SIZE_METERS;
+        const seed = lampSeed({ x, z });
         lamps.push({
-          x: (gx + 0.5) * CELL_SIZE_METERS,
-          z: (gy + 0.5) * CELL_SIZE_METERS,
-          seed,
-          ...flickerSchedule,
-          // A sparse seeded subset faults; the seed is stable for the same map.
-          flicker: seed % 13 === 0,
+          x,
+          z,
+          // About 28% of tubes have a distinct, repeatable fault pattern.
+          flicker: seed % 100 < 28,
           lengthwise: !rowCorridor && columnCorridor,
         });
       }
@@ -238,9 +238,9 @@ export function createWorld(init: WorldInit): WorldRender {
 
   const lobbyLighting = createLobbyLighting(grid, lamps, theme.bake);
   const surfaces = 'surfaces' in theme ? theme.surfaces : undefined;
-  lobbyLighting.install(wallMat, true, surfaces?.[0]);
-  lobbyLighting.install(floorMat, false, surfaces?.[1]);
-  lobbyLighting.install(ceilMat, false, surfaces?.[2]);
+  lobbyLighting.install(wallMat, 'wall', surfaces?.[0]);
+  lobbyLighting.install(floorMat, 'floor', surfaces?.[1]);
+  lobbyLighting.install(ceilMat, 'ceiling', surfaces?.[2]);
 
   const tile = new PlaneGeometry(CELL_SIZE_METERS, CELL_SIZE_METERS);
   const floors = new InstancedMesh(tile, floorMat, floorCount);
@@ -254,7 +254,9 @@ export function createWorld(init: WorldInit): WorldRender {
 
   const dummy = new Object3D();
   const tint = wallMat.color.clone();
-  const baseTint = wallMat.color.clone().setHex(0xfffbef);
+  const wallTint = wallMat.color.clone().setHex(0xe8d99f);
+  const floorTint = wallMat.color.clone().setHex(0xd0bd8b);
+  const ceilingTint = wallMat.color.clone().setHex(0xb9b29f);
 
   let fi = 0;
   let wi = 0;
@@ -273,13 +275,13 @@ export function createWorld(init: WorldInit): WorldRender {
       dummy.updateMatrix();
       floors.setMatrixAt(fi, dummy.matrix);
       const shade = 1 - ((gx * 17 + gy * 37) % 7) * 0.003;
-      floors.setColorAt(fi, tint.copy(baseTint).multiplyScalar(shade));
+      floors.setColorAt(fi, tint.copy(floorTint).multiplyScalar(shade));
 
       dummy.position.set(cx, WALL_HEIGHT, cz);
       dummy.rotation.set(Math.PI / 2, 0, 0);
       dummy.updateMatrix();
       ceilings.setMatrixAt(fi, dummy.matrix);
-      ceilings.setColorAt(fi, baseTint);
+      ceilings.setColorAt(fi, ceilingTint);
       fi += 1;
 
       for (const edge of EDGES) {
@@ -315,7 +317,7 @@ export function createWorld(init: WorldInit): WorldRender {
         dummy.updateMatrix();
         walls.setMatrixAt(wi, dummy.matrix);
         const shade = 1 - ((gx * 23 + gy * 41 + wi) % 11) * 0.003;
-        walls.setColorAt(wi, tint.copy(baseTint).multiplyScalar(shade));
+        walls.setColorAt(wi, tint.copy(wallTint).multiplyScalar(shade));
         dummy.position.set(cx + edge.dx * (CELL_SIZE_METERS / 2 - 0.017), 0.055,
                            cz + edge.dz * (CELL_SIZE_METERS / 2 - 0.017));
         dummy.updateMatrix();
@@ -334,35 +336,41 @@ export function createWorld(init: WorldInit): WorldRender {
   const pipes = style === 'service' ? createServicePipes(grid) : undefined;
   if (pipes) scene.add(pipes);
 
-  // One instanced shell with an inset, shallow 3D diffuser: the raised rim
-  // reads as a metal frame and the smaller panel as aged fluorescent glass.
-  const housingGeo = new BoxGeometry(1.68, 0.15, 0.52);
-  const glassGeo = new BoxGeometry(1.50, 0.042, 0.24);
-  const housingMat = new MeshStandardMaterial({ color: 0x98917d, roughness: 0.82, metalness: 0.08 });
-  const glassMat = new MeshBasicMaterial({ color: 0xffe6b0, map: library?.lamp.albedo });
+  const housingGeo = new BoxGeometry(1.65, 0.11, 0.65);
+  const glassGeo = new PlaneGeometry(1.48, 0.49);
+  const tubeGeo = new BoxGeometry(1.26, 0.038, 0.052);
+  const housingMat = new MeshStandardMaterial({
+    color: 0x77715f, roughness: 0.76, metalness: 0.12,
+    emissive: 0x211708, emissiveIntensity: 0.28,
+  });
+  const glassMat = new MeshBasicMaterial({ color: 0xffd58b, map: library?.lamp.albedo, toneMapped: false });
+  const tubeMat = new MeshBasicMaterial({ color: 0xffc66f, toneMapped: false });
   const housings = new InstancedMesh(housingGeo, housingMat, lamps.length);
   const glasses = new InstancedMesh(glassGeo, glassMat, lamps.length);
-  const housingTint = housingMat.color.clone();
+  const tubes = new InstancedMesh(tubeGeo, tubeMat, lamps.length * 2);
   lamps.forEach((lamp, index) => {
     const rotation = lamp.lengthwise ? Math.PI / 2 : 0;
-    dummy.position.set(lamp.x, WALL_HEIGHT - 0.075, lamp.z);
+    dummy.position.set(lamp.x, WALL_HEIGHT - 0.06, lamp.z);
     dummy.rotation.set(0, rotation, 0);
     dummy.updateMatrix();
     housings.setMatrixAt(index, dummy.matrix);
-    // Subtle fixture-to-fixture aging variation, generated once (no frame work).
-    const grime = (lamp.seed & 0xff) / 255;
-    housings.setColorAt(index, housingTint.setRGB(0.88 + grime * 0.09, 0.85 + grime * 0.10, 0.78 + grime * 0.10));
-    dummy.position.y -= 0.087;
+    dummy.position.y -= 0.057;
+    dummy.rotation.set(Math.PI / 2, rotation, 0, 'YXZ');
     dummy.updateMatrix();
     glasses.setMatrixAt(index, dummy.matrix);
+    for (let tube = 0; tube < 2; tube += 1) {
+      dummy.position.set(lamp.x, WALL_HEIGHT - 0.16, lamp.z);
+      dummy.rotation.set(0, rotation, 0);
+      dummy.position.x += rotation === 0 ? 0 : (tube === 0 ? -0.12 : 0.12);
+      dummy.position.z += rotation === 0 ? (tube === 0 ? -0.12 : 0.12) : 0;
+      dummy.updateMatrix();
+      tubes.setMatrixAt(index * 2 + tube, dummy.matrix);
+    }
   });
-  // One-time instance-buffer uploads; fixture geometry and draw-call count stay instanced.
-  housings.instanceMatrix.needsUpdate = true;
-  glasses.instanceMatrix.needsUpdate = true;
-  if (housings.instanceColor) housings.instanceColor.needsUpdate = true;
-  scene.add(housings, glasses);
+  scene.add(housings, glasses, tubes);
 
-  const ambient = new HemisphereLight(theme.sky, theme.ground, 0.43);
+  // Keep ambient fill low so the flashlight and each fluorescent pool define the scene.
+  const ambient = new HemisphereLight(theme.sky, theme.ground, 0.12);
   scene.add(ambient);
 
   const lights = Array.from({ length: QUALITY_PRESETS.high.lights }, () =>
@@ -413,14 +421,17 @@ export function createWorld(init: WorldInit): WorldRender {
   const activeLamps: Array<Lamp | undefined> = [];
   const faultyLamps = lamps.flatMap((lamp, index) => lamp.flicker ? [index] : []);
   const lampColor = glassMat.color.clone();
-  // Initialize all instances before modifying the faulty subset.
+  const lastLampOutputs = new Float32Array(lamps.length).fill(1);
+  // Initialize instance colors before animating only the deterministic faulty subset.
   if (faultyLamps.length > 0) {
     lampColor.setScalar(1);
-    for (let index = 0; index < lamps.length; index += 1) glasses.setColorAt(index, lampColor);
+    for (let index = 0; index < lamps.length; index += 1) {
+      glasses.setColorAt(index, lampColor);
+      tubes.setColorAt(index * 2, lampColor);
+      tubes.setColorAt(index * 2 + 1, lampColor);
+    }
   }
   let lastLightCell = -1;
-  // Dynamic lights use the same per-lamp output as their visible tubes. The baked
-  // texture stays steady, avoiding per-frame texture uploads and noisy wall flicker.
   function placeLights(state: PlayerState): void {
     const gx = Math.floor(state.x / CELL_SIZE_METERS);
     const gy = Math.floor(state.z / CELL_SIZE_METERS);
@@ -448,7 +459,7 @@ export function createWorld(init: WorldInit): WorldRender {
         continue;
       }
       light.position.set(lamp.x, WALL_HEIGHT - 0.22, lamp.z);
-      light.intensity = (powered ? 26 : 19) * lampOutput(lamp, elapsed);
+      light.intensity = (powered ? 14 : 7.5) * lampOutput(lamp, elapsed);
     }
   }
 
@@ -490,7 +501,11 @@ export function createWorld(init: WorldInit): WorldRender {
 
   function applyShadows(): void {
     const previousSize = torch.shadow.mapSize.x;
-    shadows = resolveShadows(shadowQuality, quality);
+    const requested = resolveShadows(shadowQuality, quality);
+    const supportedMap = requested.map > 0 && shadowTextureLimit >= 512
+      ? Math.min(requested.map, shadowTextureLimit)
+      : 0;
+    shadows = { ...requested, map: supportedMap };
     renderer.shadowMap.enabled = shadows.map > 0;
     torch.castShadow = shadows.map > 0 && torchOn;
     if (shadows.map !== previousSize && torch.shadow.map) {
@@ -599,14 +614,24 @@ export function createWorld(init: WorldInit): WorldRender {
       const stress = Math.max(0, Math.min(1, 1 - dist / STRESS_DISTANCE));
 
       const exposure = (powered ? 1.06 : 1) * (1 - stress * 0.075);
-      ambient.intensity = powered ? 0.51 : 0.43;
+      ambient.intensity = powered ? 0.19 : 0.12;
       glassMat.color.setHex(powered ? theme.bake : theme.lamp);
       if (glasses.instanceColor) {
+        let lampColorsChanged = false;
         for (const index of faultyLamps) {
-          const lamp = lamps[index]!;
-          glasses.setColorAt(index, lampColor.setScalar(lampOutput(lamp, elapsed)));
+          const output = lampOutput(lamps[index]!, elapsed);
+          if (Math.abs(output - lastLampOutputs[index]!) < 0.01) continue;
+          lastLampOutputs[index] = output;
+          lampColor.setScalar(output);
+          glasses.setColorAt(index, lampColor);
+          tubes.setColorAt(index * 2, lampColor);
+          tubes.setColorAt(index * 2 + 1, lampColor);
+          lampColorsChanged = true;
         }
-        glasses.instanceColor.needsUpdate = true;
+        if (lampColorsChanged) {
+          glasses.instanceColor.needsUpdate = true;
+          if (tubes.instanceColor) tubes.instanceColor.needsUpdate = true;
+        }
       }
       // 离得越近，手电越抖
       const shake = stress * 0.02;
@@ -618,9 +643,13 @@ export function createWorld(init: WorldInit): WorldRender {
     setPropState(id: string, state: PropState) {
       propViews.get(id)?.setState(state);
     },
+    hasProp(id: string) {
+      const view = propViews.get(id);
+      return !!view && view.group.parent === scene && view.group.visible && view.group.children.length > 0;
+    },
     setPowered(on: boolean) {
       powered = on;
-      lobbyLighting.power.value = on ? 1.14 : 0.95;
+      lobbyLighting.power.value = on ? 0.86 : 0.68;
     },
     toggleTorch() {
       torchOn = !torchOn;
@@ -656,6 +685,9 @@ export function createWorld(init: WorldInit): WorldRender {
       glassGeo.dispose();
       glassMat.dispose();
       glasses.dispose();
+      tubeGeo.dispose();
+      tubeMat.dispose();
+      tubes.dispose();
       contactGeo.dispose();
       contactMat.dispose();
       contacts.dispose();

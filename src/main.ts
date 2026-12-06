@@ -19,7 +19,7 @@ import {
   addItem, createInventory, createTorch, cycleSlot, dropSelected, selectedItem, selectSlot,
   ITEMS, type InventoryState, type ItemStack, type TorchState,
 } from './logic/inventory';
-import { createLevel, validateLevel, type LevelDef } from './logic/level';
+import { createLevel, reachableCells, validateLevel, type LevelDef } from './logic/level';
 import { clearErrors, formatErrors, installGlobalErrorHook, logError } from './logic/log';
 import { QuestLog } from './logic/quest';
 import { LEVELS, getLevel, openLevels, questIdFor } from './logic/levels';
@@ -209,7 +209,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   if (running) return;
 
   // 用存档里的种子重建地图，保证读档后是同一张图
-  const seed = slot?.snapshot.seed ?? SEED;
+  let seed = slot?.snapshot.seed ?? SEED;
   const selectedLevel = slot ? getLevel(slot.snapshot.levelId) : lobby;
   if (!selectedLevel || selectedLevel.status !== 'open') {
     showError('关卡无法进入', new Error('这份档案的地图尚未开放。'));
@@ -218,20 +218,59 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const map = selectedLevel;
   const questId = questIdFor(map);
   const size = map.style === 'lobby' ? { w: MAP_W, h: MAP_H } : map.size;
-  grid = generate(seed, size, map.style);
-  level = createLevel(grid, grid.spawn.x, grid.spawn.y, map, seed);
-  const validation = validateLevel(grid, grid.spawn.x, grid.spawn.y, level);
-  if (!validation.ok) {
-    showError('关卡生成失败', new Error(validation.problems.join('；')));
+  const requiredObjectiveIds = ['breaker-1', 'breaker-2', 'mains', 'exit'];
+  let validation: ReturnType<typeof validateLevel> = { ok: false, problems: ['尚未生成地图'] };
+  let missingObjectiveIds: string[] = [...requiredObjectiveIds];
+  let generationAttempts = 0;
+  for (; generationAttempts < 4; generationAttempts += 1) {
+    grid = generate(seed, size, map.style);
+    level = createLevel(grid, grid.spawn.x, grid.spawn.y, map, seed);
+    validation = validateLevel(grid, grid.spawn.x, grid.spawn.y, level);
+    const propIds = new Set(level.props.map((prop) => prop.id));
+    missingObjectiveIds = requiredObjectiveIds.filter((id) => !propIds.has(id));
+    if (validation.ok && missingObjectiveIds.length === 0) break;
+    // Deterministic retry: if a rare layout cannot place every objective, keep the result reproducible.
+    if (generationAttempts < 3) {
+      seed = (Math.imul(seed ^ (0x9e3779b9 + generationAttempts), 1664525) + 1013904223) >>> 0;
+    }
+  }
+  const activeGridForValidation = grid!;
+  const levelForValidation = level!;
+  const reachableObjectiveCells = reachableCells(activeGridForValidation, activeGridForValidation.spawn.x, activeGridForValidation.spawn.y);
+  const objectiveDiagnostics = levelForValidation.props
+    .filter((prop) => requiredObjectiveIds.includes(prop.id))
+    .map((prop) => {
+      const gx = Math.floor(prop.x / CELL_SIZE_METERS);
+      const gy = Math.floor(prop.z / CELL_SIZE_METERS);
+      return {
+        id: prop.id,
+        kind: prop.kind,
+        x: Number(prop.x.toFixed(2)),
+        z: Number(prop.z.toFixed(2)),
+        cell: `${gx},${gy}`,
+        reachable: reachableObjectiveCells.has(`${gx},${gy}`),
+        wall: prop.wall ? `${prop.wall.dx},${prop.wall.dz}` : 'none',
+      };
+    });
+  console.info('[THE BACKROOMS] 任务物件生成诊断', {
+    level: map.id, seed, size, attempts: generationAttempts + 1,
+    valid: validation.ok, missing: missingObjectiveIds, problems: validation.problems,
+  });
+  console.table(objectiveDiagnostics);
+  if (!validation.ok || missingObjectiveIds.length > 0) {
+    showError('关卡生成失败', new Error([...validation.problems, ...missingObjectiveIds.map((id) => `缺少任务物件：${id}`)].join('；')));
     return;
   }
+
+  // 生成与校验均已通过：此处 grid 与 level 必定非空（失败分支已 return）
+  const activeGrid: MazeGrid = grid as MazeGrid;
+  const activeLevel: LevelDef = level as LevelDef;
 
 
   running = true;
   currentSaveId = slot?.id ?? null;
   setActiveSave(currentSaveId);
   showScreen('loading');
-  const activeGrid = grid;
 
   stopMenuScene();
   music?.setActive(false);
@@ -239,7 +278,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   errorBox.classList.remove('show');
   errorBox.textContent = '';
 
-  const quests = new QuestLog(level.quests);
+  const quests = new QuestLog(activeLevel.quests);
   const inventory = createInventory();
   const archives = new Set(Array.isArray(slot?.snapshot.archives) ? slot.snapshot.archives : []);
   const torch: TorchState = createTorch();
@@ -247,7 +286,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   hudSession.inventory = inventory;
   hudSession.archives = archives;
-  hudSession.props = level.props;
+  hudSession.props = activeLevel.props;
   hudSession.grid = activeGrid;
 
   hudSession.getTorchCharge = () => torch.charge;
@@ -263,14 +302,14 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const session = new AbortController();
   const sig = session.signal;
 
-  const player = createPlayer(grid);
+  const player = createPlayer(activeGrid);
   hudSession.player = player;
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
   const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey));
   let entity: EntityState | undefined;
   canvas.dataset.encounter = 'protected';
   entityDebugText = '出生保护 · 60s';
-  document.getElementById('hudLevel')!.textContent = level.name;
+  document.getElementById('hudLevel')!.textContent = activeLevel.name;
   let initializedWorld: WorldRender | undefined;
   let exitTimer = 0;
   const timers = new Set<number>();
@@ -322,14 +361,22 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
     initializedWorld = createWorld({
       canvas,
-      grid,
+      grid: activeGrid,
       quality: QUALITY_PRESETS[initialQuality],
       shadows: settings.shadows,
       style: map.style,
       renderer,
       context: glContext,
       library: bakedLibrary,
-      props: level.props,
+      props: activeLevel.props,
+    });
+    const missingObjectiveViews = requiredObjectiveIds.filter((id) => !initializedWorld!.hasProp(id));
+    if (missingObjectiveViews.length > 0) {
+      throw new Error(`任务物件已生成但未能加入场景：${missingObjectiveViews.join('、')}`);
+    }
+    console.info('[THE BACKROOMS] 任务物件场景挂载完成', {
+      required: requiredObjectiveIds,
+      attached: requiredObjectiveIds.every((id) => initializedWorld!.hasProp(id)),
     });
     initializedWorld.render(player, 0, 0, entity, 0);
     activeQuality = initialQuality;
@@ -398,7 +445,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     world.setPropState(id, state);
   };
 
-  for (const def of level.props) {
+  for (const def of activeLevel.props) {
     const item: Interactable = {
       id: def.id,
       x: def.x,
@@ -654,17 +701,18 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       else if (step.progress > 0) quests.advance(snap.quest.id, step.id, step.progress);
     }
     const savedBreakers = quests.get(questId)?.steps.find((step) => step.def.id === 'breakers')?.progress ?? 0;
-    const breakerIds = level.props.filter((prop) => prop.kind === 'breaker').map((prop) => prop.id);
-    const activeBreakers = snap.propStates
-      ? breakerIds.filter((id) => snap.propStates?.[id] === 'active')
-      : breakerIds.slice(0, savedBreakers);
+    const breakerIds = activeLevel.props.filter((prop) => prop.kind === 'breaker').map((prop) => prop.id);
+    const progressFallback = new Set(breakerIds.slice(0, savedBreakers));
+    const activeBreakers = breakerIds.filter((id) =>
+      snap.propStates?.[id] === 'active' ||
+      (snap.propStates?.[id] === undefined && progressFallback.has(id)));
     activeBreakers.forEach((id) => setProp(id, 'active'));
     powered = quests.isStepDone(questId, 'mains');
     if (powered) {
       setProp('mains', 'active');
       world.setPowered(true);
     }
-    for (const prop of level.props) {
+    for (const prop of activeLevel.props) {
       if (prop.kind !== 'locker' && prop.kind !== 'archive') continue;
       if (snap.propStates?.[prop.id] === 'open' || archives.has(prop.id)) {
         setProp(prop.id, 'open');
@@ -1307,20 +1355,22 @@ function openHudPanel(kind: HudPanel): void {
     const radius = 10;
     const cellX = Math.floor(player.x / CELL_SIZE_METERS);
     const cellY = Math.floor(player.z / CELL_SIZE_METERS);
-    const propCells = new Set(
-      props.map((prop) => `${Math.floor(prop.x / CELL_SIZE_METERS)},${Math.floor(prop.z / CELL_SIZE_METERS)}`),
-    );
+    const propCells = new Map<string, string>();
+    for (const prop of props) {
+      propCells.set(`${Math.floor(prop.x / CELL_SIZE_METERS)},${Math.floor(prop.z / CELL_SIZE_METERS)}`, prop.kind);
+    }
 
     const cells: string[] = [];
     for (let y = cellY - radius; y <= cellY + radius; y += 1) {
       for (let x = cellX - radius; x <= cellX + radius; x += 1) {
         const cls = [isWalkable(grid, x, y) ? 'walkable' : 'wall'];
-        if (propCells.has(`${x},${y}`)) cls.push('prop');
+        const kind = propCells.get(`${x},${y}`);
+        if (kind) cls.push(kind === 'breaker' ? 'objective-breaker' : kind === 'mains' ? 'objective-mains' : kind === 'exit' ? 'objective-exit' : 'prop');
         if (x === cellX && y === cellY) cls.push('player');
         cells.push(`<i class="${cls.join(' ')}"></i>`);
       }
     }
-    body.innerHTML = `<div class="map-grid" role="img" aria-label="玩家周围的 21 × 21 格地图" style="grid-template-columns:repeat(${radius * 2 + 1},1fr)">${cells.join('')}</div>`;
+    body.innerHTML = `<div class="map-grid" role="img" aria-label="玩家周围的 21 × 21 格地图" style="grid-template-columns:repeat(${radius * 2 + 1},1fr)">${cells.join('')}</div><div class="map-legend"><span><i class="objective-breaker"></i>配电箱</span><span><i class="objective-mains"></i>总闸</span><span><i class="objective-exit"></i>出口</span></div>`;
   } else {
     const recovered = props.filter((prop) => prop.kind === 'archive' && archives.has(prop.id));
     const notes: Record<string, string> = {

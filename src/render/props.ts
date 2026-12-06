@@ -23,10 +23,10 @@ export interface PropView {
   dispose(): void;
 }
 
-const METAL = 0x2a2a2c;
-const METAL_LIGHT = 0x4a4a48;
-const LAMP_OFF = 0x6a1a12;
-const LAMP_ON = 0x4ade80;
+const METAL = 0x34332f;
+const METAL_LIGHT = 0x756d5a;
+const LAMP_OFF = 0xffb23f;
+const LAMP_ON = 0x63e69a;
 const DOOR = 0x3a3126;
 const PAPER = 0xb8ac88;
 
@@ -37,13 +37,16 @@ export function createPropView(kind: PropKind): PropView {
     return item;
   };
 
-  const bodyMat = track(new MeshStandardMaterial({ color: METAL, roughness: 0.75, metalness: 0.35 }));
-  const trimMat = track(new MeshStandardMaterial({ color: METAL_LIGHT, roughness: 0.6, metalness: 0.5 }));
-  const lampMat = track(new MeshBasicMaterial({ color: LAMP_OFF }));
+  const bodyMat = track(new MeshStandardMaterial({ color: METAL, roughness: 0.82, metalness: 0.2 }));
+  const trimMat = track(new MeshStandardMaterial({ color: METAL_LIGHT, roughness: 0.68, metalness: 0.32 }));
+  const lampMat = track(new MeshBasicMaterial({ color: LAMP_OFF, toneMapped: false }));
+  const markerMat = track(new MeshBasicMaterial({ color: 0xffc15a, toneMapped: false }));
+  const markerCoolMat = track(new MeshBasicMaterial({ color: 0x72dbe6, toneMapped: false }));
   const doorMat = track(new MeshStandardMaterial({ color: DOOR, roughness: 0.9, metalness: 0.1 }));
   const paperMat = track(new MeshStandardMaterial({ color: PAPER, roughness: 0.95, metalness: 0 }));
 
   const group = new Group();
+  group.name = `${kind}-objective`;
   let lever: Mesh | null = null;
   let hinge: Group | undefined;
 
@@ -54,24 +57,31 @@ export function createPropView(kind: PropKind): PropView {
 
     const boxGeo = track(new BoxGeometry(w, h, 0.22));
     const box = new Mesh(boxGeo, bodyMat);
+    box.name = `${kind}-housing`;
     box.position.set(0, h / 2 + 0.72, 0.02);
     group.add(box);
 
-    // 背板贴墙，避免箱子悬空
+    // Keep the backing plate slightly proud of the wall plane to avoid coplanar z-fighting.
     const frameGeo = track(new BoxGeometry(w + 0.09, h + 0.09, 0.05));
     const frame = new Mesh(frameGeo, trimMat);
-    frame.position.set(0, box.position.y, -0.1);
+    frame.position.set(0, box.position.y, -0.07);
     group.add(frame);
 
-    // 指示灯
     const fascia = new Mesh(track(new BoxGeometry(w - 0.08, h - 0.08, 0.022)), trimMat);
     fascia.position.set(0, box.position.y, 0.137);
     group.add(fascia);
     const plate = new Mesh(track(new BoxGeometry(w * 0.48, 0.055, 0.008)), paperMat);
     plate.position.set(0, box.position.y + h * 0.3, 0.153);
     group.add(plate);
-    const lampGeo = track(new BoxGeometry(0.08, 0.08, 0.03));
+
+    // High-contrast, self-lit objective badge: readable without adding a PointLight.
+    const badge = new Mesh(track(new BoxGeometry(w * 0.68, 0.10, 0.035)), isMains ? markerCoolMat : markerMat);
+    badge.name = 'objective-marker';
+    badge.position.set(0, box.position.y + h * 0.39, 0.16);
+    group.add(badge);
+    const lampGeo = track(new BoxGeometry(0.11, 0.11, 0.035));
     const lamp = new Mesh(lampGeo, lampMat);
+    lamp.name = 'objective-status';
     lamp.position.set(w * 0.3, box.position.y + h * 0.3, 0.16);
     group.add(lamp);
 
@@ -96,6 +106,10 @@ export function createPropView(kind: PropKind): PropView {
     const header = new Mesh(track(new BoxGeometry(frameW - 2 * jambWidth, headerHeight, 0.2)), trimMat);
     header.position.set(0, frameH - headerHeight / 2, 0);
     group.add(header);
+    const exitMarker = new Mesh(track(new BoxGeometry(frameW * 0.62, 0.12, 0.035)), markerCoolMat);
+    exitMarker.name = 'objective-marker';
+    exitMarker.position.set(0, frameH + 0.12, 0.12);
+    group.add(exitMarker);
 
     const doorWidth = frameW - 2 * jambWidth - 0.024;
     const doorHeight = frameH - headerHeight - 0.03;
@@ -111,8 +125,9 @@ export function createPropView(kind: PropKind): PropView {
     knob.position.set(doorWidth - 0.14, -0.05, 0.095);
     hinge.add(knob);
 
-    const lampGeo = track(new BoxGeometry(0.1, 0.1, 0.04));
+    const lampGeo = track(new BoxGeometry(0.13, 0.13, 0.05));
     const lamp = new Mesh(lampGeo, lampMat);
+    lamp.name = 'objective-status';
     lamp.position.set(0, frameH - headerHeight / 2, 0.12);
     group.add(lamp);
   } else if (kind === 'locker') {

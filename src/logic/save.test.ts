@@ -107,7 +107,7 @@ describe('存档系统', () => {
 describe('层级表', () => {
   it('三张地图可进入，更大的地图各有独立档案标识', () => {
     expect(openLevels().map((level) => level.id)).toEqual(['level-0', 'level-1', 'level-2']);
-    expect(openLevels().map(({ size }) => size.w * size.h)).toEqual([2552, 4608, 6080]);
+    expect(openLevels().map(({ size }) => size.w * size.h)).toEqual([64 * 76, 64 * 72, 76 * 80]);
   });
 
   it('未完成的层级都标记为 locked', () => {

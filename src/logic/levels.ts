@@ -29,7 +29,7 @@ export const LEVELS: readonly LevelInfo[] = [
     subtitle: '黄色墙纸，潮湿地毯，永不停歇的荧光灯',
     danger: '危险',
     status: 'open',
-    size: { w: 44, h: 58 },
+    size: { w: 64, h: 76 },
     style: 'lobby',
     supplies: 8,
     tint: '#8a7434',

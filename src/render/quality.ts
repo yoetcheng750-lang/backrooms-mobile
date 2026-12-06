@@ -9,13 +9,19 @@ export type QualityPreset = (typeof QUALITY_PRESETS)[QualityLevel];
 
 const SHADOW_PRESETS = {
   low: { map: 0, contact: 0.33, corners: 0.5 },
-  medium: { map: 512, contact: 0.56, corners: 0.75 },
-  high: { map: 1024, contact: 0.72, corners: 1 },
+  medium: { map: 768, contact: 0.62, corners: 0.82 },
+  high: { map: 1536, contact: 0.78, corners: 1 },
 } as const;
 
 export type ShadowQuality = keyof typeof SHADOW_PRESETS | 'auto';
 
-export function resolveShadows(value: ShadowQuality, quality: QualityPreset) {
+export interface ShadowSettings {
+  map: number;
+  contact: number;
+  corners: number;
+}
+
+export function resolveShadows(value: ShadowQuality, quality: QualityPreset): ShadowSettings {
   const level = value === 'auto' ? quality.shortEdge === 1080 ? 'high' : quality.shortEdge === 720 ? 'medium' : 'low' : value;
   return SHADOW_PRESETS[level];
 }

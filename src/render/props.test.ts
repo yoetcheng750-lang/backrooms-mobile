@@ -45,3 +45,32 @@ it('出口墙体只在门洞内让视线穿过，左右和门楣仍是墙', () =
     wall.material.dispose();
   }
 });
+
+
+describe('任务物件可见标记', () => {
+  it('配电箱和总闸有不依赖环境光的高对比标记', () => {
+    for (const kind of ['breaker', 'mains'] as const) {
+      const view = createPropView(kind);
+      try {
+        expect(view.group.name).toBe(`${kind}-objective`);
+        const marker = view.group.getObjectByName('objective-marker');
+        const status = view.group.getObjectByName('objective-status');
+        expect(marker).toBeDefined();
+        expect(status).toBeDefined();
+        expect(view.group.children.length).toBeGreaterThan(4);
+      } finally {
+        view.dispose();
+      }
+    }
+  });
+
+  it('出口门有独立的可见任务标记', () => {
+    const view = createPropView('exit');
+    try {
+      expect(view.group.getObjectByName('objective-marker')).toBeDefined();
+      expect(view.group.getObjectByName('objective-status')).toBeDefined();
+    } finally {
+      view.dispose();
+    }
+  });
+});

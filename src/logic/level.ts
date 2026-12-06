@@ -173,7 +173,7 @@ export function placeLevel(
     const preferred = pick(minRatio, maxRatio, gap, radius);
     if (preferred) return preferred;
     // Small maps can exhaust the preferred distance bands. Reserve a fresh reachable cell.
-    for (const fallbackGap of [4, 2, 1]) {
+    for (const fallbackGap of [4, 2, 1, 0]) {
       const fallback = pick(0, 1, fallbackGap, radius);
       if (fallback) return fallback;
     }
@@ -307,18 +307,22 @@ export function validateLevel(
     }
   }
 
-  const exit = level.props.find((p) => p.id === level.exitId);
+  const exit = level.props.find((p) => p.id === level.exitId && p.kind === 'exit');
   if (!exit) {
-    problems.push('缺少出口');
+    problems.push('缺少有效出口物件');
   } else {
     const cellX = Math.floor(exit.x / CELL_SIZE_METERS);
     const cellY = Math.floor(exit.z / CELL_SIZE_METERS);
     if (!reach.has(`${cellX},${cellY}`)) problems.push('出口不可达');
   }
 
+  const requiredIds = ['breaker-1', 'breaker-2', 'mains', level.exitId];
+  for (const id of requiredIds) {
+    if (!level.props.some((prop) => prop.id === id)) problems.push(`缺少任务物件：${id}`);
+  }
   const breakers = level.props.filter((p) => p.kind === 'breaker');
-  if (breakers.length < 2) problems.push('配电箱数量不足');
-  if (!level.props.some((prop) => prop.kind === 'mains')) problems.push('缺少总闸');
+  if (breakers.length !== 2) problems.push(`配电箱数量异常（当前 ${breakers.length}，需要 2）`);
+  if (level.props.filter((prop) => prop.kind === 'mains').length !== 1) problems.push('总闸数量异常');
 
   return { ok: problems.length === 0, problems };
 }

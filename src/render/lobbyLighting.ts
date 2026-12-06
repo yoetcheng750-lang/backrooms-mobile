@@ -5,55 +5,52 @@ import { countWalls } from '../logic/hearing';
 export interface CeilingLamp {
   x: number;
   z: number;
-  /** Stable per-lamp pseudo-random seed; generated from its grid coordinates. */
-  seed: number;
-  /** Precomputed at world creation so the render loop does not hash seeds. */
-  period: number;
-  phase: number;
   flicker: boolean;
 }
 
-/** Stable integer hash: independent lamp sequences without runtime randomness. */
-export function lampSeed(gridX: number, gridY: number): number {
-  let value = Math.imul(gridX ^ 0x9e3779b9, 0x85ebca6b);
-  value = Math.imul(value ^ gridY, 0xc2b2ae35);
+/** Stable, position-derived seed: repeatable across save loads and map regeneration. */
+export function lampSeed(lamp: Pick<CeilingLamp, 'x' | 'z'>): number {
+  const gx = Math.round(lamp.x / CELL_SIZE_METERS - 0.5);
+  const gy = Math.round(lamp.z / CELL_SIZE_METERS - 0.5);
+  let value = Math.imul(gx + 1, 0x9e3779b1) ^ Math.imul(gy + 1, 0x85ebca6b);
   value ^= value >>> 16;
   value = Math.imul(value, 0x7feb352d);
   value ^= value >>> 15;
   return value >>> 0;
 }
 
-export function lampFlickerSchedule(seed: number): { period: number; phase: number } {
-  const stableSeed = seed >>> 0;
-  const period = 18 + (stableSeed % 15);
-  const phase = ((stableSeed >>> 8) % 10_000) / 10_000 * period;
-  return { period, phase };
-}
-
-function smooth01(value: number): number {
-  const t = Math.max(0, Math.min(1, value));
-  return t * t * (3 - 2 * t);
-}
-
-/** Faulty tubes dip gently and briefly on independent, repeatable cycles. */
+/** Malfunctioning lamps stutter briefly; a small subset also has a short blackout per long cycle. */
 export function lampOutput(lamp: CeilingLamp, elapsed: number): number {
   if (!lamp.flicker) return 1;
-  const t = ((elapsed + lamp.phase) % lamp.period + lamp.period) % lamp.period;
-  if (t < 0.1) return 1 - 0.22 * smooth01(t / 0.1);
-  if (t < 0.32) return 0.78;
-  if (t < 0.55) return 0.78 + 0.22 * smooth01((t - 0.32) / 0.23);
+  const seed = lampSeed(lamp);
+  const period = 19 + seed % 11;
+  const phase = ((seed >>> 8) % 1000) / 1000 * period;
+  const cycle = ((Math.max(0, elapsed) + phase) % period + period) % period;
+  const hasBlackout = seed % 4 === 3;
+  const blackoutDuration = 2.2 + ((seed >>> 5) % 13) / 10;
+  if (hasBlackout && cycle >= period - blackoutDuration) return 0;
+
+  const flutterStart = 1.8 + ((seed >>> 12) % 70) / 10;
+  const flutter = cycle - flutterStart;
+  if (flutter >= 0 && flutter < 0.62) {
+    if (flutter < 0.08) return 0.42;
+    if (flutter < 0.17) return 0.96;
+    if (flutter < 0.25) return 0.28;
+    if (flutter < 0.39) return 0.84;
+    if (flutter < 0.5) return 0.62;
+    return 1;
+  }
+
   return 1;
 }
 
 const SAMPLES_PER_TILE = 6;
-// 12 m keeps the candidate-cell span unchanged (the same 9x9 search window),
-// while letting the baked pool taper out more gradually.
-const RADIUS = 12;
+const RADIUS = 10;
 
 /**
- * Bake broad ceiling-light pools and wall contacts to a compact two-channel texture.
- * This texture intentionally represents steady/average illumination; the active
- * PointLights and their matching instanced tubes share lampOutput() for brief faults.
+ * Bake low-level average lamp fill and a compact corner/contact AO field.
+ * Dynamic bulbs and the limited active PointLights carry the visible flicker;
+ * this static texture deliberately remains a quiet underlay to avoid per-frame uploads.
  */
 export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[], light = 0xfff4d5) {
   const width = grid.w * SAMPLES_PER_TILE;
@@ -89,33 +86,40 @@ export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[
         const distance = Math.hypot(px - lamp.x, pz - lamp.z);
         if (distance >= RADIUS || countWalls(grid, px, pz, lamp.x, lamp.z)) continue;
         const taper = 1 - distance / RADIUS;
-        // Softer inverse-square-like falloff preserves readable pools farther
-        // down a corridor without turning the whole level into a flat wash.
-        luminance += taper * taper / (1 + distance * distance * 0.065);
+        luminance += taper * taper / (1 + distance * distance * 0.095);
       }
+
       const fx = px - gx * CELL_SIZE_METERS;
       const fz = pz - gy * CELL_SIZE_METERS;
-      let edge = 0;
-      if (!isWalkable(grid, gx - 1, gy)) edge += Math.max(0, 1 - fx / 0.85);
-      if (!isWalkable(grid, gx + 1, gy)) edge += Math.max(0, 1 - (CELL_SIZE_METERS - fx) / 0.85);
-      if (!isWalkable(grid, gx, gy - 1)) edge += Math.max(0, 1 - fz / 0.85);
-      if (!isWalkable(grid, gx, gy + 1)) edge += Math.max(0, 1 - (CELL_SIZE_METERS - fz) / 0.85);
+      let ao = 0;
+      const left = !isWalkable(grid, gx - 1, gy);
+      const right = !isWalkable(grid, gx + 1, gy);
+      const back = !isWalkable(grid, gx, gy - 1);
+      const front = !isWalkable(grid, gx, gy + 1);
+      if (left) ao += Math.max(0, 1 - fx / 0.9) * 0.34;
+      if (right) ao += Math.max(0, 1 - (CELL_SIZE_METERS - fx) / 0.9) * 0.34;
+      if (back) ao += Math.max(0, 1 - fz / 0.9) * 0.34;
+      if (front) ao += Math.max(0, 1 - (CELL_SIZE_METERS - fz) / 0.9) * 0.34;
+      if ((left || right) && (back || front)) ao += 0.18;
+
       const index = (y * width + x) * 2;
-      values[index] = Math.round(255 * Math.min(1, luminance * 0.78));
-      values[index + 1] = Math.round(255 * Math.min(1, edge));
+      values[index] = Math.round(255 * Math.min(0.72, luminance * 0.72));
+      values[index + 1] = Math.round(255 * Math.min(1, ao));
     }
   }
   const texture = new DataTexture(values, width, height, RGFormat);
   texture.minFilter = texture.magFilter = LinearFilter;
   texture.needsUpdate = true;
   const strength = { value: 1 };
-  const power = { value: 0.95 };
+  const power = { value: 0.68 };
   const dimensions = new Vector2(grid.w * CELL_SIZE_METERS, grid.h * CELL_SIZE_METERS);
   const hue = new Color(light);
 
   return {
     strength, power,
-    install(material: MeshStandardMaterial, wall: boolean, tone?: readonly [number, number, number]) {
+    install(material: MeshStandardMaterial, role: 'wall' | 'floor' | 'ceiling', tone?: readonly [number, number, number]) {
+      const wall = role === 'wall';
+      const fillFactor = role === 'wall' ? '1.0' : role === 'floor' ? '0.68' : '0.22';
       const surface = tone ? new Vector3(...tone) : undefined;
       material.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, {
@@ -138,16 +142,13 @@ export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[
           uniform float lobbyPower;\n${shader.fragmentShader}`.replace('#include <aomap_fragment>', `
           #include <aomap_fragment>
           vec2 lobby = texture2D(lobbyTexture, lobbyPosition.xz / lobbySize).rg;
-          float localShade = ${wall ? '0.44 * (1.0 - smoothstep(0.0, 0.46, lobbyPosition.y)) + 0.15 * smoothstep(2.62, 3.0, lobbyPosition.y)' : 'lobby.g * 0.46'};
-          float cameraDistance = distance(cameraPosition.xz, lobbyPosition.xz);
-          // Keep only a restrained distance trim on direct light. The baked
-          // indirect pool is world-space lighting and must not change merely
-          // because the camera moved farther away; Fog handles atmospheric fade.
-          float farDimming = 1.0 - 0.10 * smoothstep(28.0, 72.0, cameraDistance);
+          float bakedAO = clamp(lobby.g, 0.0, 1.0);
+          float localShade = ${wall ? '0.38 * (1.0 - smoothstep(0.0, 0.46, lobbyPosition.y)) + 0.14 * smoothstep(2.62, 3.0, lobbyPosition.y) + bakedAO * 0.24' : 'bakedAO * 0.62'};
+          float farDimming = 1.0 - 0.39 * smoothstep(12.0, 56.0, distance(cameraPosition.xz, lobbyPosition.xz));
           float localVisibility = 1.0 - lobbyShadows * localShade;
-          reflectedLight.directDiffuse *= farDimming * localVisibility;
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * lobbyHue * lobby.r * lobbyPower;
-          reflectedLight.indirectDiffuse *= localVisibility;
+          // Do not attenuate direct lighting here: the player's flashlight keeps its authored intensity.
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * lobbyHue * lobby.r * lobbyPower * ${fillFactor};
+          reflectedLight.indirectDiffuse *= localVisibility * farDimming;
         `);
         shader.fragmentShader = `uniform vec3 lobbyHue;\n${shader.fragmentShader}`;
         if (surface) {
@@ -157,7 +158,7 @@ export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[
           `);
         }
       };
-      material.customProgramCacheKey = () => `level-lighting-${Number(wall)}-${Number(!!surface)}`;
+      material.customProgramCacheKey = () => `level-lighting-${role}-${Number(!!surface)}`;
     },
     dispose() { texture.dispose(); },
   };
