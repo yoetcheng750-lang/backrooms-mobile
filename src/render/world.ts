@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  AdditiveBlending,
   CanvasTexture,
   DoubleSide,
   CylinderGeometry,
@@ -18,6 +19,10 @@ import {
   PointLight,
   Scene,
   SpotLight,
+  Sprite,
+  SpriteMaterial,
+  SRGBColorSpace,
+  TextureLoader,
   type WebGLRenderer,
 } from 'three';
 import { CELL_SIZE_METERS, type MazeGrid, type MazeStyle } from '../logic/maze';
@@ -36,6 +41,7 @@ import { QUALITY_PRESETS, renderSize, resolveShadows, type QualityPreset, type S
 import { countWalls } from '../logic/hearing';
 import { createLobbyLighting, lampOutput, lampSeed, type CeilingLamp } from './lobbyLighting';
 import { grabPose } from './grab';
+import { SMILER_CROP, SMILER_SOURCE } from './smilerArt';
 
 const WALL_HEIGHT = 3.0;
 const EYE_HEIGHT = 1.62;
@@ -68,6 +74,8 @@ export interface WorldRender {
   setSharpness(value: ImageSharpness): void;
   render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying?: number, hideBlend?: number): void;
   getAudioLights(x: number, z: number): AudioLampSource[];
+  isNightmareLit(x: number, z: number, observer: PlayerState, yaw: number, pitch: number): boolean;
+  setNightmare(presence?: { x: number; z: number; remaining: number }): void;
   /** 手电筒开关 */
   toggleTorch?(): boolean;
   /** 更新某个关卡物件的表现 */
@@ -532,6 +540,20 @@ export function createWorld(init: WorldInit): WorldRender {
   let facing = Number.NaN;
   scene.add(entityGroup);
 
+  const nightmareTexture = new TextureLoader().load(SMILER_SOURCE, (texture) => {
+    const { x, y, width, height } = SMILER_CROP;
+    texture.offset.set(x / texture.image.width, 1 - (y + height) / texture.image.height);
+    texture.repeat.set(width / texture.image.width, height / texture.image.height);
+  }, undefined, () => {});
+  nightmareTexture.colorSpace = SRGBColorSpace;
+  const nightmareMaterial = new SpriteMaterial({
+    map: nightmareTexture, blending: AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false, fog: false,
+  });
+  const nightmareSprite = new Sprite(nightmareMaterial);
+  nightmareSprite.scale.set(1.65, 1.65 * SMILER_CROP.height / SMILER_CROP.width, 1);
+  nightmareSprite.visible = false;
+  scene.add(nightmareSprite);
+
   let torchOn = true;
   let powered = false;
   let elapsed = 0;
@@ -611,6 +633,25 @@ export function createWorld(init: WorldInit): WorldRender {
   return {
     camera,
     getAudioLights,
+    isNightmareLit(x, z, observer, yaw, pitch) {
+      const radius = powered ? 6.5 : 5;
+      if (lamps.some((lamp) => (lamp.x - x) ** 2 + (lamp.z - z) ** 2 < radius ** 2 * lampOutput(lamp, elapsed) &&
+        countWalls(grid, x, z, lamp.x, lamp.z) === 0)) return true;
+      if (!torchOn) return false;
+      const dx = x - observer.x;
+      const dz = z - observer.z;
+      const distance = Math.hypot(dx, dz);
+      return distance < torch.distance &&
+        (Math.cos(yaw) * dx + Math.sin(yaw) * dz) * Math.cos(pitch) >= distance * Math.cos(torch.angle) &&
+        countWalls(grid, observer.x, observer.z, x, z) === 0;
+    },
+    setNightmare(presence) {
+      nightmareSprite.visible = !!presence && !!nightmareTexture.image;
+      canvas.dataset.nightmare = nightmareSprite.visible ? 'active' : 'idle';
+      if (!presence) return;
+      nightmareSprite.position.set(presence.x, 1.66, presence.z);
+      nightmareMaterial.opacity = Math.min(0.92, presence.remaining * 2.5);
+    },
     setQuality(preset, textures) {
       quality = preset;
       const maps = [[wallMat, textures.wall], [floorMat, textures[theme.floor]], [ceilMat, textures.ceiling]] as const;
@@ -784,6 +825,9 @@ export function createWorld(init: WorldInit): WorldRender {
       lobbyLighting.dispose();
       torch.shadow.dispose();
       entityModel.dispose();
+      nightmareTexture.dispose();
+      nightmareMaterial.dispose();
+      delete canvas.dataset.nightmare;
       for (const view of propViews.values()) view.dispose();
       propViews.clear();
       post.dispose();

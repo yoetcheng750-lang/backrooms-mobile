@@ -1,6 +1,8 @@
 import { HEARING_THRESHOLD, hears, type SoundEvent } from './hearing';
 import { CELL_SIZE_METERS, findPath, isWalkable, neighbors, type GridPoint, type MazeGrid } from './maze';
 
+export type EntityKind = 'bacteria' | 'wanderer';
+
 export type EntityMode = 'dormant' | 'patrol' | 'investigate' | 'chase' | 'grab';
 
 export interface EntityConfig {
@@ -35,6 +37,7 @@ export const DEFAULT_ENTITY: EntityConfig = {
 };
 
 export interface EntityState {
+  readonly kind: EntityKind;
   x: number;
   z: number;
   /** 朝向（弧度） */
@@ -80,11 +83,12 @@ function cellWorld(gx: number, gy: number): { x: number; z: number } {
   return { x: (gx + 0.5) * CELL_SIZE_METERS, z: (gy + 0.5) * CELL_SIZE_METERS };
 }
 
-export function createEntity(grid: MazeGrid, at?: GridPoint, seed = 1, spawnProtection = 0): EntityState {
+export function createEntity(grid: MazeGrid, at?: GridPoint, seed = 1, spawnProtection = 0, kind: EntityKind = 'wanderer'): EntityState {
   const fallback = isWalkable(grid, grid.spawn.x, grid.spawn.y) ? grid.spawn : { x: 1, y: 1 };
   const cell = at ?? fallback;
   const { x, z } = cellWorld(cell.x, cell.y);
   return {
+    kind,
     x,
     z,
     yaw: 0,

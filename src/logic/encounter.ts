@@ -1,4 +1,4 @@
-import { createEntity, hasLineOfSight, type EntityState } from './entity';
+import { createEntity, hasLineOfSight, type EntityState, type EntityKind } from './entity';
 import { reachableCells } from './level';
 import { CELL_SIZE_METERS, type GridPoint, type MazeGrid } from './maze';
 
@@ -47,7 +47,7 @@ export function chooseEncounterStart(grid: MazeGrid, player: WorldPosition, prev
   return pool[Math.floor(random() * pool.length)]?.cell;
 }
 
-export function createEncounter(grid: MazeGrid, seed: number, previous?: PreviousEncounter, random = Math.random) {
+export function createEncounter(grid: MazeGrid, seed: number, previous?: PreviousEncounter, random = Math.random, kind: EntityKind = 'wanderer') {
   let elapsed = 0;
   let nextAttempt = SPAWN_GRACE_SECONDS;
   let entity: EntityState | undefined;
@@ -62,7 +62,7 @@ export function createEncounter(grid: MazeGrid, seed: number, previous?: Previou
         nextAttempt = elapsed + 1;
         return undefined;
       }
-      entity = createEntity(grid, cell, seed, 4);
+      entity = createEntity(grid, cell, seed, 4, kind);
       spawnedAt = { x: entity.x, z: entity.z };
       return entity;
     },

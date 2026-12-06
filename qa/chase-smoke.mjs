@@ -72,13 +72,22 @@ try {
     const start = AudioBufferSourceNode.prototype.start;
     const connect = AudioBufferSourceNode.prototype.connect;
     const filters = new WeakMap();
-    window.voiceEvents = { chase: 0, growl: 0, door: 0 };
+    window.voiceEvents = { chase: 0, growl: 0, door: 0, hum: 0, humStopped: 0, execution: 0 };
+    const stop = AudioBufferSourceNode.prototype.stop;
+    AudioBufferSourceNode.prototype.stop = function (...args) {
+      if (this.loop && Math.abs((this.buffer?.duration ?? 0) - 11.4) < 0.06) window.voiceEvents.humStopped += 1;
+      return stop.apply(this, args);
+    };
     AudioBufferSourceNode.prototype.connect = function (destination, ...args) {
       if (destination instanceof BiquadFilterNode) filters.set(this, destination.frequency.value);
       return connect.call(this, destination, ...args);
     };
     AudioBufferSourceNode.prototype.start = function (...args) {
-      if (this.loop && this.buffer?.duration === 6) window.voiceEvents.chase += 1;
+      if (this.loop && Math.abs((this.buffer?.duration ?? 0) - 6) < 0.05) window.voiceEvents.chase += 1;
+      if (this.loop && Math.abs((this.buffer?.duration ?? 0) - 11.4) < 0.06) window.voiceEvents.hum += 1;
+      if (!this.loop && args.length === 0 && Math.abs((this.buffer?.duration ?? 0) - 1.46) < 0.06) {
+        window.voiceEvents.execution += 1;
+      }
       if (args.length === 3 && [720, 1100, 3650].includes(filters.get(this))) window.voiceEvents.growl += 1;
       if (args.length === 2 && filters.get(this) === 285) window.voiceEvents.door += 1;
       return start.apply(this, args);
@@ -150,7 +159,7 @@ try {
   await page.waitForFunction(() => window.voiceEvents.growl >= 1 && window.voiceEvents.chase === 1);
   await page.getByRole('heading', { name: "You're dead" }).waitFor();
   const voices = await page.evaluate(() => window.voiceEvents);
-  assert.ok(voices.chase === 1 && voices.growl >= 2 && voices.door === 0);
+  assert.ok(voices.chase === 1 && voices.growl >= 1 && voices.door === 0 && voices.execution === 1);
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.saves.v1'))[0].updatedAt), checkpoint.updatedAt);
   const captured = await page.locator('#deathTapeFrame').evaluate((frame) => {
     const { data } = frame.getContext('2d').getImageData(0, 0, frame.width, frame.height);
@@ -168,6 +177,78 @@ try {
   await page.locator('#menu').waitFor({ state: 'visible' });
   assert.deepEqual(errors, []);
   console.log('✓ 60 秒保护、到时刷新、追逐嘶吼和录像，以及死亡重试重新保护');
+
+  await page.reload();
+  const corridor = makeSlot({ x: 118.5, z: 4.5, yaw: 0, pitch: 0 }, false);
+  await enter(corridor);
+  const view = page.locator('#view');
+  const nightmareState = () => view.getAttribute('data-nightmare');
+  await page.evaluate(() => window.addPlayTime(61000));
+  await page.waitForFunction(() => document.getElementById('view').dataset.encounter === 'active');
+  assert.equal(await nightmareState(), 'idle');
+  await page.locator('#btnTorch').tap();
+  await page.evaluate(() => window.addPlayTime(2100));
+  await page.waitForFunction(() => document.getElementById('view').dataset.nightmare === 'active');
+  if (process.env.BACKROOMS_CAPTURE) {
+    await page.locator('#levelCard').waitFor({ state: 'hidden' });
+    await page.screenshot({ path: `${process.env.BACKROOMS_CAPTURE}/Backrooms-nightmare-preview.png` });
+  }
+  await page.locator('#btnTorch').tap();
+  await page.waitForFunction(() => document.getElementById('view').dataset.nightmare === 'idle');
+  console.log('✓ 梦魇在手电照亮时不刷新，关闭手电后在暗处出现，再次照亮即消失');
+
+  await page.reload();
+  const low = makeSlot(chasePlayer, false);
+  low.snapshot.sanity = 0.18;
+  await enter(low);
+  await page.waitForFunction(() => document.querySelector('#sanityOverlay')?.dataset.flash === '0');
+  await page.waitForFunction(() => !document.querySelector('#sanityOverlay')?.dataset.flash);
+  await page.waitForFunction(() => document.querySelector('#sanityOverlay')?.dataset.flash === '1');
+  assert.equal(await page.evaluate(() => window.voiceEvents.hum), 0);
+  console.log('✓ 低理智时笑魇分开闪现并轮换位置，归零嗡鸣尚未启动');
+
+  await page.reload();
+  const lost = makeSlot(chasePlayer, false);
+  lost.snapshot.sanity = 0;
+  lost.snapshot.inventory.slots[0] = { id: 'almond_water', count: 1 };
+  await enter(lost);
+  const overlay = page.locator('#sanityOverlay');
+  await overlay.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => window.voiceEvents.hum === 1);
+  assert.equal(await page.locator('[role=meter][aria-label="理智"]').getAttribute('aria-valuenow'), '0');
+  await page.evaluate(() => window.addPlayTime(65000));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await encounterState(), 'protected');
+  assert.equal(await page.evaluate(() => window.voiceEvents.chase), 0);
+  await page.locator('#levelCard').waitFor({ state: 'hidden' });
+  if (process.env.BACKROOMS_CAPTURE) {
+    await page.waitForFunction(() => {
+      const canvas = document.getElementById('sanityOverlay');
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      return data.some((value, index) => index % 4 === 3 && value > 200);
+    });
+    await page.screenshot({ path: `${process.env.BACKROOMS_CAPTURE}/Backrooms-sanity-preview.png` });
+  }
+
+  await page.locator('#btnSettings').tap();
+  await overlay.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => window.voiceEvents.humStopped), 1);
+  await page.locator('#btnCloseSettings2').tap();
+  await overlay.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => window.voiceEvents.hum === 2);
+  await page.locator('#hudTools [data-panel="bag"]').tap();
+  await page.locator('[data-use-water]').tap();
+  await page.locator('#btnHudPanelClose').tap();
+  await overlay.waitFor({ state: 'hidden' });
+  assert.ok(Number(await page.locator('[role=meter][aria-label="理智"]').getAttribute('aria-valuenow')) >= 45);
+  assert.equal(await page.evaluate(() => window.voiceEvents.humStopped), 2);
+  await page.locator('#btnHudToMenu').tap();
+  await page.locator('#btnConfirmOk').tap();
+  await page.locator('#menu').waitFor({ state: 'visible' });
+  assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.saves.v1'))[0].snapshot.sanity >= 0.45));
+  assert.deepEqual(errors, []);
+  console.log('✓ 理智归零只显示屏幕笑颜与嗡鸣，暂停时卸下效果，杏仁水恢复并保存');
+
 } finally {
   await browser.close();
 }

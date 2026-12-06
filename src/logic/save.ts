@@ -15,6 +15,7 @@ export interface SaveSnapshot {
   seed: number;
   /** 关卡 id（level-0 等） */
   levelId: string;
+  sanity?: number;
   /** 玩家位置与朝向 */
   player: { x: number; z: number; yaw: number; pitch: number };
   /** 背包 */

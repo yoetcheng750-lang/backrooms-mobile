@@ -33,6 +33,7 @@ export interface Ambient {
   startWind(): void;
   stopWind(): void;
   setVolume(volume: number): void;
+  setDucked(ducked: boolean): void;
   door(): void;
   dispose(): void;
 }
@@ -46,6 +47,7 @@ const BASE_VOLUME = {
 
 export function createAmbient(initialVolume = 1): Ambient {
   let master = Math.max(0, Math.min(1, initialVolume));
+  let mix = 1;
   let unlocked = false;
 
   const pools = {
@@ -55,7 +57,7 @@ export function createAmbient(initialVolume = 1): Ambient {
 
   const applyVolume = (): void => {
     for (const [key, pool] of Object.entries(pools) as Array<[SampleName, Pool]>) {
-      const base = BASE_VOLUME[key] * master;
+      const base = BASE_VOLUME[key] * master * mix;
       for (const clip of pool.clips) clip.volume = Math.min(1, base);
     }
   };
@@ -73,7 +75,7 @@ export function createAmbient(initialVolume = 1): Ambient {
     pool.next += 1;
 
     // 每次播放前重设音量，避免被上一条的临时调整影响
-    clip.volume = Math.max(0, Math.min(1, pool.base * master * gain));
+    clip.volume = Math.max(0, Math.min(1, pool.base * master * mix * gain));
 
     try {
       clip.currentTime = 0;
@@ -95,7 +97,7 @@ export function createAmbient(initialVolume = 1): Ambient {
       if (!unlocked || wind) return;
       const clip = pools.wind.clips[Math.floor(Math.random() * pools.wind.clips.length)]!;
       wind = clip;
-      clip.volume = BASE_VOLUME.wind * master;
+      clip.volume = BASE_VOLUME.wind * master * mix;
       void clip.play().catch(() => {
         if (wind === clip) wind = null;
       });
@@ -109,6 +111,10 @@ export function createAmbient(initialVolume = 1): Ambient {
     },
     setVolume(volume: number) {
       master = Math.max(0, Math.min(1, volume));
+      applyVolume();
+    },
+    setDucked(ducked: boolean) {
+      mix = ducked ? 0.16 : 1;
       applyVolume();
     },
     door() {

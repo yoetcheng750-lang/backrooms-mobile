@@ -1,7 +1,10 @@
+import { loadSanity, restoreSanity, stepSanity } from './logic/sanity';
+import { createSanityOverlay } from './render/sanityOverlay';
 import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
 import { stepEntity, type EntityState } from './logic/entity';
 import { createEncounter, type PreviousEncounter } from './logic/encounter';
+import { createNightmare } from './logic/nightmare';
 import { CELL_SIZE_METERS, generate, isWalkable, spawnYaw, type MazeGrid } from './logic/maze';
 import { createPlayer, DEFAULT_PLAYER_CONFIG, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
@@ -186,7 +189,7 @@ const hudSession: {
   grid: MazeGrid | null;
   selectSlot: (index: number) => void;
   useSupply: () => 'battery' | 'almond_water' | null;
-  getStamina: () => number;
+  canUseWater: () => boolean;
   getTorchCharge: () => number;
 } = {
   inventory: { slots: [null, null, null, null, null], selected: 0 },
@@ -196,7 +199,7 @@ const hudSession: {
   grid: null,
   selectSlot: () => {},
   useSupply: () => null,
-  getStamina: () => 0,
+  canUseWater: () => false,
   getTorchCharge: () => 0,
 };
 let bakeSizeUsed = 0;
@@ -313,7 +316,24 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const player = createPlayer(grid);
   hudSession.player = player;
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
-  const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey));
+  const encounter = createEncounter(activeGrid, seed, recentDefeats.get(encounterKey), Math.random,
+    map.id === 'level-0' ? 'bacteria' : 'wanderer');
+  const nightmare = createNightmare(activeGrid);
+  const sanityCanvas = document.querySelector<HTMLCanvasElement>('#sanityOverlay')!;
+  const sanityOverlay = createSanityOverlay(sanityCanvas);
+  const sanityBar = document.getElementById('sanityBar')!;
+  let sanity = loadSanity(slot?.snapshot.sanity);
+  let wasLost = false;
+  let sanityPercent = -1;
+
+  function refreshSanity(): void {
+    const percent = Math.ceil(sanity * 100);
+    if (percent === sanityPercent) return;
+    sanityPercent = percent;
+    sanityBar.style.width = `${percent}%`;
+    sanityBar.parentElement?.setAttribute('aria-valuenow', String(percent));
+  }
+  refreshSanity();
   let entity: EntityState | undefined;
   canvas.dataset.encounter = 'protected';
   entityDebugText = '出生保护 · 60s';
@@ -402,6 +422,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }
 
   const world = initializedWorld;
+  const isNightmareLit = ({ x, z }: { x: number; z: number }): boolean => world.isNightmareLit(x, z, player, yaw, pitch);
   applyGameShadows = world.setShadows;
   applyGameSharpness = world.setSharpness;
   const device = renderer;
@@ -422,7 +443,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       replacement = await loadMaterials(device, selected);
       sig.throwIfAborted();
       world.setQuality(QUALITY_PRESETS[selected], replacement);
-      world.render(player, yaw, pitch, entity, 0);
+      world.render(player, yaw, pitch, sanity === 0 ? undefined : entity, 0, 0, hideBlend);
       bakedLibrary = replacement;
       replacement = undefined;
       disposeBakedLibrary(previous);
@@ -662,15 +683,17 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     selectSlot(inventory, index);
     refreshHotbar();
   };
-  hudSession.getStamina = () => player.stamina;
+  hudSession.canUseWater = () => player.stamina < 1 || sanity < 1;
   hudSession.useSupply = () => {
     const stack = selectedItem(inventory);
     if (stack?.id === 'battery' && torch.charge < 1) {
       torch.charge = Math.min(1, torch.charge + 0.5);
       audio.cue('battery');
       refreshTorch();
-    } else if (stack?.id === 'almond_water' && player.stamina < 1) {
+    } else if (stack?.id === 'almond_water' && hudSession.canUseWater()) {
       player.stamina = Math.min(1, player.stamina + 0.45);
+      sanity = restoreSanity(sanity);
+      refreshSanity();
       refreshStamina();
     } else return null;
     stack.count -= ITEMS[stack.id].consume;
@@ -754,6 +777,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       snapshot: {
         seed,
         levelId: map.id,
+        sanity,
         player: hidingCheckpoint(),
         inventory: { slots: inventory.slots.map((s) => (s ? { ...s } : null)), selected: inventory.selected },
         torch: { ...torch },
@@ -961,6 +985,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   function visibilityChanged(): void {
     if (document.hidden) {
+      sanityOverlay.hide();
       input.reset();
       amb.stopWind();
       audio.setPaused(true);
@@ -986,6 +1011,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     // 3) 停掉 AudioContext 与采样（风声、脚步、低吼）
     audio.dispose();
     ambient?.stopWind();
+    ambient?.setDucked(false);
     // 4) 释放渲染资源，画布交回菜单场景
     if (bakedLibrary) disposeBakedLibrary(bakedLibrary);
     world.dispose();
@@ -1004,7 +1030,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     hudSession.grid = null;
     hudSession.selectSlot = () => {};
     hudSession.useSupply = () => null;
-    hudSession.getStamina = () => 0;
+    hudSession.canUseWater = () => false;
+    sanityOverlay.hide();
     canvas.dataset.encounter = 'idle';
     hudSession.getTorchCharge = () => 0;
     document.getElementById('levelCard')?.classList.add('hidden');
@@ -1084,19 +1111,36 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const loudness = hiding ? 0 : player.crouching
           ? (result.speed < 0.2 ? 0 : 0.12)
           : (result.speed < 0.3 ? 0 : Math.min(1, result.speed / DEFAULT_PLAYER_CONFIG.runSpeed));
-        if (!entity) {
+        const lights = world.getAudioLights(player.x, player.z);
+        const lit = powered || (torch.on && torch.charge > 0) ||
+          lights.some((light) => light.distance < 4 && light.walls === 0 && light.output > 0.72);
+        sanity = stepSanity(sanity, Math.min(frameTime, 0.5), lit, entity?.mode === 'chase' && !hiding);
+        refreshSanity();
+        const sanityLost = sanity === 0;
+        if (sanityLost !== wasLost) amb.setDucked(sanityLost);
+        if (sanityLost && !wasLost && entity) {
+          entity.mode = 'patrol';
+          entity.alert = entity.memory = entity.repel = 0;
+          entity.lastKnown = null;
+          entity.path = [];
+          entity.pathIndex = 0;
+          entity.spawnProtection = Math.max(4, entity.spawnProtection);
+        }
+        wasLost = sanityLost;
+        if (!sanityLost && !entity) {
           const spot = activeHideSpot ?? hideTransition?.spot;
           entity = encounter.advance(frameTime, spot ? { x: spot.entryX, z: spot.entryZ } : player);
           if (entity) canvas.dataset.encounter = 'active';
         }
         const concealed = hiding && !isWalkable(activeGrid, Math.floor(player.x / CELL_SIZE_METERS), Math.floor(player.z / CELL_SIZE_METERS));
-        const info = entity ? stepEntity(activeGrid, entity, player, loudness, dt, undefined, interactionSounds, concealed) : undefined;
+        const visibleEntity = sanityLost ? undefined : entity;
+        const info = visibleEntity ? stepEntity(activeGrid, visibleEntity, player, loudness, dt, undefined, interactionSounds, concealed) : undefined;
         interactionSounds.length = 0;
-        const dist = entity ? Math.hypot(entity.x - player.x, entity.z - player.z) : Infinity;
+        const dist = visibleEntity ? Math.hypot(visibleEntity.x - player.x, visibleEntity.z - player.z) : Infinity;
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
         if (soundDirection) {
-          if (settings.soundDirection && entity && dist <= 25 && dist > 0.1) {
-            const angle = Math.atan2(entity.z - player.z, entity.x - player.x) - yaw;
+          if (settings.soundDirection && visibleEntity && dist <= 25 && dist > 0.1) {
+            const angle = Math.atan2(visibleEntity.z - player.z, visibleEntity.x - player.x) - yaw;
             const nx = Math.sin(angle);
             const ny = -Math.cos(angle);
             soundDirection.style.display = 'block';
@@ -1139,23 +1183,28 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
         refreshStamina();
 
-        world.render(player, yaw, pitch, entity, dt, 0, hideBlend);
+        world.setNightmare(nightmare.advance(frameTime, player, yaw,
+          !sanityLost && !hiding && !exitTimer && visibleEntity?.mode !== 'chase' && !info?.grabbed,
+          isNightmareLit));
+        world.render(player, yaw, pitch, visibleEntity, dt, 0, hideBlend);
+        sanityOverlay.render(sanity, dt);
         audio.update(dt, {
           speed: result.speed,
           stress,
-          mode: entity?.mode ?? 'dormant',
+          mode: visibleEntity?.mode ?? 'dormant',
+          sanityLost,
           powered,
           movement: player.mode,
           exhausted: player.exhausted,
           hidden: hiding,
           listener: { x: player.x, y: 1.62 + hideBlend * (NICHE_EYE_HEIGHT - 1.62), z: player.z, yaw, pitch },
-          lights: world.getAudioLights(player.x, player.z),
-          threat: entity ? {
+          lights,
+          threat: visibleEntity ? {
             distance: dist,
-            x: entity.x, y: 1.22, z: entity.z,
-            behind: Math.cos(Math.atan2(entity.z - player.z, entity.x - player.x) - yaw) < 0,
-            pan: Math.sin(Math.atan2(entity.z - player.z, entity.x - player.x) - yaw),
-            walls: dist <= 40 ? countWalls(activeGrid, player.x, player.z, entity.x, entity.z) : 2,
+            x: visibleEntity.x, y: 1.22, z: visibleEntity.z,
+            behind: Math.cos(Math.atan2(visibleEntity.z - player.z, visibleEntity.x - player.x) - yaw) < 0,
+            pan: Math.sin(Math.atan2(visibleEntity.z - player.z, visibleEntity.x - player.x) - yaw),
+            walls: dist <= 40 ? countWalls(activeGrid, player.x, player.z, visibleEntity.x, visibleEntity.z) : 2,
           } : undefined,
         });
 
@@ -1164,7 +1213,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           recentDefeats.set(encounterKey, { spawnedAt: encounter.spawn, caughtAt: { x: player.x, z: player.z } });
           dying = 0.0001;
           showScreen('cutscene');
-          audio.impact();
+          audio.impact(entity?.kind);
         }
 
         hudElapsed += frameTime;
@@ -1174,10 +1223,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           frameTimeMs = 1000 / Math.max(1, fpsSample);
           hudFps.textContent = `${fpsSample.toFixed(0)} fps`;
           const protection = Math.ceil(encounter.protectionLeft);
-          entityDebugText = entity ? `mode=${entity.mode} dist=${dist.toFixed(1)}m alert=${entity.alert.toFixed(2)}`
+          entityDebugText = sanityLost ? '理智耗尽 · 屏幕幻觉' : entity ? `mode=${entity.mode} dist=${dist.toFixed(1)}m alert=${entity.alert.toFixed(2)}`
             : protection > 0 ? `出生保护 · ${protection}s` : '寻找可达刷新点';
           if (debugMode) {
-            hudState.textContent = entity ? `它 ${Math.round(dist)}m · ${labelOf(entity.mode)}` : entityDebugText;
+            hudState.textContent = visibleEntity ? `它 ${Math.round(dist)}m · ${labelOf(visibleEntity.mode)}` : entityDebugText;
             refreshDebugReadout();
           }
           hudElapsed = 0;
@@ -1459,7 +1508,7 @@ function openHudPanel(kind: HudPanel): void {
     }).join('');
     const selected = inventory.slots[inventory.selected]?.id;
     const itemAction = selected === 'almond_water'
-      ? `<button type="button" class="ui-btn" data-use-water ${hudSession.getStamina() < 1 ? '' : 'disabled'}>喝杏仁水</button>`
+      ? `<button type="button" class="ui-btn" data-use-water ${hudSession.canUseWater() ? '' : 'disabled'}>喝杏仁水</button>`
       : `<button type="button" class="ui-btn" data-use-battery ${selected === 'battery' && hudSession.getTorchCharge() < 1 ? '' : 'disabled'}>使用电池</button>`;
     body.innerHTML = rows + `<footer class="bag-footer"><span>手电电量 ${Math.round(hudSession.getTorchCharge() * 100)}%</span>${itemAction}</footer>`;
   } else if (kind === 'map') {
@@ -1549,7 +1598,7 @@ function bindHudControls(): void {
       const supply = hudSession.useSupply();
       if (supply) {
         openHudPanel('bag');
-        notify(supply === 'battery' ? '手电筒已充电' : '杏仁水恢复了体力', 'good');
+        notify(supply === 'battery' ? '手电筒已充电' : '杏仁水恢复了体力与理智', 'good');
         document.querySelector<HTMLElement>('.bag-footer button:not(:disabled), [data-bag-slot].active')?.focus();
       }
       return;
@@ -1605,6 +1654,7 @@ let currentScreen: ScreenName = 'menu';
 
 function showScreen(id: ScreenName): void {
   if (id !== 'none') {
+    document.querySelector<HTMLCanvasElement>('#sanityOverlay')!.hidden = true;
     resetGameInput?.();
     setHudPopovers(null);
   }
@@ -1977,6 +2027,7 @@ function bindSaveScreens(): void {
       snapshot: {
         seed,
         levelId: pendingLevelId,
+        sanity: 1,
         player: { x: 0, z: 0, yaw: 0, pitch: 0 },
         inventory: { slots: [null, null, null, null, null], selected: 0 },
         torch: { on: true, charge: 1 },

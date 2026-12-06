@@ -314,7 +314,7 @@
         <div class="hud-statrow">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 3a6 6 0 00-3 11v4h6v-4a6 6 0 00-3-11z"/></svg>
           <span class="nm">理智</span>
-          <div class="hud-bar hud-bar--sanity"><i id="sanityBar"></i></div>
+          <div class="hud-bar hud-bar--sanity" role="meter" aria-label="理智" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="sanityBar"></i></div>
         </div>
         <div class="hud-debug" id="hudTop">
           <span id="hudFps">– fps</span>
@@ -445,6 +445,7 @@
     <p class="level-name">THE LOBBY</p>
   </div>
 
+  <canvas id="sanityOverlay" aria-hidden="true" hidden></canvas>
   <section id="deathTape" class="screen death-tape hidden" aria-labelledby="deathTitle" lang="en">
     <canvas id="deathTapeFrame" class="death-tape__frame" aria-hidden="true"></canvas>
     <div class="death-tape__signal" aria-hidden="true"></div>

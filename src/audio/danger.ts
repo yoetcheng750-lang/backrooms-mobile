@@ -91,7 +91,7 @@ function setPannerPosition(panner: PannerNode, threat: ThreatPosition): void {
 }
 
 /** Spatial growls, chase bed, periodic locator sounds and player breathing. */
-export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: AudioBuffer) {
+export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: AudioBuffer, chaseSample?: () => AudioBuffer | undefined) {
   const abort = new AbortController();
   const growls: GrowlSample[] = [];
   let sample = 0;
@@ -260,7 +260,7 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
     if (chasing && !bed) {
       bedBuffer ??= chaseBuffer(ctx);
       bed = ctx.createBufferSource();
-      bed.buffer = bedBuffer;
+      bed.buffer = chaseSample?.() ?? bedBuffer;
       bed.loop = true;
       bedGain = ctx.createGain();
       bedGain.gain.value = 0;
