@@ -51,6 +51,8 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
   const lampMat = track(new MeshBasicMaterial({ color: LAMP_OFF, toneMapped: false }));
   const markerMat = track(new MeshBasicMaterial({ color: 0xffc15a, toneMapped: false }));
   const markerCoolMat = track(new MeshBasicMaterial({ color: 0x72dbe6, toneMapped: false }));
+  /** 主线隔离阀专用：青色更亮，和支线截止阀的橙牌拉开距离 */
+  const markerObjectiveMat = track(new MeshBasicMaterial({ color: 0x5ce1ff, toneMapped: false }));
   const doorMat = track(new MeshStandardMaterial({ color: DOOR, roughness: 0.9, metalness: 0.1 }));
   const paperMat = track(new MeshStandardMaterial({ color: PAPER, roughness: 0.95, metalness: 0 }));
 
@@ -143,6 +145,17 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
       block(.008,.049,.008,-.22,1.54,.203,bodyMat).rotation.z = 0.61;
       block(.07,.07,.04,.25,1.54,.19,lampMat);
       block(.32,.08,.04,-.01,1.65,.18,paperMat);
+      if (feature === 'isolation') {
+        // 主线隔离阀：头顶一块会发光的青色标牌，和支线截止阀一眼区分开
+        const sign = new Mesh(track(new BoxGeometry(.62,.15,.035)), markerObjectiveMat);
+        sign.name = 'objective-marker';
+        sign.position.set(0, 1.98, .10);
+        group.add(sign);
+        // 标牌下沿再压一条暗色底衬，避免和墙同色被吞掉
+        const backing = new Mesh(track(new BoxGeometry(.68,.19,.02)), bodyMat);
+        backing.position.set(0, 1.98, .08);
+        group.add(backing);
+      }
     }
   } else if (feature === 'steam') {
     const reach = CELL_SIZE_METERS - GAME_CONFIG.operations.steamWallInset;
