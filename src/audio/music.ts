@@ -1,5 +1,17 @@
 /**
- * 主菜单音乐：一个 <audio> 元素 + 淡入淡出。
+ * 背景音乐播放器。
+ *
+ * 两条路径：
+ *
+ * 1. `seamlessLoop = true`（关卡 BGM）：素材本身已做过首尾交叉淡化，
+ *    直接用 <audio loop> 原生循环，零开销。
+ *
+ * 2. `seamlessLoop = false`（主菜单这类需要跳过前奏、或素材循环点不完美的）：
+ *    用**两个 <audio> 实例交替**。当前实例播到剩余 CROSSFADE 秒时，
+ *    让另一个从起点开始并淡入，同时把当前实例淡出，播完即暂停。
+ *    这样交接发生在音乐内部而不是「播完之后」，
+ *    不会出现 ended 事件后 seek + play 造成的空档。
+ *
  * 浏览器要求用户手势后才能出声，所以 play() 失败时会挂一次性的点击监听重试。
  */
 export interface MusicPlayer {
@@ -19,6 +31,15 @@ export interface MusicPlayer {
 /** 跳过前奏空白，直接从 3.5 秒开始（菜单音乐用；BGM 传 0） */
 const MENU_START_AT = 3.5;
 
+/** 音量淡变步进间隔（毫秒） */
+const FADE_STEP_MS = 40;
+
+/** 交叉淡化时长：交接从音乐结束前这么久开始，要明显长于解码/起播延迟 */
+const CROSSFADE_SECONDS = 2.2;
+
+/** 检查剩余时间的间隔；比 crossfade 时长小一个量级，保证不会错过窗口 */
+const WATCH_INTERVAL_MS = 120;
+
 export function createMusic(
   url: string,
   initialVolume = 0.38,
@@ -26,21 +47,31 @@ export function createMusic(
   seamlessLoop = false,
 ): MusicPlayer {
   const START_AT = Math.max(0, startAt);
-  const audio = new Audio(url);
-  // Menu music keeps its intentional intro offset; level BGM uses native looping
-  // on a pre-crossfaded asset so there is no timer-driven 15-second restart.
-  audio.loop = seamlessLoop;
-  audio.preload = 'auto';
-  audio.volume = 0;
-  audio.crossOrigin = 'anonymous';
 
+  // 无缝模式（关卡 BGM）只需要一个实例；交叉淡化模式需要两个。
+  const players: HTMLAudioElement[] = [new Audio(url)];
+  if (!seamlessLoop) players.push(new Audio(url));
+
+  for (const audio of players) {
+    // 交叉淡化模式必须关掉原生 loop，否则当前实例会自己回卷和淡出打架。
+    audio.loop = seamlessLoop;
+    audio.preload = 'auto';
+    audio.volume = 0;
+    audio.crossOrigin = 'anonymous';
+  }
+
+  const primary = players[0]!;
+  let current = 0;
   let target = initialVolume;
   let fadeTimer = 0;
   let pauseTimer = 0;
+  let watchTimer = 0;
   let armed = false;
   let active = true;
+  /** 正在交接时不要再启动第二次 */
+  let crossing = false;
 
-  const seekToStart = (): void => {
+  const seekToStart = (audio: HTMLAudioElement): void => {
     try {
       if (audio.currentTime < START_AT) audio.currentTime = START_AT;
     } catch {
@@ -48,30 +79,83 @@ export function createMusic(
     }
   };
 
-  if (!seamlessLoop) {
-    audio.addEventListener('ended', () => {
-      seekToStart();
-      void audio.play().catch(() => {});
-    });
-    audio.addEventListener('loadedmetadata', seekToStart);
+  if (seamlessLoop) {
+    seekToStart(primary);
+    primary.addEventListener('loadedmetadata', () => seekToStart(primary));
+  } else {
+    // 交叉淡化模式下「播完」是异常情况（正常应该在结束前就交接了）。
+    // 真发生了就从起点重来，至少不会静音。
+    for (const audio of players) {
+      audio.addEventListener('ended', () => {
+        seekToStart(audio);
+        void audio.play().catch(() => {});
+      });
+      audio.addEventListener('loadedmetadata', () => seekToStart(audio));
+    }
   }
 
-  function fadeTo(value: number, durationMs = 1200): void {
+  /** 把某个实例的音量在 durationMs 内推到 value，其余实例同步收敛到 0 */
+  function fadeTo(value: number, durationMs = 1200, keep = current): void {
     if (fadeTimer) window.clearInterval(fadeTimer);
-    const start = audio.volume;
-    const diff = value - start;
-    const steps = Math.max(1, Math.round(durationMs / 40));
+    const starts = players.map((audio) => audio.volume);
+    const goals = players.map((_, index) => (index === keep ? value : 0));
+    const steps = Math.max(1, Math.round(durationMs / FADE_STEP_MS));
     let step = 0;
 
     fadeTimer = window.setInterval(() => {
       step += 1;
-      const next = start + diff * (step / steps);
-      audio.volume = Math.max(0, Math.min(1, next));
+      const ratio = step / steps;
+      players.forEach((audio, index) => {
+        const from = starts[index] ?? 0;
+        const to = goals[index] ?? 0;
+        audio.volume = Math.max(0, Math.min(1, from + (to - from) * ratio));
+      });
       if (step >= steps) {
         window.clearInterval(fadeTimer);
         fadeTimer = 0;
       }
-    }, 40);
+    }, FADE_STEP_MS);
+  }
+
+  /** 主实例播到剩余 CROSSFADE_SECONDS 秒时，交接给另一个实例 */
+  function startCrossfade(): void {
+    if (crossing || !active) return;
+    const from = players[current];
+    const nextIndex = (current + 1) % players.length;
+    const next = players[nextIndex];
+    if (!from || !next) return;
+
+    crossing = true;
+    try {
+      next.currentTime = START_AT;
+    } catch {
+      /* 未就绪就从头开始 */
+    }
+    next.volume = 0;
+    void next.play().then(() => {
+      // 交接期间由 fadeTo 同时压低旧实例、抬高新实例
+      fadeTo(target, CROSSFADE_SECONDS * 1000, nextIndex);
+      current = nextIndex;
+      window.setTimeout(() => {
+        from.pause();
+        from.volume = 0;
+        crossing = false;
+      }, CROSSFADE_SECONDS * 1000 + 80);
+    }).catch(() => {
+      crossing = false;
+    });
+  }
+
+  function watch(): void {
+    if (watchTimer || seamlessLoop) return;
+    watchTimer = window.setInterval(() => {
+      if (!active) return;
+      const audio = players[current];
+      if (!audio || audio.paused) return;
+      const { duration, currentTime } = audio;
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      if (duration - currentTime <= CROSSFADE_SECONDS) startCrossfade();
+    }, WATCH_INTERVAL_MS);
   }
 
   function armGesture(): void {
@@ -82,8 +166,9 @@ export function createMusic(
       armed = false;
       // 进游戏之后不再因为点击把音乐捞回来
       if (!active) return;
+      const audio = players[current]!;
       if (audio.paused) {
-        seekToStart();
+        seekToStart(audio);
         void audio.play().then(() => fadeTo(target)).catch(() => {});
       }
     };
@@ -92,14 +177,18 @@ export function createMusic(
 
   return {
     get playing() {
-      return !audio.paused;
+      return players.some((audio) => !audio.paused);
     },
     play() {
       if (!active) return;
       if (pauseTimer) window.clearTimeout(pauseTimer);
       pauseTimer = 0;
-      seekToStart();
-      audio.play().then(() => fadeTo(target)).catch(() => {
+      const audio = players[current]!;
+      seekToStart(audio);
+      void audio.play().then(() => {
+        fadeTo(target);
+        watch();
+      }).catch(() => {
         // 被自动播放策略挡住，等下一次点击
         armGesture();
       });
@@ -109,36 +198,53 @@ export function createMusic(
       fadeTo(0, 700);
       pauseTimer = window.setTimeout(() => {
         pauseTimer = 0;
-        if (audio.volume <= 0.01) audio.pause();
+        if (players.every((audio) => audio.volume <= 0.01)) {
+          for (const audio of players) audio.pause();
+        }
       }, 760);
     },
     halt() {
       if (fadeTimer) window.clearInterval(fadeTimer);
       if (pauseTimer) window.clearTimeout(pauseTimer);
+      if (watchTimer) window.clearInterval(watchTimer);
       pauseTimer = 0;
       fadeTimer = 0;
-      audio.volume = 0;
-      audio.pause();
+      watchTimer = 0;
+      crossing = false;
+      for (const audio of players) {
+        audio.volume = 0;
+        audio.pause();
+      }
     },
     setActive(next: boolean) {
       active = next;
       if (!next) {
         if (fadeTimer) window.clearInterval(fadeTimer);
+        if (watchTimer) window.clearInterval(watchTimer);
         fadeTimer = 0;
-        audio.volume = 0;
-        audio.pause();
+        watchTimer = 0;
+        crossing = false;
+        for (const audio of players) {
+          audio.volume = 0;
+          audio.pause();
+        }
       }
     },
     setVolume(volume: number) {
       target = Math.max(0, Math.min(1, volume));
-      if (!audio.paused) fadeTo(target, 300);
+      if (players[current] && !players[current]!.paused) fadeTo(target, 300);
     },
     dispose() {
       if (fadeTimer) window.clearInterval(fadeTimer);
       if (pauseTimer) window.clearTimeout(pauseTimer);
+      if (watchTimer) window.clearInterval(watchTimer);
       pauseTimer = 0;
-      audio.pause();
-      audio.src = '';
+      fadeTimer = 0;
+      watchTimer = 0;
+      for (const audio of players) {
+        audio.pause();
+        audio.src = '';
+      }
     },
   };
 }

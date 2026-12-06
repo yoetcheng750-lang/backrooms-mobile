@@ -238,6 +238,21 @@
               <span class="ui-row__label">当前状态</span>
               <pre class="ui-debug-readout" id="debugReadout">未进入游戏</pre>
             </div>
+            <div class="ui-row ui-row--stack">
+              <span class="ui-row__label">指令码</span>
+              <div class="ui-inline">
+                <input class="ui-input" id="devCodeInput" type="text" inputmode="latin" autocomplete="off"
+                       autocapitalize="off" spellcheck="false" placeholder="输入指令码" />
+                <button type="button" class="ui-btn ui-btn--primary" id="btnDevCodeSubmit">执行</button>
+              </div>
+              <p class="ui-row__note" id="devCodeHint">输入指令码后回车或点执行。</p>
+            </div>
+            <div class="ui-row">
+              <span class="ui-row__label">上帝模式</span>
+              <button type="button" class="ui-toggle" id="btnGodMode" aria-pressed="false"></button>
+              <span class="ui-row__value" id="godModeText">未解锁</span>
+            </div>
+            <p class="ui-row__note">解锁后可穿过墙体，自由前往地图任意位置。解锁状态会随设置保存。</p>
             <div class="ui-row">
               <span class="ui-row__label">错误日志</span>
               <button type="button" class="ui-btn" id="btnClearLog">清空日志</button>

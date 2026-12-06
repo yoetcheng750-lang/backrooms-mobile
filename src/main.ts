@@ -42,6 +42,11 @@ import { countWalls, type SoundEvent } from './logic/hearing';
 
 const params = new URLSearchParams(location.search);
 
+/** 解锁上帝模式用的指令码（开发者面板输入） */
+const GOD_MODE_CODE = 'chr2012';
+/** 开发者·上帝模式：由指令码解锁，开启后穿墙移动 */
+let godMode = false;
+
 interface Settings {
   quality: QualityLevel;
   shadows: ShadowQuality;
@@ -53,6 +58,10 @@ interface Settings {
   motionBlur: number;
   /** 帧率上限，30 / 60 / 90 / 120 */
   fpsCap: number;
+  /** 开发者·上帝模式是否已用指令码解锁（解锁后开关才可用） */
+  godUnlocked?: boolean;
+  /** 上帝模式当前是否开启 */
+  godMode?: boolean;
 }
 
 const SETTINGS_KEY = 'backrooms.settings.v1';
@@ -86,6 +95,8 @@ function loadSettings(): Settings {
       soundDirection: typeof parsed.soundDirection === 'boolean' ? parsed.soundDirection : fallback.soundDirection,
       motionBlur: boundedSetting(parsed.motionBlur, .35, 0, 1),
       fpsCap: FPS_CAPS.includes(parsed.fpsCap ?? 0) ? parsed.fpsCap! : fallback.fpsCap,
+      godUnlocked: parsed.godUnlocked === true,
+      godMode: parsed.godMode === true,
     };
   } catch {
     return fallback;
@@ -93,6 +104,9 @@ function loadSettings(): Settings {
 }
 
 const settings = loadSettings();
+
+/** 上次会话已解锁并开着的，直接恢复 */
+godMode = settings.godUnlocked === true && settings.godMode === true;
 
 function saveSettings(): boolean {
   try {
@@ -1433,6 +1447,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           yaw,
           sprint: input.state.sprint,
           crouch: crouching,
+          noclip: godMode,
         }, dt);
 
         let speed = result.speed;
@@ -2709,6 +2724,63 @@ function bindSettings(): void {
     markSettingsChanged();
     ensureSfx().play('toggle');
   });
+
+  // ---- 指令码 / 上帝模式 ----
+  function syncGodUi(): void {
+    const toggle = document.getElementById('btnGodMode');
+    const text = document.getElementById('godModeText');
+    const hint = document.getElementById('devCodeHint');
+    const unlocked = settings.godUnlocked === true;
+    toggle?.classList.toggle('on', godMode);
+    toggle?.setAttribute('aria-pressed', String(godMode));
+    toggle?.setAttribute('disabled', String(!unlocked));
+    if (text) text.textContent = unlocked ? (godMode ? '开启' : '关闭') : '未解锁';
+    if (hint && unlocked) hint.textContent = `指令码已生效。上帝模式${godMode ? '开启中' : '已解锁但未开启'}。`;
+  }
+
+  function runDevCode(raw: string): void {
+    const code = raw.trim().toLowerCase();
+    const hint = document.getElementById('devCodeHint');
+    if (!code) return;
+    if (code === GOD_MODE_CODE) {
+      settings.godUnlocked = true;
+      godMode = true;
+      settings.godMode = true;
+      persistSettings();
+      syncGodUi();
+      if (hint) hint.textContent = '指令码正确，上帝模式已开启。';
+      ensureSfx().play('toggle');
+      return;
+    }
+    if (hint) hint.textContent = '指令码无效。';
+    ensureSfx().play('click');
+  }
+
+  document.getElementById('btnDevCodeSubmit')?.addEventListener('click', () => {
+    const input = document.getElementById('devCodeInput') as HTMLInputElement | null;
+    runDevCode(input?.value ?? '');
+    if (input) input.value = '';
+  });
+  document.getElementById('devCodeInput')?.addEventListener('keydown', (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key !== 'Enter') return;
+    event.preventDefault();
+    const input = event.currentTarget as HTMLInputElement;
+    runDevCode(input.value);
+    input.value = '';
+    input.blur();
+  });
+
+  document.getElementById('btnGodMode')?.addEventListener('click', () => {
+    if (settings.godUnlocked !== true) return;
+    godMode = !godMode;
+    settings.godMode = godMode;
+    persistSettings();
+    syncGodUi();
+    ensureSfx().play('toggle');
+  });
+
+  syncGodUi();
 
   // 编辑布局
   document.getElementById('btnLayoutEdit')?.addEventListener('click', () => {

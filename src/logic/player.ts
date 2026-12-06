@@ -56,6 +56,8 @@ export interface PlayerInput {
   readonly yaw: number;
   readonly sprint: boolean;
   readonly crouch?: boolean;
+  /** 开发者·上帝模式：跳过墙体碰撞，可以穿过走廊与房间的墙 */
+  readonly noclip?: boolean;
 }
 
 export interface PlayerState {
@@ -284,20 +286,27 @@ export function stepPlayer(
 
     // 先记录可由玩家推动的距离，排除读档纠正初始穿模造成的位移。
     const intendedDistance = Math.hypot(state.vx, state.vz) * sub;
+    // 上帝模式直接位移，不做圆形墙体解算
+    const noclip = input.noclip === true;
+
     // X 轴
     state.x += state.vx * sub;
-    const resolvedX = resolveCircle(grid, state, config.radius);
-    if (resolvedX.hitX) {
-      state.vx = 0;
-      hitX = true;
+    if (!noclip) {
+      const resolvedX = resolveCircle(grid, state, config.radius);
+      if (resolvedX.hitX) {
+        state.vx = 0;
+        hitX = true;
+      }
     }
 
     // Z 轴
     state.z += state.vz * sub;
-    const resolvedZ = resolveCircle(grid, state, config.radius);
-    if (resolvedZ.hitZ) {
-      state.vz = 0;
-      hitZ = true;
+    if (!noclip) {
+      const resolvedZ = resolveCircle(grid, state, config.radius);
+      if (resolvedZ.hitZ) {
+        state.vz = 0;
+        hitZ = true;
+      }
     }
 
     const moved = Math.min(intendedDistance, Math.hypot(state.x - beforeX, state.z - beforeZ));
