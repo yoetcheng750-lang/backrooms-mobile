@@ -1061,10 +1061,13 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     const diffLabel = DIFFICULTIES[runDifficultyId].label;
 
     // 评级：零死亡 + 快通关最好，死得多或拖得久往下掉
-    let grade = 'S';
-    if (runStats.deathCount > 0) grade = 'A';
-    if (runStats.deathCount >= 2 || seconds > 900) grade = 'B';
-    if (runStats.deathCount >= 4 || seconds > 1500) grade = 'C';
+    // 用累计罚分算，避免「0 死但慢」直接跳过 A 档
+    const deaths = runStats.deathCount;
+    let penalty = deaths * 2;
+    if (seconds > 600) penalty += 1;
+    if (seconds > 1200) penalty += 1;
+    if (seconds > 1800) penalty += 1;
+    const grade = penalty === 0 ? 'S' : penalty <= 2 ? 'A' : penalty <= 5 ? 'B' : 'C';
 
     const rows: Array<[string, string]> = [
       ['用时', timeText],
@@ -1107,8 +1110,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     // 带着上一局成绩），所以必须先切菜单、再填卡片，否则刚写好的内容立刻被藏起来。
     showMenuScreen('你离开了这一层', '再玩一次', `${map.code} · ${map.name}`);
     renderRunSummary(seconds);
-    const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
-    again.onclick = () => location.reload();
+    // 不要用 onclick：bindMenu 的委托监听也会响应同一个 [data-action="start"]，
+    // 两个处理器同时跑（一个刷新页面、一个开档案列表）。
+    // 改成 data 标记，交给 bindMenu 统一处理。
+    menu.querySelector<HTMLElement>('[data-action="start"]')!.dataset.again = '1';
     startMenuScene();
     playMenuMusic();
   }
@@ -1772,7 +1777,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           fpsSample = hudFrames / hudElapsed;
           frameTimeMs = 1000 / Math.max(1, fpsSample);
           hudFps.textContent = `${fpsSample.toFixed(0)} fps`;
-          const protection = Math.ceil(encounter.protectionLeft);
+          // 没刷新时显示「还有多久会出现」，刷新后显示实体自己的出生保护
+          const graceLeft = Math.ceil(encounter.graceLeft);
+          const protection = graceLeft > 0 ? graceLeft : Math.ceil(encounter.protectionLeft);
           entityDebugText = sanityLost ? '理智耗尽 · 屏幕幻觉' : entity ? `mode=${entity.mode} dist=${dist.toFixed(1)}m alert=${entity.alert.toFixed(2)}`
             : protection > 0 ? `出生保护 · ${protection}s` : '寻找可达刷新点';
           if (debugMode) {
@@ -2509,6 +2516,9 @@ function playLevelZeroMusic(): void {
 }
 
 function stopLevelMusic(): void {
+  // halt 只暂停，不改 active。留着 active=true 的话，
+  // 任何地方补一句 levelMusic.play() 就会和菜单曲叠在一起。
+  levelMusic?.setActive(false);
   levelMusic?.halt();
 }
 
@@ -3118,7 +3128,13 @@ function bindMenu(): void {
 
     if (action === 'start') {
       if (running) return;
-      // 先进入探索档案中心，不再直接进 Level 0
+      // 通关后的「再玩一次」：直接整页重载，回到干净的初始状态
+      if (target.dataset.again === '1') {
+        delete target.dataset.again;
+        location.reload();
+        return;
+      }
+      // 平时进入探索档案中心，不再直接进 Level 0
       openSavesScreen();
     } else if (action === 'credits') {
       showScreen('credits');

@@ -16,7 +16,7 @@ it('满 60 秒后，优先在约 20 米的可达墙后刷新', () => {
   const player = { x: 31.5, z: 40.5 };
   const encounter = createEncounter(grid, 2, undefined, () => 0.3);
   expect(encounter.advance(59.5, player)).toBeUndefined();
-  expect(encounter.protectionLeft).toBeCloseTo(0.5, 4);
+  expect(encounter.graceLeft).toBeCloseTo(0.5, 4);
   expect(encounter.advance(0.25, player)).toBeUndefined();
   const spawned = encounter.advance(0.25, player)!;
   const direct = Math.hypot(spawned.x - player.x, spawned.z - player.z);

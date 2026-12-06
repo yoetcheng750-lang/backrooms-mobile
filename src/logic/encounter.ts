@@ -90,6 +90,9 @@ export function createEncounter(
       return entity;
     },
     get spawn() { return spawnedAt; },
-    get protectionLeft() { return Math.max(0, grace - elapsed); },
+    /** 距离实体首次刷新的秒数（未刷新前的倒计时） */
+    get graceLeft() { return Math.max(0, grace - elapsed); },
+    /** 当前实体的出生保护剩余；没有实体时为 0 */
+    get protectionLeft() { return entity ? Math.max(0, entity.spawnProtection) : 0; },
   };
 }

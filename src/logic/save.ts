@@ -120,6 +120,10 @@ export function createSave(input: {
     snapshot: input.snapshot,
   };
 
+  // 写盘之前先按读取时的同一套规则校验：
+  // 否则 seed 非整数这类坏档案会「保存成功」，下次 readAll 又被过滤掉，
+  // 表现为玩家看到保存成功、档案却凭空消失。
+  if (!isValidSlot(slot)) return null;
   if (!writeAll([...slots, slot])) return null;
   return slot;
 }

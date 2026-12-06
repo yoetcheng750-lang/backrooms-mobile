@@ -306,6 +306,10 @@ export function stepEntity(
   /** 玩家离地高度（上帝模式飞行）：非 0 时实体够不到，也听不清 */
   playerLift = 0,
 ): StepInfo {
+  // grabbed 是「这一帧抓到了」的单帧事件，不是持久状态。
+  // 必须放在函数最开头复位：贴洞搜寻分支会提前 return，
+  // 如果复位留在后面，那条路径会带着上一帧的 true 出去。
+  state.grabbed = false;
   // 原来是纯 2D 距离：飞到 200 米正上方，水平距离≈0，照样被抓住。
   // 这里把高度差并进来。
   const lift = Number.isFinite(playerLift) ? Math.abs(playerLift) : 0;
@@ -403,11 +407,6 @@ export function stepEntity(
   }
 
   if (state.memory > 0) state.memory = Math.max(0, state.memory - dt);
-
-  // grabbed 是「这一帧抓到了」的单帧事件，不是持久状态。
-  // 不复位的话，一旦抓过一次就会永久为 true：
-  // 死亡重试复用实体、或玩家脱离抓取范围后，会立刻再次触发处决。
-  state.grabbed = false;
 
   // ---- 抓取判定 ----
   if (!spawnProtected && distance <= config.grabRadius && sees) {

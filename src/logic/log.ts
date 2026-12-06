@@ -70,7 +70,12 @@ export function formatErrors(limit = 8): string {
 }
 
 /** 全局兜底：未捕获的错误也记一笔 */
+/** 重复安装会让同一个错误被记多次，用一个模块级标记挡住 */
+let hookInstalled = false;
+
 export function installGlobalErrorHook(): void {
+  if (hookInstalled) return;
+  hookInstalled = true;
   window.addEventListener('error', (event) => {
     logError('window-error', event.error ?? event.message);
   });

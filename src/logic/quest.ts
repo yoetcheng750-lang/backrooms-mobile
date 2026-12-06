@@ -77,6 +77,8 @@ export class QuestLog {
    * 前置没满足、步骤已完成、任务已完成都直接返回 false。
    */
   advance(questId: string, stepId: string, amount = 1): boolean {
+    // amount 为负会把进度拉成负数，NaN 会让 progress 永久 NaN、这一步再也完成不了
+    if (!Number.isFinite(amount) || amount <= 0) return false;
     const state = this.states.get(questId);
     if (!state || state.done) return false;
 
