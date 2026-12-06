@@ -1,0 +1,14 @@
+Level 0 material sources
+
+Poly Haven assets under CC0
+https://polyhaven.com/license
+
+Plastered Wall 02
+https://polyhaven.com/a/plastered_wall_02
+The wall combines the source 2K diffuse detail and OpenGL normal map with a custom warm paper tint. The ceiling derives its surface detail from the same plaster with locally baked joints and pores.
+
+Dirty Carpet
+https://polyhaven.com/a/dirty_carpet
+The floor uses the source 2K diffuse and OpenGL normal maps, graded to a muted tan carpet.
+
+The packaged WebP textures are local game assets.

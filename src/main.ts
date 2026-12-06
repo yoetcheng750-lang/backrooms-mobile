@@ -27,7 +27,8 @@ import {
   getSave, listSaves, setActiveSave, updateSave, type SaveSlot,
 } from './logic/save';
 import { createWorld, type WorldRender } from './render/world';
-import { QUALITY_PRESETS, type QualityLevel } from './render/quality';
+import { QUALITY_PRESETS, type QualityLevel, type ShadowQuality } from './render/quality';
+import { GRAB_DURATION } from './render/grab';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
 
@@ -35,6 +36,7 @@ const params = new URLSearchParams(location.search);
 
 interface Settings {
   quality: QualityLevel;
+  shadows: ShadowQuality;
   sensitivity: number; // 30–200 percent
   volume: number; // 0 ~ 1
   musicVolume: number; // 0 ~ 1
@@ -52,7 +54,7 @@ function boundedSetting(value: unknown, fallback: number, min: number, max: numb
 
 function loadSettings(): Settings {
   const fallback: Settings = {
-    quality: 'high', sensitivity: 100, volume: 0.85, musicVolume: 1, fpsCap: 120,
+    quality: 'high', shadows: 'auto', sensitivity: 100, volume: 0.85, musicVolume: 1, fpsCap: 120,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -64,6 +66,7 @@ function loadSettings(): Settings {
         : fallback.quality;
     return {
       quality,
+      shadows: parsed.shadows === 'low' || parsed.shadows === 'medium' || parsed.shadows === 'high' ? parsed.shadows : 'auto',
       sensitivity: boundedSetting(parsed.sensitivity, fallback.sensitivity, 30, 200),
       volume: boundedSetting(parsed.volume, fallback.volume, 0, 1),
       musicVolume: boundedSetting(parsed.musicVolume, fallback.musicVolume, 0, 1),
@@ -126,6 +129,8 @@ let updateGameSensitivity: ((sensitivity: number) => void) | null = null;
 let updateGameVolume: ((volume: number) => void) | null = null;
 let applyGameQuality: ((quality: QualityLevel) => Promise<void>) | null = null;
 let activeQuality: QualityLevel | null = null;
+let applyGameShadows: ((value: ShadowQuality) => void) | null = null;
+let deathSaveId: string | null = null;
 
 function showError(stage: string, error: unknown): void {
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
@@ -301,6 +306,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       canvas,
       grid,
       quality: QUALITY_PRESETS[initialQuality],
+      shadows: settings.shadows,
       renderer,
       context: glContext,
       library: bakedLibrary,
@@ -320,6 +326,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }
 
   const world = initializedWorld;
+  applyGameShadows = world.setShadows;
   const device = renderer;
   applyGameQuality = async (selected) => {
     if (!device || selected === activeQuality || sig.aborted) return;
@@ -681,7 +688,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
 
   // 每 25 秒自动存一次；退出时再存一次
   const autoSaveTimer = window.setInterval(() => {
-    if (!running || !writeCurrentSave()) return;
+    if (!running || dying > 0 || !writeCurrentSave()) return;
     // 右上角短暂提示保存成功
     const tip = document.getElementById('saveTip');
     if (tip) {
@@ -823,6 +830,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     updateGameSensitivity = null;
     updateGameVolume = null;
     applyGameQuality = null;
+    applyGameShadows = null;
     activeQuality = null;
     exitCurrent = null;
     pauseGameAudio = null;
@@ -834,7 +842,20 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     document.getElementById('levelCard')?.classList.add('hidden');
     document.getElementById('levelCard')?.classList.remove('show');
     document.getElementById('saveTip')?.classList.remove('show');
-    document.getElementById('deathFlash')?.classList.remove('on');
+  }
+
+  function showDeathTape(duration: number): void {
+    const tape = document.querySelector<HTMLCanvasElement>('#deathTapeFrame')!;
+    tape.width = Math.min(960, canvas.width);
+    tape.height = Math.max(1, Math.round(tape.width * canvas.height / canvas.width));
+    tape.getContext('2d')?.drawImage(canvas, 0, 0, tape.width, tape.height);
+    const seconds = Math.max(0, Math.floor(duration / 1000));
+    document.getElementById('deathCounter')!.textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map((value) => String(value).padStart(2, '0')).join(':');
+    deathSaveId = currentSaveId;
+    stop(false);
+    showScreen('deathTape');
+    document.querySelector<HTMLButtonElement>('[data-action="tape-retry"]')?.focus({ preventScroll: true });
   }
 
   function contextLost(): void {
@@ -866,6 +887,16 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     try {
       if (frameTime > 0) {
         const dt = Math.min(frameTime, 0.1);
+        if (dying > 0) {
+          dying += dt;
+          world.render(player, yaw, pitch, entity, dt, dying);
+          if (dying >= GRAB_DURATION) {
+            showDeathTape(now - startedAt);
+            return;
+          }
+          raf = requestAnimationFrame(loop);
+          return;
+        }
         const look = input.takeLook();
         yaw += look.yaw;
         pitch = Math.max(-1.2, Math.min(1.2, pitch + look.pitch));
@@ -885,26 +916,6 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         interactionSounds.length = 0;
         const dist = Math.hypot(entity.x - player.x, entity.z - player.z);
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
-
-        if (dying > 0) {
-          dying += dt;
-          world.render(player, yaw, pitch, entity, dt, Math.min(1, dying / 0.9));
-          audio.update(dt, { speed: 0, stress: 1, mode: 'grab' });
-          if (dying > 1.4) {
-            stop();
-            document.getElementById('deathFlash')?.classList.remove('on');
-            const seconds = Math.floor((now - startedAt) / 1000);
-            showMenuScreen('它找到你了', '再来', `你在这一层待了 ${seconds} 秒。`);
-            const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
-            again.onclick = () => location.reload();
-            startMenuScene();
-            ensureMusic().setActive(true);
-            ensureMusic().play();
-            return;
-          }
-          raf = requestAnimationFrame(loop);
-          return;
-        }
 
         interactTick += 1;
         if (interactTick % 2 === 0) {
@@ -953,10 +964,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           },
         });
 
-        // 被抓：先播 1.4 秒死亡镜头，再结算
+        // 被抓后冻结游戏模拟，转入伸手和录像结算。
         if (info.grabbed && dying === 0 && !exitTimer) {
           dying = 0.0001;
-          document.getElementById('deathFlash')?.classList.add('on');
           showScreen('cutscene');
           audio.impact();
         }
@@ -1382,7 +1392,7 @@ let pendingLevelId = 'level-0';
 let editingSaveId: string | null = null;
 
 const ALL_SCREENS = [
-  'menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits', 'layoutEditor', 'hudPanel', 'loading',
+  'menu', 'saves', 'saveForm', 'confirm', 'settings', 'credits', 'layoutEditor', 'hudPanel', 'loading', 'deathTape',
 ] as const;
 type ScreenName = (typeof ALL_SCREENS)[number] | 'none' | 'cutscene';
 
@@ -1406,6 +1416,7 @@ function showScreen(id: ScreenName): void {
 function closeOverlay(): void {
   switch (currentScreen) {
     case 'settings':
+      if (running) applyGameShadows?.(settings.shadows);
       if (running && applyGameQuality && settings.quality !== activeQuality) {
         const switchQuality = applyGameQuality;
         showScreen('loading');
@@ -1889,6 +1900,11 @@ function persistSettings(): void {
 }
 
 function syncSettingsUi(): void {
+  document.querySelectorAll<HTMLButtonElement>('#shadowGroup [data-shadow]').forEach((button) => {
+    const selected = button.dataset.shadow === settings.shadows;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
   const qualityGroup = document.getElementById('qualityGroup');
   qualityGroup?.querySelectorAll<HTMLButtonElement>('button[data-quality]').forEach((button) => {
     button.classList.toggle('active', button.dataset.quality === settings.quality);
@@ -1946,6 +1962,13 @@ function bindSettings(): void {
   });
 
   // 画质
+  document.getElementById('shadowGroup')?.addEventListener('click', (event) => {
+    const value = (event.target as Element | null)?.closest<HTMLElement>('[data-shadow]')?.dataset.shadow;
+    if (value !== 'auto' && value !== 'low' && value !== 'medium' && value !== 'high') return;
+    settings.shadows = value;
+    syncSettingsUi();
+    markSettingsChanged();
+  });
   document.getElementById('qualityGroup')?.addEventListener('click', (event) => {
     const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-quality]');
     if (!button?.dataset.quality) return;
@@ -2023,6 +2046,7 @@ function bindSettings(): void {
 
   document.getElementById('btnSettingsReset')?.addEventListener('click', () => {
     settings.quality = 'high';
+    settings.shadows = 'auto';
     settings.sensitivity = 100;
     settings.volume = 0.85;
     settings.musicVolume = 1;
@@ -2054,6 +2078,23 @@ function bindMenu(): void {
     const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
+    if (action === 'tape-retry' || action === 'tape-menu') {
+      if (currentScreen !== 'deathTape') return;
+      if (action === 'tape-retry') {
+        const slot = deathSaveId ? getSave(deathSaveId) : null;
+        deathSaveId = null;
+        if (slot) void begin(slot);
+        else openSavesScreen();
+      } else {
+        deathSaveId = null;
+        showMenuScreen('THE BACKROOMS', '继续游戏', '选择探索档案继续。');
+        startMenuScene();
+        const player = ensureMusic();
+        player.setActive(true);
+        player.play();
+      }
+      return;
+    }
     if (action === 'resume') {
       if (running) return;
       const id = selectedSaveId;
@@ -2111,7 +2152,7 @@ function bootstrap(): void {
   let floor = 0;
   for (const cell of grid.cells) if (cell === 1) floor += 1;
 
-  tip.textContent = '左侧摇杆移动，右侧拖动视角。按住奔跑键才会跑。';
+  tip.textContent = '左侧摇杆移动，右侧拖动视角。点按奔跑键切换跑步和走路。';
   meta.textContent = `${grid.w}×${grid.h} 格 · 每格 ${CELL_SIZE_METERS} 米 · ${floor} 格可走 · ${genMs.toFixed(1)}ms`;
 }
 

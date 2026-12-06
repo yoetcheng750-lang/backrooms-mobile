@@ -1,7 +1,9 @@
 import {
+  DataTexture,
   Mesh,
   OrthographicCamera,
   PlaneGeometry,
+  RepeatWrapping,
   Scene,
   ShaderMaterial,
   Texture,
@@ -28,7 +30,7 @@ export interface BakedMaterial {
 
 export type BakedLibrary = Record<MaterialKind, BakedMaterial>;
 
-export const MATERIAL_VERSION = 'v2';
+export const MATERIAL_VERSION = 'v3';
 
 const KIND_ID: Record<MaterialKind, number> = {
   wall: 0,
@@ -261,6 +263,35 @@ function sizeFor(kind: MaterialKind, base: number): number {
   return Math.max(64, Math.round((base * SIZE_FACTOR[kind]) / 2) * 2);
 }
 
+/** Runtime only reads local files. Keep the existing bake as recovery for a damaged bundle. */
+async function readPackagedMaterial(kind: Exclude<MaterialKind, 'lamp'>, size: number, signal?: AbortSignal): Promise<BakedMaterial> {
+  const textures: Texture[] = [];
+  try {
+    for (const suffix of ['color', 'normal'] as const) {
+      const response = await fetch(`${import.meta.env.BASE_URL}materials/${kind}-${suffix}.webp`, { signal });
+      if (!response.ok) throw new Error(`材质 ${kind}-${suffix} 无法读取`);
+      const bitmap = await createImageBitmap(await response.blob(), {
+        resizeWidth: size, resizeHeight: size, resizeQuality: 'high', colorSpaceConversion: 'none', imageOrientation: 'flipY',
+      });
+      const texture = new Texture(bitmap);
+      texture.flipY = false;
+      texture.anisotropy = 8;
+      texture.wrapS = texture.wrapT = RepeatWrapping;
+      if (kind === 'carpet') texture.repeat.setScalar(2);
+      if (suffix === 'color') texture.colorSpace = 'srgb';
+      texture.needsUpdate = true;
+      textures.push(texture);
+      signal?.throwIfAborted();
+    }
+    const roughness = new DataTexture(new Uint8Array([236, 236, 236, 255]), 1, 1);
+    roughness.needsUpdate = true;
+    return { albedo: textures[0]!, normal: textures[1]!, roughness, size };
+  } catch (error) {
+    textures.forEach(disposeBakedTexture);
+    throw error;
+  }
+}
+
 /** 烘焙四种材质；有缓存就直接读 */
 export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
   const { renderer, size, onProgress, signal } = options;
@@ -296,6 +327,17 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
   try {
     for (const [index, kind] of kinds.entries()) {
       const kindSize = sizeFor(kind, size);
+      if (kind !== 'lamp') {
+        try {
+          result[kind] = await readPackagedMaterial(kind, kindSize, signal);
+        } catch {
+          signal?.throwIfAborted();
+        }
+        if (result[kind]) {
+          onProgress?.(index + 1, total, kind);
+          continue;
+        }
+      }
       const key = `${MATERIAL_VERSION}:${kind}:${kindSize}`;
       const cached = await readCache(key);
       signal?.throwIfAborted();
@@ -375,7 +417,8 @@ export function disposeBakedLibrary(library: Partial<BakedLibrary>): void {
 export function estimateTextureMemory(library: BakedLibrary): number {
   let bytes = 0;
   for (const material of Object.values(library)) {
-    bytes += material.size * material.size * 4 * 3;
+    bytes += material.size * material.size * 4 * 2;
+    bytes += material.roughness instanceof DataTexture ? 4 : material.size * material.size * 4;
   }
   return bytes / 1024 / 1024;
 }

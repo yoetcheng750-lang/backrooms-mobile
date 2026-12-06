@@ -56,7 +56,7 @@ try {
   await page.route(`${base}**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
-    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
+    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', webp: 'image/webp', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
     if (!contentType) return route.fulfill({ status: 404, body: '' });
     try {
       const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
@@ -111,20 +111,25 @@ try {
   assert.equal(await stamina(), 100);
   assert.equal(await pick('#btnRun').evaluate((node) => node.classList.contains('on')), false);
   await touch('touchStart', [full, runBtn]);
-  await page.waitForFunction(() => parseFloat(document.getElementById('staminaBar').style.width) < 98);
+  await touch('touchEnd');
+  assert.equal(await pick('#btnRun').getAttribute('aria-pressed'), 'true');
+  await touch('touchStart', [stick]);
+  await touch('touchMove', [full]);
+  await page.waitForFunction(() => parseFloat(document.getElementById('staminaBar').style.width) <= 94);
   assert.equal(await pick('#btnRun').evaluate((node) => node.classList.contains('on')), true);
+  const afterRun = await stamina();
 
+  await touch('touchStart', [full, runBtn]);
   await touch('touchEnd');
   await page.waitForFunction(() => !document.getElementById('btnRun').classList.contains('on'));
   await touch('touchStart', [stick]);
   await touch('touchMove', [full]);
-  const afterRun = await stamina();
   await page.waitForFunction((value) => parseFloat(document.getElementById('staminaBar').style.width) > value, afterRun);
   await touch('touchEnd');
   const samples = await page.evaluate(() => window.stepAudio);
   assert.ok(samples.play.length > 0 && samples.play.every((duration) => duration <= 0.1651));
   assert.ok(samples.stop.length > 0);
-  console.log('✓ 多点触控奔跑、松手恢复与脚步短采样');
+  console.log('✓ 双指触控切换奔跑，松开奔跑键仍持续，二次点击走路并恢复体力');
 
   const before = await snapshot();
   await pick('#btnHudToMenu').tap();

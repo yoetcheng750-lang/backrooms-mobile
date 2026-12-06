@@ -14,6 +14,17 @@ const hidden = (page, selector) => page.locator(selector).waitFor({ state: 'hidd
 
 try {
   const page = await browser.newPage({ viewport: { width: 915, height: 412 }, hasTouch: true });
+  // A stable seed keeps the UI fixture out of the chase fixture's initial sightline.
+  await page.addInitScript(() => {
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest('#btnSaveFormOk')) return;
+      const originalNow = Date.now;
+      const originalRandom = Math.random;
+      Date.now = () => 20261205;
+      Math.random = () => 0;
+      setTimeout(() => { Date.now = originalNow; Math.random = originalRandom; }, 0);
+    }, true);
+  });
   const errors = [];
   page.on('pageerror', (error) => {
     errors.push(error.message);
@@ -29,7 +40,7 @@ try {
   await page.route(`${base}**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
-    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
+    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', webp: 'image/webp', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
     if (!contentType) return route.fulfill({ status: 404, body: '' });
     try {
       const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
@@ -182,7 +193,7 @@ try {
   await hidden(page, '#layoutEditor');
   await hidden(page, '#hudPanel');
   assert.equal(await page.evaluate(() => localStorage.getItem('backrooms.hudMode.v1')), 'immersive');
-  const cacheKey = 'v2:wall:512';
+  const cacheKey = 'v3:lamp:128';
   await page.evaluate(async (key) => {
     const slots = JSON.parse(localStorage.getItem('backrooms.saves.v1'));
     const snapshot = slots[0].snapshot;
@@ -262,6 +273,13 @@ try {
   await page.locator('#hud').waitFor({ state: 'visible', timeout: 60_000 });
   await page.locator('#btnHudMode').tap();
   await page.locator('#hudModePanel [data-mode="full"]').tap();
+  await page.locator('#btnSettings').tap();
+  await page.locator('#settingsNav [data-tab="video"]').tap();
+  await page.locator('#shadowGroup [data-shadow="high"]').tap();
+  await page.locator('#btnCloseSettings2').tap();
+  assert.equal(await page.locator('#view').getAttribute('data-shadow-map'), '1024');
+  assert.deepEqual(await canvasSize(), [960, 540]);
+  console.log('✓ 低画质可独立启用高阴影，画面分辨率保持 540P');
   for (const [quality, expected] of [['medium', [1280, 720]], ['high', [1920, 1080]], ['low', [960, 540]]]) {
     await page.locator('#btnSettings').tap();
     await page.locator('#settingsNav [data-tab="video"]').tap();

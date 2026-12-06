@@ -305,6 +305,8 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
 
     impact() {
       if (!ctx || !master) return;
+      footsteps?.reset();
+      danger?.grab();
       const now = ctx.currentTime;
       thump(ctx, master, now, 1.6);
       thump(ctx, master, now + 0.08, 1.2);

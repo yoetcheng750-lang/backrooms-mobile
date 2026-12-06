@@ -14,7 +14,7 @@ it('进入 15 米即触发嘶吼，在边缘来回也不会每帧重播', () => 
   expect(advanceGrowl(clock, 15, 0.016)).toBe(true);
 });
 
-it('体力耗尽后轻声吸气换气，暂停时停止当前声音', () => {
+function audioProbe() {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
   const started: number[][] = [];
   const stopped: number[] = [];
@@ -23,6 +23,11 @@ it('体力耗尽后轻声吸气换气，暂停时停止当前声音', () => {
 
   const device = {
     currentTime: 10,
+    sampleRate: 8000,
+    createBuffer: (_channels: number, frames: number, rate: number) => {
+      const pcm = new Float32Array(frames);
+      return { duration: frames / rate, getChannelData: () => pcm };
+    },
     createBufferSource: () => ({
       buffer: null,
       start: (...values: number[]) => started.push(values),
@@ -35,12 +40,18 @@ it('体力耗尽后轻声吸气换气，暂停时停止当前声音', () => {
         setValueAtTime: vi.fn(),
         linearRampToValueAtTime: (value: number) => peaks.push(value),
         cancelAndHoldAtTime: vi.fn(),
+        setTargetAtTime: vi.fn(),
       },
       connect,
     }),
   };
   const noise = { duration: 2 } as AudioBuffer;
   const audio = createDangerAudio(device as unknown as AudioContext, {} as AudioNode, noise);
+  return { device, audio, started, stopped, peaks };
+}
+
+it('体力耗尽后轻声吸气换气，暂停时停止当前声音', () => {
+  const { device, audio, started, stopped, peaks } = audioProbe();
   audio.update(0.016, undefined, false, false);
   expect(started).toHaveLength(0);
   audio.update(0.016, undefined, false, true);
@@ -50,5 +61,22 @@ it('体力耗尽后轻声吸气换气，暂停时停止当前声音', () => {
   expect(Math.max(...peaks)).toBeLessThan(0.05);
   audio.reset();
   expect(stopped).toEqual([10.545]);
+  audio.dispose();
+});
+
+it('超过 15 米进入追逐也立即吼，间隔后再播且只启动一个循环', () => {
+  const { device, audio, started } = audioProbe();
+  const threat = { distance: 19, walls: 0, pan: 0 };
+  audio.update(0.016, threat, false, false);
+  expect(started).toHaveLength(0);
+  audio.update(0.016, threat, true, false);
+  expect(started.map((args) => args.length)).toEqual([3, 0]);
+  device.currentTime += 1;
+  audio.update(1, threat, true, false);
+  expect(started).toHaveLength(2);
+  device.currentTime += 2;
+  audio.update(2, threat, true, false);
+  audio.grab();
+  expect(started.map((args) => args.length)).toEqual([3, 0, 3, 3]);
   audio.dispose();
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { QUALITY_PRESETS, renderSize } from './quality';
+import { QUALITY_PRESETS, renderSize, resolveShadows } from './quality';
 
 describe('场景内部渲染尺寸', () => {
   it('16:9 下高档是真 1080P，中档是真 720P，低档采用 540P', () => {
@@ -16,4 +16,12 @@ describe('场景内部渲染尺寸', () => {
   it('GPU 尺寸限额生效且不拉伸画面', () => {
     expect(renderSize(960, 432, 1080, 2048)).toEqual({ width: 2048, height: 921 });
   });
+});
+
+it('阴影单独覆盖画质，自动档随画质选择并保留远景距离', () => {
+  expect(resolveShadows('auto', QUALITY_PRESETS.low).map).toBe(0);
+  expect(resolveShadows('auto', QUALITY_PRESETS.medium).map).toBe(512);
+  expect(resolveShadows('auto', QUALITY_PRESETS.high).map).toBe(1024);
+  expect(resolveShadows('high', QUALITY_PRESETS.low).map).toBe(1024);
+  expect(QUALITY_PRESETS.high.fogFar).toBeGreaterThan(80);
 });

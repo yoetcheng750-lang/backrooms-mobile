@@ -56,7 +56,7 @@ try {
   await page.route(`${base}**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
-    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
+    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', webp: 'image/webp', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
     try {
       const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
       return route.fulfill({ contentType, body });
@@ -76,7 +76,7 @@ try {
     };
     AudioBufferSourceNode.prototype.start = function (...args) {
       if (this.loop && this.buffer?.duration === 6) window.voiceEvents.chase += 1;
-      if (args.length === 3 && [720, 3300].includes(filters.get(this))) window.voiceEvents.growl += 1;
+      if (args.length === 3 && [720, 1100, 3650].includes(filters.get(this))) window.voiceEvents.growl += 1;
       if (args.length === 2 && filters.get(this) === 285) window.voiceEvents.door += 1;
       return start.apply(this, args);
     };
@@ -100,12 +100,26 @@ try {
   console.log('✓ 墙上出口可交互，播放开门声并保存已开启状态');
 
   await page.reload();
-  await enter(makeSlot(chasePlayer, false));
+  const checkpoint = makeSlot(chasePlayer, false);
+  await enter(checkpoint);
   await page.waitForFunction(() => window.voiceEvents.growl >= 1 && window.voiceEvents.chase === 1);
-  await page.getByText('它找到你了', { exact: true }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.voiceEvents), { chase: 1, growl: 1, door: 0 });
+  await page.getByRole('heading', { name: "You're dead" }).waitFor();
+  const voices = await page.evaluate(() => window.voiceEvents);
+  assert.ok(voices.chase === 1 && voices.growl >= 2 && voices.door === 0);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.saves.v1'))[0].updatedAt), checkpoint.updatedAt);
+  const captured = await page.locator('#deathTapeFrame').evaluate((frame) => {
+    const { data } = frame.getContext('2d').getImageData(0, 0, frame.width, frame.height);
+    return data.some((value, index) => index % 4 !== 3 && value > 34);
+  });
+  assert.ok(captured, 'tape displays a frame from the actual level');
+  if (process.env.BACKROOMS_CAPTURE) await page.screenshot({ path: `${process.env.BACKROOMS_CAPTURE}/Backrooms-death-tape.png` });
+  await page.getByRole('button', { name: 'Retry', exact: true }).tap();
+  await page.locator('#hud').waitFor({ state: 'visible' });
+  await page.getByRole('heading', { name: "You're dead" }).waitFor();
+  await page.getByRole('button', { name: 'Main menu', exact: true }).tap();
+  await page.locator('#menu').waitFor({ state: 'visible' });
   assert.deepEqual(errors, []);
-  console.log('✓ 近距离嘶吼、追逐循环和实体抓取均由实战触发');
+  console.log('✓ 嘶吼、追逐循环、实体抓取与录像画面，重试和主菜单均通过');
 } finally {
   await browser.close();
 }

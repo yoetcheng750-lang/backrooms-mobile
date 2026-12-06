@@ -28,8 +28,10 @@ import { createPropView, type PropState, type PropView } from './props';
 import { makeCarpetTexture, makeCeilingTexture, makeWallTexture } from './textures';
 import { createPostFX } from './post';
 import { createRenderDevice } from './device';
-import { QUALITY_PRESETS, renderSize, type QualityPreset } from './quality';
+import { QUALITY_PRESETS, renderSize, resolveShadows, type QualityPreset, type ShadowQuality } from './quality';
 import { countWalls } from '../logic/hearing';
+import { createLobbyLighting, lampOutput, type CeilingLamp } from './lobbyLighting';
+import { grabPose } from './grab';
 
 const WALL_HEIGHT = 3.0;
 const EYE_HEIGHT = 1.62;
@@ -50,6 +52,7 @@ export interface EntityView {
 export interface WorldRender {
   readonly camera: PerspectiveCamera;
   setQuality(preset: QualityPreset, textures: BakedLibrary): void;
+  setShadows(value: ShadowQuality): void;
   render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number, dying?: number): void;
   /** 手电筒开关 */
   toggleTorch?(): boolean;
@@ -61,10 +64,7 @@ export interface WorldRender {
   dispose(): void;
 }
 
-interface Lamp {
-  x: number;
-  z: number;
-  flicker: boolean;
+interface Lamp extends CeilingLamp {
   lengthwise: boolean;
 }
 
@@ -77,6 +77,7 @@ export interface WorldInit {
   canvas: HTMLCanvasElement;
   grid: MazeGrid;
   quality?: QualityPreset;
+  shadows?: ShadowQuality;
   /** 外部已创建好的 renderer（烘焙阶段复用，避免重复创建 WebGL 上下文） */
   renderer?: WebGLRenderer;
   context?: WebGL2RenderingContext;
@@ -89,6 +90,9 @@ export interface WorldInit {
 export function createWorld(init: WorldInit): WorldRender {
   const { canvas, grid, library } = init;
   let quality = init.quality ?? QUALITY_PRESETS.medium;
+  let shadowQuality = init.shadows ?? 'auto';
+  let shadows = resolveShadows(shadowQuality, quality);
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   let context = init.context;
   if (!context) {
@@ -104,7 +108,7 @@ export function createWorld(init: WorldInit): WorldRender {
 
   const renderer = init.renderer ?? createRenderDevice(canvas, context);
   renderer.setPixelRatio(1);
-  renderer.setClearColor(0x201c13, 1);
+  renderer.setClearColor(0x14130d, 1);
   renderer.shadowMap.type = PCFShadowMap;
   renderer.toneMapping = ACESFilmicToneMapping;
   const bufferLimit = Math.min(renderer.capabilities.maxTextureSize, context.getParameter(context.MAX_RENDERBUFFER_SIZE));
@@ -114,10 +118,10 @@ export function createWorld(init: WorldInit): WorldRender {
   let height = canvas.clientHeight || Math.max(1, window.innerHeight);
 
   const scene = new Scene();
-  const fog = new Fog(0x201c13, 7, quality.fogFar);
+  const fog = new Fog(0x14130d, 12, quality.fogFar);
   scene.fog = fog;
 
-  const camera = new PerspectiveCamera(74, width / Math.max(1, height), 0.08, 64);
+  const camera = new PerspectiveCamera(74, width / Math.max(1, height), 0.08, quality.fogFar + 8);
   camera.rotation.order = 'YXZ';
   camera.fov = camera.aspect > 1.4 ? 60 : 74;
   scene.add(camera);
@@ -150,6 +154,10 @@ export function createWorld(init: WorldInit): WorldRender {
     roughness: 1,
     metalness: 0,
   });
+
+  wallMat.normalScale.setScalar(0.52);
+  floorMat.normalScale.setScalar(0.62);
+  ceilMat.normalScale.setScalar(0.42);
 
   const propDefs = init.props ?? [];
   const exit = propDefs.find((prop) => prop.kind === 'exit' && prop.wall);
@@ -186,6 +194,11 @@ export function createWorld(init: WorldInit): WorldRender {
     }
   }
 
+  const lobbyLighting = createLobbyLighting(grid, lamps);
+  lobbyLighting.install(wallMat, true);
+  lobbyLighting.install(floorMat, false);
+  lobbyLighting.install(ceilMat, false);
+
   const tile = new PlaneGeometry(CELL_SIZE_METERS, CELL_SIZE_METERS);
   const floors = new InstancedMesh(tile, floorMat, floorCount);
   const ceilings = new InstancedMesh(tile, ceilMat, floorCount);
@@ -193,12 +206,12 @@ export function createWorld(init: WorldInit): WorldRender {
   const walls = new InstancedMesh(wallTile, wallMat, wallCount - Number(!!opening));
   wallMat.shadowSide = DoubleSide;
   const trimGeo = new BoxGeometry(CELL_SIZE_METERS, 0.11, 0.036);
-  const trimMat = new MeshStandardMaterial({ color: 0x4e4330, roughness: 0.78 });
+  const trimMat = new MeshStandardMaterial({ color: 0x726044, roughness: 0.82 });
   const trims = new InstancedMesh(trimGeo, trimMat, wallCount + Number(!!opening));
 
   const dummy = new Object3D();
   const tint = wallMat.color.clone();
-  const baseTint = wallMat.color.clone().setHex(0xfff9ec);
+  const baseTint = wallMat.color.clone().setHex(0xfffbef);
 
   let fi = 0;
   let wi = 0;
@@ -216,15 +229,14 @@ export function createWorld(init: WorldInit): WorldRender {
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       floors.setMatrixAt(fi, dummy.matrix);
-      const sides = EDGES.filter(({ dx, dz }) => !isFloor(grid, gx + dx, gy + dz)).length;
-      const shade = 0.96 - sides * 0.052 - ((gx * 17 + gy * 37) % 7) * 0.012;
+      const shade = 1 - ((gx * 17 + gy * 37) % 7) * 0.003;
       floors.setColorAt(fi, tint.copy(baseTint).multiplyScalar(shade));
 
       dummy.position.set(cx, WALL_HEIGHT, cz);
       dummy.rotation.set(Math.PI / 2, 0, 0);
       dummy.updateMatrix();
       ceilings.setMatrixAt(fi, dummy.matrix);
-      ceilings.setColorAt(fi, tint.copy(baseTint).multiplyScalar(0.92 - sides * 0.038));
+      ceilings.setColorAt(fi, baseTint);
       fi += 1;
 
       for (const edge of EDGES) {
@@ -259,7 +271,7 @@ export function createWorld(init: WorldInit): WorldRender {
         dummy.rotation.set(0, edge.rotY, 0);
         dummy.updateMatrix();
         walls.setMatrixAt(wi, dummy.matrix);
-        const shade = 1 - ((gx * 23 + gy * 41 + wi) % 11) * 0.015;
+        const shade = 1 - ((gx * 23 + gy * 41 + wi) % 11) * 0.003;
         walls.setColorAt(wi, tint.copy(baseTint).multiplyScalar(shade));
         dummy.position.set(cx + edge.dx * (CELL_SIZE_METERS / 2 - 0.017), 0.055,
                            cz + edge.dz * (CELL_SIZE_METERS / 2 - 0.017));
@@ -295,7 +307,7 @@ export function createWorld(init: WorldInit): WorldRender {
   });
   scene.add(housings, glasses);
 
-  const ambient = new HemisphereLight(0xffecc6, 0x655839, 0.68);
+  const ambient = new HemisphereLight(0xfff0cf, 0x5c5535, 0.43);
   scene.add(ambient);
 
   const lights = Array.from({ length: QUALITY_PRESETS.high.lights }, () =>
@@ -344,6 +356,13 @@ export function createWorld(init: WorldInit): WorldRender {
   const lampDistances = new Float64Array(lamps.length);
   const lampOrder = lamps.map((_, index) => index);
   const activeLamps: Array<Lamp | undefined> = [];
+  const faultyLamps = lamps.flatMap((lamp, index) => lamp.flicker ? [index] : []);
+  const lampColor = glassMat.color.clone();
+  // Initialize all instances before modifying the faulty subset.
+  if (faultyLamps.length > 0) {
+    lampColor.setScalar(1);
+    for (let index = 0; index < lamps.length; index += 1) glasses.setColorAt(index, lampColor);
+  }
   let lastLightCell = -1;
   function placeLights(state: PlayerState): void {
     const gx = Math.floor(state.x / CELL_SIZE_METERS);
@@ -372,8 +391,7 @@ export function createWorld(init: WorldInit): WorldRender {
         continue;
       }
       light.position.set(lamp.x, WALL_HEIGHT - 0.22, lamp.z);
-      const pulse = Math.sin(elapsed * 7.1 + lamp.x * 0.51) * 0.5 + 0.5;
-      light.intensity = (powered ? 70 : 47) * (lamp.flicker && pulse > 0.95 ? 0.46 : 1);
+      light.intensity = (powered ? 26 : 19) * lampOutput(lamp, elapsed);
     }
   }
 
@@ -413,22 +431,33 @@ export function createWorld(init: WorldInit): WorldRender {
     post.configure(size.width, size.height, quality.hdr, quality.shortEdge === 540 ? 0.07 : 0.15);
   }
 
-  function applyPreset(): void {
-    renderer.shadowMap.enabled = quality.shadowSize > 0;
-    torch.castShadow = quality.shadowSize > 0 && torchOn;
-    if (quality.shadowSize) torch.shadow.mapSize.setScalar(quality.shadowSize);
-    else if (torch.shadow.map) {
+  function applyShadows(): void {
+    const previousSize = torch.shadow.mapSize.x;
+    shadows = resolveShadows(shadowQuality, quality);
+    renderer.shadowMap.enabled = shadows.map > 0;
+    torch.castShadow = shadows.map > 0 && torchOn;
+    if (shadows.map !== previousSize && torch.shadow.map) {
       torch.shadow.map.dispose();
       torch.shadow.map = null;
     }
+    if (shadows.map) torch.shadow.mapSize.setScalar(shadows.map);
+    lobbyLighting.strength.value = shadows.corners;
+    contactMat.opacity = shadows.contact;
+    canvas.dataset.shadowMap = String(shadows.map);
     floors.receiveShadow = walls.receiveShadow = ceilings.receiveShadow = trims.receiveShadow = renderer.shadowMap.enabled;
     walls.castShadow = renderer.shadowMap.enabled;
     if (doorway) doorway.castShadow = doorway.receiveShadow = renderer.shadowMap.enabled;
+  }
+
+  function applyPreset(): void {
+    applyShadows();
     for (const [index, light] of lights.entries()) {
       if (index < quality.lights) scene.add(light);
       else scene.remove(light);
     }
     fog.far = quality.fogFar;
+    camera.far = quality.fogFar + 8;
+    camera.updateProjectionMatrix();
     lastLightCell = -1;
     resize(width, height);
   }
@@ -449,30 +478,31 @@ export function createWorld(init: WorldInit): WorldRender {
       glassMat.needsUpdate = true;
       applyPreset();
     },
+    setShadows(value) {
+      shadowQuality = value;
+      applyShadows();
+    },
     render(state: PlayerState, yaw: number, pitch: number, entity: EntityView, dt: number, dying = 0) {
       elapsed += dt;
+      const motion = grabPose(dying, reducedMotion.matches);
+      const baseFov = camera.aspect > 1.4 ? 60 : 74;
 
       if (dying > 0) {
-        // 死亡镜头：被它拽过去，视线强制落在它脸上
-        const t = Math.min(1, dying);
-        const ease = t * t;
-        camera.position.set(
-          state.x + (entity.x - state.x) * ease * 0.85,
-          EYE_HEIGHT + bobOffset(state) + (1.35 - EYE_HEIGHT) * ease,
-          state.z + (entity.z - state.z) * ease * 0.85,
-        );
-        const faceYaw = Math.atan2(entity.z - camera.position.z, entity.x - camera.position.x);
-        camera.rotation.set(
-          -0.12 * ease + Math.sin(elapsed * 40) * 0.02 * ease,
-          -faceYaw - Math.PI / 2,
-          Math.sin(elapsed * 33) * 0.05 * ease,
-        );
-        camera.fov = 60 + ease * 22;
+        const dx = entity.x - state.x;
+        const dz = entity.z - state.z;
+        const distance = Math.hypot(dx, dz);
+        const faceYaw = distance > 0.001 ? Math.atan2(dz, dx) : yaw;
+        const turn = Math.atan2(Math.sin(faceYaw - yaw), Math.cos(faceYaw - yaw)) * motion.turn;
+        const drag = motion.pull * Math.max(0, distance - 1.16) / Math.max(distance, 0.01);
+        const shake = (Math.sin(dying * 29) + Math.sin(dying * 42) * 0.32) * motion.shake;
+        camera.position.set(state.x + dx * drag, EYE_HEIGHT + bobOffset(state) - motion.pull * 0.15, state.z + dz * drag);
+        camera.rotation.set(pitch * (1 - motion.turn) + motion.turn * 0.38 + shake * 0.085,
+          -(yaw + turn) - Math.PI / 2 + shake * 0.054, Math.sin(dying * 23) * motion.shake * 0.14);
+        camera.fov = baseFov + motion.shake * 9;
         camera.updateProjectionMatrix();
       } else {
         camera.position.set(state.x, EYE_HEIGHT + bobOffset(state), state.z);
         camera.rotation.set(pitch, -yaw - Math.PI / 2, 0);
-        const baseFov = camera.aspect > 1.4 ? 60 : 74;
         if (Math.abs(camera.fov - baseFov) > 0.01) {
           camera.fov = baseFov;
           camera.updateProjectionMatrix();
@@ -488,7 +518,8 @@ export function createWorld(init: WorldInit): WorldRender {
       if (visible) {
         entityGroup.position.set(entity.x, 0, entity.z);
         entityContact.position.set(entity.x, 0.013, entity.z);
-        const goalYaw = -entity.yaw - Math.PI / 2;
+        const targetYaw = dying > 0 ? Math.atan2(state.z - entity.z, state.x - entity.x) : entity.yaw;
+        const goalYaw = -targetYaw - Math.PI / 2;
         const difference = goalYaw - facing;
         facing = Number.isFinite(facing) && dt > 0
           ? facing + Math.atan2(Math.sin(difference), Math.cos(difference)) * Math.min(1, dt * 11)
@@ -497,7 +528,7 @@ export function createWorld(init: WorldInit): WorldRender {
         const chasing = entity.mode === 'chase' || entity.mode === 'grab';
         const speed = previousEntity && dt > 0
           ? Math.min(7, Math.hypot(entity.x - previousEntity.x, entity.z - previousEntity.z) / dt) : 0;
-        entityModel.update(dt, speed, chasing);
+        entityModel.update(dt, speed, chasing, motion.reach);
       }
       if (!previousEntity) previousEntity = { x: entity.x, z: entity.z };
       else {
@@ -511,9 +542,16 @@ export function createWorld(init: WorldInit): WorldRender {
       const dist = Math.hypot(dx, dz);
       const stress = Math.max(0, Math.min(1, 1 - dist / STRESS_DISTANCE));
 
-      const exposure = (powered ? 1.1 : 0.98) * (1 - stress * 0.10);
-      ambient.intensity = powered ? 0.87 : 0.73;
-      glassMat.color.setHex(powered ? 0xfff1cf : 0xc4aa77);
+      const exposure = (powered ? 1.06 : 1) * (1 - stress * 0.075);
+      ambient.intensity = powered ? 0.51 : 0.43;
+      glassMat.color.setHex(powered ? 0xfff5df : 0xffecc6);
+      if (glasses.instanceColor) {
+        for (const index of faultyLamps) {
+          const lamp = lamps[index]!;
+          glasses.setColorAt(index, lampColor.setScalar(lampOutput(lamp, elapsed)));
+        }
+        glasses.instanceColor.needsUpdate = true;
+      }
       // 离得越近，手电越抖
       const shake = stress * 0.02;
       torch.position.x = 0.16 + Math.sin(elapsed * 21) * shake;
@@ -526,11 +564,12 @@ export function createWorld(init: WorldInit): WorldRender {
     },
     setPowered(on: boolean) {
       powered = on;
+      lobbyLighting.power.value = on ? 1.14 : 0.95;
     },
     toggleTorch() {
       torchOn = !torchOn;
       torch.intensity = torchOn ? TORCH_INTENSITY : 0;
-      torch.castShadow = torchOn && quality.shadowSize > 0;
+      torch.castShadow = torchOn && shadows.map > 0;
       return torchOn;
     },
     resize,
@@ -562,6 +601,7 @@ export function createWorld(init: WorldInit): WorldRender {
       contactMat.dispose();
       contacts.dispose();
       shadowTexture.dispose();
+      lobbyLighting.dispose();
       torch.shadow.dispose();
       entityModel.dispose();
       for (const view of propViews.values()) view.dispose();

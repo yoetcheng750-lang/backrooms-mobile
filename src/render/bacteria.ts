@@ -36,7 +36,7 @@ interface Strand {
 
 export interface BacteriaModel {
   readonly group: Group;
-  update(dt: number, speed: number, chasing: boolean): void;
+  update(dt: number, speed: number, chasing: boolean, grasp?: number): void;
   dispose(): void;
 }
 
@@ -145,7 +145,7 @@ export function createBacteria(): BacteriaModel {
     core.add(shoulder);
     arms.push(shoulder);
 
-    const elbow = new Vector3(side * 0.34, 1.22, 0.04);
+    const elbow = new Vector3(side * 0.20, -0.58, 0.04);
     for (let i = 0; i < 4; i += 1) {
       const offset = (i - 1.5) * 0.035;
       addStrand(
@@ -158,7 +158,7 @@ export function createBacteria(): BacteriaModel {
     }
 
     // 小臂：从肘往下再垂 0.5 米，分叉三根手指
-    const wrist = new Vector3(side * 0.36, 0.62, 0.08);
+    const wrist = new Vector3(side * 0.22, -1.18, 0.08);
     const fore = new Group();
     fore.position.copy(elbow);
     shoulder.add(fore);
@@ -191,7 +191,7 @@ export function createBacteria(): BacteriaModel {
     core.add(hip);
     legs.push(hip);
 
-    const knee = new Vector3(side * 0.12, 0.58, 0.02);
+    const knee = new Vector3(side * 0.04, 0.58 - hipY, 0.02);
     for (let i = 0; i < 4; i += 1) {
       const offset = (i - 1.5) * 0.03;
       addStrand(
@@ -203,7 +203,7 @@ export function createBacteria(): BacteriaModel {
       );
     }
 
-    const ankle = new Vector3(side * 0.14, 0.04, 0.06);
+    const ankle = new Vector3(side * 0.06, 0.04 - hipY, 0.06);
     const shin = new Group();
     shin.position.copy(knee);
     hip.add(shin);
@@ -224,7 +224,7 @@ export function createBacteria(): BacteriaModel {
 
   return {
     group: root,
-    update(dt: number, speed: number, chasing: boolean) {
+    update(dt: number, speed: number, chasing: boolean, grasp = 0) {
       const rate = chasing ? 9 : 4.2;
       phase += dt * rate * Math.max(0.3, Math.min(1.6, speed / 3));
 
@@ -239,9 +239,8 @@ export function createBacteria(): BacteriaModel {
       // 手臂反相，追逐时张开
       arms.forEach((arm, index) => {
         const dir = index === 0 ? -1 : 1;
-        arm.rotation.x = chasing
-          ? -0.7 + Math.sin(phase * dir) * 0.2
-          : Math.sin(phase * dir) * swing * 0.8;
+        const gait = chasing ? -0.62 + Math.sin(phase * dir) * 0.45 : Math.sin(phase * dir) * swing * 0.8;
+        arm.rotation.x = gait * (1 - grasp) - grasp * 1.55;
         arm.rotation.z = chasing ? 0.5 * dir : 0.08 * dir;
       });
 

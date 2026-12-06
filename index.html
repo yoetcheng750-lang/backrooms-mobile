@@ -162,7 +162,16 @@
                 <button type="button" data-fps="120">120</button>
               </div>
             </div>
-            <p class="ui-row__note">局内关闭设置后生效。高档包含实时手电阴影和 2K 墙纸、地毯。</p>
+            <div class="ui-row">
+              <span class="ui-row__label" id="shadowLabel">总阴影质量</span>
+              <div class="ui-seg" id="shadowGroup" role="group" aria-labelledby="shadowLabel">
+                <button type="button" data-shadow="auto">自动</button>
+                <button type="button" data-shadow="low">低</button>
+                <button type="button" data-shadow="medium">中</button>
+                <button type="button" data-shadow="high">高</button>
+              </div>
+            </div>
+            <p class="ui-row__note">自动随画质预设。高画质使用本地 2K 墙面与地毯。局内关闭设置后生效。</p>
           </div>
 
           <!-- 音频 -->
@@ -388,7 +397,7 @@
       <span class="stick-arrow left">◀</span>
       <span class="stick-arrow right">▶</span>
     </div>
-    <button type="button" id="btnRun" class="hud-run" aria-label="按住奔跑" data-drag="run">
+    <button type="button" id="btnRun" class="hud-run" aria-label="切换奔跑" aria-pressed="false" data-drag="run">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3a2 2 0 110 4 2 2 0 010-4zM8 21l2-6-2-3 4-3 3 4 3 1v2l-4-1-1 3 3 3v3h-2l-3-4-1 4z"/></svg>
       <span>奔跑</span>
     </button>
@@ -422,7 +431,18 @@
     <p class="level-name">THE LOBBY</p>
   </div>
 
-  <div id="deathFlash"></div>
+  <section id="deathTape" class="screen death-tape hidden" aria-labelledby="deathTitle" lang="en">
+    <canvas id="deathTapeFrame" class="death-tape__frame" aria-hidden="true"></canvas>
+    <div class="death-tape__signal" aria-hidden="true"></div>
+    <div class="death-tape__marks"><span>▶ PLAY</span><span>SP <span id="deathCounter">00:00:00</span></span></div>
+    <div class="death-tape__summary">
+      <h2 id="deathTitle">You're dead</h2>
+      <div class="death-tape__actions">
+        <button type="button" data-action="tape-retry">Retry</button>
+        <button type="button" data-action="tape-menu">Main menu</button>
+      </div>
+    </div>
+  </section>
   <pre id="err" aria-live="polite"></pre>
 
   <script>
