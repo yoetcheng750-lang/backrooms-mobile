@@ -75,13 +75,16 @@ void main() {
   vec2 uv = vUv + vec2((jump * .0024 + sin(uAnalog.x * 2.8) * .00035) * uAnalog.y, 0.0);
   uv.x += sin(uv.y * 63.0 + uAnalog.x * 3.0) * uHeat * .003;
   vec3 color = fxaa(uv);
-  float fringing = 1.5 * uAnalog.y * px.x;
-  color.r = mix(color.r, texture2D(tDiffuse, uv + vec2(fringing, 0.0)).r, .32 * uAnalog.y);
-  color.b = mix(color.b, texture2D(tDiffuse, uv - vec2(fringing, 0.0)).b, .32 * uAnalog.y);
+  vec2 radial = (vUv - 0.5) * vec2(1.15, 1.0);
+  float edgeLens = smoothstep(0.18, 0.72, length(radial));
+  float fringing = 1.5 * uAnalog.y * px.x * (1.0 + edgeLens * 2.4);
+  color.r = mix(color.r, texture2D(tDiffuse, uv + vec2(fringing, 0.0)).r, (.20 + edgeLens * .20) * uAnalog.y);
+  color.b = mix(color.b, texture2D(tDiffuse, uv - vec2(fringing, 0.0)).b, (.20 + edgeLens * .20) * uAnalog.y);
   if (uAnalog.z > .025) {
-    vec3 offA = texture2D(tDiffuse, uv + px * vec2(6.0, 1.0) * uAnalog.z).rgb;
-    vec3 offB = texture2D(tDiffuse, uv - px * vec2(6.0, 1.0) * uAnalog.z).rgb;
-    color = mix(color, (offA + offB) * .5, uAnalog.z * .53);
+    vec2 blurAxis = normalize(radial + vec2(0.0001)) * px * (4.0 + edgeLens * 3.0) * uAnalog.z;
+    vec3 offA = texture2D(tDiffuse, uv + blurAxis).rgb;
+    vec3 offB = texture2D(tDiffuse, uv - blurAxis).rgb;
+    color = mix(color, (offA + offB) * .5, uAnalog.z * (.38 + edgeLens * .16));
   }
   vec3 average = (texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb +
                   texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb +

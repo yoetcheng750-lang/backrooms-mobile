@@ -141,6 +141,7 @@ let pauseGameAudio: ((paused: boolean) => void) | null = null;
 let menuScene: MenuScene | null = null;
 let menuRaf = 0;
 let music: MusicPlayer | null = null;
+let levelMusic: MusicPlayer | null = null;
 
 let sfx: Sfx | null = null;
 let ambient: Ambient | null = null;
@@ -301,6 +302,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   stopMenuScene();
   music?.setActive(false);
   music?.halt();
+  levelMusic?.halt();
   errorBox.classList.remove('show');
   errorBox.textContent = '';
 
@@ -1012,9 +1014,21 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   updateGameVolume = audio.setVolume;
   pauseGameAudio = (paused) => {
     audio.setPaused(paused);
+    if (map.id === 'level-0') {
+      if (paused || currentScreen !== 'none') levelMusic?.pause();
+      else levelMusic?.play();
+    }
     if (paused || currentScreen !== 'none') amb.stopWind();
     else amb.startWind(map.style);
   };
+  if (map.id === 'level-0') {
+    if (!levelMusic) levelMusic = createMusic('music/level0-loop.ogg', settings.musicVolume, 0, true);
+    levelMusic.setActive(true);
+    levelMusic.setVolume(settings.musicVolume);
+    levelMusic.play();
+  } else {
+    levelMusic?.halt();
+  }
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
   });
@@ -1193,6 +1207,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     input.dispose();
     // 3) 停掉 AudioContext 与采样（风声、脚步、低吼）
     audio.dispose();
+    levelMusic?.halt();
     ambient?.stopWind();
     ambient?.setDucked(false);
     // 4) 释放渲染资源，画布交回菜单场景
@@ -2642,6 +2657,7 @@ function bindSettings(): void {
   musicInput?.addEventListener('input', () => {
     settings.musicVolume = (Number(musicInput.value) || 0) / 100;
     music?.setVolume(settings.musicVolume);
+    levelMusic?.setVolume(settings.musicVolume);
     syncSettingsUi();
     markSettingsChanged();
   });
@@ -2696,6 +2712,7 @@ function bindSettings(): void {
     sfx?.setVolume(settings.volume);
     ambient?.setVolume(settings.volume);
     music?.setVolume(settings.musicVolume);
+    levelMusic?.setVolume(settings.musicVolume);
     syncSettingsUi();
     applyDebugUi();
     persistSettings();

@@ -19,16 +19,24 @@ export interface MusicPlayer {
 /** 跳过前奏空白，直接从 3.5 秒开始（菜单音乐用；BGM 传 0） */
 const MENU_START_AT = 3.5;
 
-export function createMusic(url: string, initialVolume = 0.38, startAt = MENU_START_AT): MusicPlayer {
+export function createMusic(
+  url: string,
+  initialVolume = 0.38,
+  startAt = MENU_START_AT,
+  seamlessLoop = false,
+): MusicPlayer {
   const START_AT = Math.max(0, startAt);
   const audio = new Audio(url);
-  audio.loop = false; // 自己控制循环点，才能每次回到 START_AT
+  // Menu music keeps its intentional intro offset; level BGM uses native looping
+  // on a pre-crossfaded asset so there is no timer-driven 15-second restart.
+  audio.loop = seamlessLoop;
   audio.preload = 'auto';
   audio.volume = 0;
   audio.crossOrigin = 'anonymous';
 
   let target = initialVolume;
   let fadeTimer = 0;
+  let pauseTimer = 0;
   let armed = false;
   let active = true;
 
@@ -40,11 +48,13 @@ export function createMusic(url: string, initialVolume = 0.38, startAt = MENU_ST
     }
   };
 
-  audio.addEventListener('ended', () => {
-    seekToStart();
-    void audio.play().catch(() => {});
-  });
-  audio.addEventListener('loadedmetadata', seekToStart);
+  if (!seamlessLoop) {
+    audio.addEventListener('ended', () => {
+      seekToStart();
+      void audio.play().catch(() => {});
+    });
+    audio.addEventListener('loadedmetadata', seekToStart);
+  }
 
   function fadeTo(value: number, durationMs = 1200): void {
     if (fadeTimer) window.clearInterval(fadeTimer);
@@ -86,6 +96,8 @@ export function createMusic(url: string, initialVolume = 0.38, startAt = MENU_ST
     },
     play() {
       if (!active) return;
+      if (pauseTimer) window.clearTimeout(pauseTimer);
+      pauseTimer = 0;
       seekToStart();
       audio.play().then(() => fadeTo(target)).catch(() => {
         // 被自动播放策略挡住，等下一次点击
@@ -93,13 +105,17 @@ export function createMusic(url: string, initialVolume = 0.38, startAt = MENU_ST
       });
     },
     pause() {
+      if (pauseTimer) window.clearTimeout(pauseTimer);
       fadeTo(0, 700);
-      window.setTimeout(() => {
+      pauseTimer = window.setTimeout(() => {
+        pauseTimer = 0;
         if (audio.volume <= 0.01) audio.pause();
       }, 760);
     },
     halt() {
       if (fadeTimer) window.clearInterval(fadeTimer);
+      if (pauseTimer) window.clearTimeout(pauseTimer);
+      pauseTimer = 0;
       fadeTimer = 0;
       audio.volume = 0;
       audio.pause();
@@ -119,6 +135,8 @@ export function createMusic(url: string, initialVolume = 0.38, startAt = MENU_ST
     },
     dispose() {
       if (fadeTimer) window.clearInterval(fadeTimer);
+      if (pauseTimer) window.clearTimeout(pauseTimer);
+      pauseTimer = 0;
       audio.pause();
       audio.src = '';
     },
