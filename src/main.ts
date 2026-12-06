@@ -1,6 +1,6 @@
 import { GAME_CONFIG, DIFFICULTIES, type DifficultyId } from './config';
 import { BATTERIES_REQUIRED, CAUSE_LABELS, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
-import { loadSanity, restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
+import { restoreSanity, stepSanity, SANITY_COUNTDOWN } from './logic/sanity';
 import { createSanityOverlay } from './render/sanityOverlay';
 import { createAudio } from './audio/rig';
 import { createInput } from './input/touch';
@@ -282,6 +282,27 @@ function showLoading(stage: string, progress: number): void {
 let currentSaveId: string | null = null;
 const recentDefeats = new Map<string, PreviousEncounter>();
 
+/**
+ * 场景预热：至少 6 秒，进度条按时间推进，到 100% 再放行。
+ * 真正的资源加载在此之前已经完成，这里补的是「让玩家看清加载状态」的时间。
+ */
+const WARMUP_SECONDS = 6;
+
+async function warmUpScene(): Promise<void> {
+  const stepMs = 60;
+  const total = Math.round((WARMUP_SECONDS * 1000) / stepMs);
+  for (let index = 0; index <= total; index += 1) {
+    const progress = index / total;
+    const stage = document.getElementById('loadingStage');
+    const pct = document.getElementById('loadingPct');
+    const bar = document.getElementById('loadingBar');
+    if (stage) stage.textContent = '场景与角色预热中';
+    if (pct) pct.textContent = `${Math.round(progress * 100)}%`;
+    if (bar) bar.style.width = `${Math.round(progress * 100)}%`;
+    await new Promise<void>((resolve) => window.setTimeout(resolve, stepMs));
+  }
+}
+
 async function begin(slot: SaveSlot | null = null, continuingRun = false): Promise<void> {
   // 从菜单进来的才是一次新运行；通关推进下一层要保留已累计的成绩
   if (!continuingRun) resetRunStats();
@@ -407,7 +428,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   const sig = session.signal;
 
   const player = createPlayer(grid);
-  player.stamina = finiteRange(operation?.stamina, 1, 1);
+  // 体力也不继承：每次进关都是满的
+  player.stamina = 1;
+  player.exhausted = false;
   player.chocolate = finiteRange(operation?.chocolate, 0, CHOCOLATE_SECONDS);
   hudSession.player = player;
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
@@ -438,7 +461,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   // HUD 上的理智条已经移除，理智改到背包右侧的大脑面板。
   // 这里保留空引用是为了兼容旧存档里的 UI 引用，取不到就跳过。
   const sanityBar = document.getElementById('sanityBar');
-  let sanity = loadSanity(slot?.snapshot.sanity);
+  // 每次进关卡都从满值开始：体力与理智不继承上一局。
+  // 存档里的 sanity 只用于「理智归零死亡」这种特殊读档场景，正常重进一律满值。
+  let sanity = 1;
   // 背包右侧的大脑面板读这个
   hudSession.getSanity = () => sanity;
   let wasLost = false;
@@ -935,7 +960,6 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     button.addEventListener('click', () => {
       cycleSlot(inventory, button.dataset.hot === 'next' ? 1 : -1);
       refreshHotbar();
-      ensureSfx().play('click');
     }, { capture: true, signal: sig });
   });
 
@@ -1732,12 +1756,19 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         const sanityLostNow = sanityLost;
         const passOne = sanityLostNow ? undefined : entity;
         const passTwo = sanityLostNow ? undefined : secondEntity;
+        // 用 nightmare 自身记录的 active 状态（本帧的 advance 还没跑）
+        const nightmareOnStage = !!nightmare?.active;
         for (const active of [passOne, passTwo]) {
           if (!active) continue;
-          if (escape !== undefined && active.spawnProtection <= 0 && !hiding) {
+          // 互斥：梦魇正在台上时，实体不会被强制拉进追逐。
+          // 它仍然会巡逻、靠近、调查，但不会冲刺扑上来。
+          if (escape !== undefined && active.spawnProtection <= 0 && !hiding && !nightmareOnStage) {
             active.mode = 'chase';
             active.memory = 3;
             active.lastKnown = { x: player.x, z: player.z };
+          } else if (nightmareOnStage && active.mode === 'chase') {
+            active.mode = 'investigate';
+            active.alert = Math.min(active.alert, 0.5);
           }
           const event = stepEntity(activeGrid, active, player, loudness, dt, entityConfig(active.kind, lit, diff),
             interactionSounds, concealed, concealed ? lastHideExit : undefined, player.flyY ?? 0);
@@ -1823,7 +1854,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         // 梦魇只在「玩家不能操作」的状态下暂停：
         // 之前还加了 chaseMix < 0.1 和 !exitTimer，等于有实体在追、或拉闸之后
         // 整段时间都刷不出来，Level 2 几乎见不到它。
-        const canSpawnNightmare = !sanityLost && !hiding && !godMode && dying === 0;
+        // 互斥规则：实体正在追你的时候不刷梦魇（用上一帧的实体状态判断）
+        const entityChasing = entity?.mode === 'chase' || secondEntity?.mode === 'chase';
+        const canSpawnNightmare = !sanityLost && !hiding && !godMode && dying === 0 && !entityChasing;
         const apparition = nightmare?.advance(delta, { x: player.x, z: player.z, yaw, pitch, eyeY: EYE_HEIGHT },
           canSpawnNightmare, canSpawnNightmare, isNightmareLit);
         const presence = apparition?.presence;
@@ -1900,6 +1933,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   };
   canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
   window.addEventListener('pointerdown', wakeAudio, { signal: sig });
+  // 预热阶段：场景与角色已经在内存里，这里给玩家一个明确的 6 秒加载窗口，
+  // 避免「秒进」的突兀感，也让首帧的烘焙/上传有时间完成。
+  await warmUpScene();
   showScreen('none');
   resize();
   raf = requestAnimationFrame(loop);
@@ -2416,7 +2452,6 @@ function renderSaveList(): void {
   list.querySelectorAll<HTMLButtonElement>('[data-save]').forEach((button) => {
     button.addEventListener('click', () => {
       selectSave(button.dataset.save ?? null);
-      ensureSfx().play('click');
     });
   });
 
@@ -2503,7 +2538,6 @@ function renderLevelCards(containerId: string, selected: string | null, selectab
       pendingLevelId = id;
       container.querySelectorAll('.level-card').forEach((el) => el.classList.remove('active'));
       button.classList.add('active');
-      ensureSfx().play('click');
     });
   });
 }
@@ -2649,14 +2683,12 @@ function bindSaveScreens(): void {
       event.preventDefault();
       event.stopPropagation();
       closeOverlay();
-      ensureSfx().play('click');
     });
   });
 
   // 新建
   document.getElementById('btnNewSave')?.addEventListener('click', () => {
     openSaveForm(null);
-    ensureSfx().play('click');
   });
 
   // 编辑
@@ -2696,7 +2728,6 @@ function bindSaveScreens(): void {
     event.preventDefault();
     event.stopPropagation();
     closeOverlay();
-    ensureSfx().play('click');
   });
 
   document.getElementById('btnSaveFormOk')?.addEventListener('click', () => {
@@ -2760,7 +2791,6 @@ function bindSaveScreens(): void {
     event.stopPropagation();
     confirmAction = null;
     closeOverlay();
-    ensureSfx().play('click');
   });
   document.getElementById('btnConfirmOk')?.addEventListener('click', (event) => {
     event.preventDefault();
@@ -2940,7 +2970,6 @@ function bindSettings(): void {
       el.classList.toggle('active', (el as HTMLElement).dataset.panel === name);
     });
     if (name === 'dev') refreshDebugReadout();
-    ensureSfx().play('click');
   });
 
   // 画质
@@ -3064,7 +3093,6 @@ function bindSettings(): void {
       return;
     }
     if (hint) hint.textContent = '指令码无效。';
-    ensureSfx().play('click');
   }
 
   document.getElementById('btnDevCodeSubmit')?.addEventListener('click', () => {
@@ -3131,7 +3159,6 @@ function bindSettings(): void {
     if (input) input.value = '';
     markSettingsChanged();
     syncGodUi();
-    ensureSfx().play('click');
   });
 
   document.getElementById('btnGodMode')?.addEventListener('click', () => {

@@ -304,6 +304,14 @@ input[type="range"]::-webkit-slider-thumb {
   margin: 0 0 18px; font-size: 13px; line-height: 1.8; letter-spacing: 1px;
   color: rgba(232, 226, 204, .8);
 }
+.loading-credit {
+  margin-top: 14px;
+  font-size: 12px;
+  letter-spacing: .34em;
+  text-align: center;
+  color: rgba(243, 234, 216, .34);
+}
+
 .loading-row { display: flex; align-items: center; gap: 12px; }
 .loading-track {
   flex: 1; height: 3px; background: rgba(216, 178, 74, .16); overflow: hidden;
