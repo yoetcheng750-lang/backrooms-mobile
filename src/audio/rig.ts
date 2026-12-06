@@ -15,7 +15,9 @@ export type AudioCue =
   /** 梦魇刷出：短促的追逐 stinger */
   | 'dream'
   /** 成就解锁：两声上扬的清脆电子音，模仿 Steam 成就提示 */
-  | 'achievement';
+  | 'achievement'
+  /** 心跳：一记闷响的「咚」 */
+  | 'heart';
 
 export interface AudioLampSource {
   readonly x: number;
@@ -494,6 +496,12 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           noiseBurst(ctx, normalMix, 0.095, 2420, 1.7, 0.095);
           thump(ctx, normalMix, now + 0.08, 0.18);
           break;
+        case 'heart': {
+          // 单次心跳：低频闷响 + 极短的气流尾
+          thump(ctx, normalMix, now, 0.34);
+          noiseBurst(ctx, normalMix, 0.14, 120, 1.6, 0.045, 'lowpass');
+          break;
+        }
         case 'achievement': {
           // 两声上行：A5 → E6，各约 0.18 秒，第二声更亮
           for (const [index, freq] of [880, 1318.5].entries()) {

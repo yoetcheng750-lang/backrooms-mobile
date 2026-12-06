@@ -1422,31 +1422,33 @@ input[type="range"]::-webkit-slider-thumb {
 .hud-modes button.active b { display: block; }
 
 /* 交互 */
-/* 藏密：贴近墙洞时出现在交互键左上方，点一下直接进洞 */
+/* 藏密：贴近墙洞时出现在交互键上方，点一下直接进洞。
+   #hud 整体是 pointer-events: none，子元素必须自己开 auto，否则点了会穿透。 */
 .hud-hide {
   position: absolute;
-  right: 24%;
-  bottom: 30%;
+  right: 26%;
+  bottom: 34%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  width: 64px;
-  height: 64px;
+  gap: 2px;
+  width: 48px;
+  height: 48px;
   justify-content: center;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(140, 220, 255, .5);
-  background: rgba(12, 32, 44, .62);
+  border: 1px solid rgba(140, 220, 255, .55);
+  background: rgba(12, 32, 44, .72);
   color: #c8ecff;
-  font-size: 11px;
-  z-index: 7;
+  font-size: 9.5px;
+  z-index: 8;
+  pointer-events: auto;
   animation: hide-pop .18s ease-out;
 }
 
 .hud-hide svg {
-  width: 22px;
-  height: 22px;
+  width: 17px;
+  height: 17px;
   fill: currentColor;
 }
 
@@ -1520,9 +1522,9 @@ input[type="range"]::-webkit-slider-thumb {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 3px;
-  height: 3px;
-  margin: -1.5px 0 0 -1.5px;
+  width: 2.5px;
+  height: 2.5px;
+  margin: -1.25px 0 0 -1.25px;
   border-radius: 50%;
   background: rgba(255, 246, 226, .62);
   transition: background .14s;
@@ -1533,7 +1535,7 @@ input[type="range"]::-webkit-slider-thumb {
   inset: 0;
   border-radius: 50%;
   border: 1px solid rgba(255, 236, 190, 0);
-  transform: scale(.34);
+  transform: scale(.16);
   transition: transform .16s ease, border-color .16s ease;
 }
 
@@ -1542,8 +1544,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .hud-reticle.is-active .hud-reticle__ring {
-  border-color: rgba(255, 226, 150, .72);
-  transform: scale(1);
+  border-color: rgba(255, 226, 150, .6);
+  transform: scale(.62);
 }
 
 /* 底部物品栏 */

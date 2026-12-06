@@ -60,6 +60,8 @@ const unlockedAchievements = loadUnlocked();
 let achievementToastTimer = 0;
 /** 由 begin() 注册：成就音效要用关卡内的 WebAudio 上下文 */
 let achievementCue: (() => void) | undefined;
+/** 由 begin() 注册：心跳声 */
+let heartCue: (() => void) | undefined;
 
 function showAchievement(id: AchievementId): void {
   const def = achievementById(id);
@@ -503,21 +505,62 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
   hudSession.getSanity = () => sanity;
   // 成就音效要用关卡内的 WebAudio 上下文
   achievementCue = () => audio.cue('achievement');
+  heartCue = () => audio.cue('heart');
+
+  // ---- 心率系统 ----
+  // 正常 120，被追时上升；一分钟内被追两次会加速上升。
+  // 到 190 触发「殊死一搏」：10 秒无敌 + 实体需要两次攻击。
+  let heartRate = 120;
+  /** 最近两次被追的时间戳（世界时间） */
+  const chaseStamps: number[] = [];
+  let chaseMemory = false;
+  let adrenalineLeft = 0;
+  /** 被硬扛一下时的红色闪屏强度 0..1 */
+  let hitFlash = 0;
+  let heartPulseTimer = 0;
+
+  function tickHeart(delta: number): void {
+    const chasingNow = entity?.mode === 'chase' || secondEntity?.mode === 'chase';
+    // 记录每一次「开始被追」
+    if (chasingNow && !chaseMemory) {
+      chaseStamps.push(worldAge);
+      while (chaseStamps.length > 2) chaseStamps.shift();
+    }
+    chaseMemory = chasingNow;
+
+    // 一分钟内被追两次 → 加速
+    const recent = chaseStamps.length >= 2 && worldAge - chaseStamps[0]! <= 60;
+    const rise = chasingNow ? (recent ? 26 : 12) : -7;
+    heartRate = Math.max(120, Math.min(200, heartRate + rise * delta));
+
+    // 超过 150 开始有心跳声
+    if (heartRate > 150) {
+      heartPulseTimer -= delta;
+      const interval = 60 / heartRate;
+      if (heartPulseTimer <= 0) {
+        heartPulseTimer = interval;
+        heartCue?.();
+      }
+    } else {
+      heartPulseTimer = 0;
+    }
+
+    // 到 190 触发殊死一搏
+    if (heartRate >= 190 && adrenalineLeft <= 0) {
+      adrenalineLeft = 10;
+      unlock('last-stand');
+      notify('殊死一搏 · 10 秒内不会倒下', 'good');
+    }
+    if (adrenalineLeft > 0) adrenalineLeft = Math.max(0, adrenalineLeft - delta);
+  }
 
   // ---- 成就信号 ----
   let achievementClock = 0;
-  const signals: {
-    travelled: number;
-    openedContainers: number;
-    hidInNiche: boolean;
-    pickedWrench: boolean;
-    chasedByEntity: boolean;
-    restoredPower: boolean;
-    escapedLevel: boolean;
-    banishedNightmare: boolean;
-  } = {
+  const signals = {
     travelled: 0, openedContainers: 0, hidInNiche: false, pickedWrench: false,
     chasedByEntity: false, restoredPower: false, escapedLevel: false, banishedNightmare: false,
+    /** 无敌期间的成就信号：直接读当前剩余时间 */
+    get adrenaline(): boolean { return adrenalineLeft > 0; },
   };
   function tickAchievements(delta: number): void {
     achievementClock += delta;
@@ -525,7 +568,6 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     achievementClock = 0;
     for (const id of evaluateAchievements(signals satisfies AchievementSignals)) unlock(id);
   }
-  let wasLost = false;
   let sanityPercent = -1;
 
   const survivalStatus = document.getElementById('survivalStatus')!;
@@ -1455,7 +1497,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
     if (hideTransition) return;
     // 不看朝向，直接挑最近的可用洞口 —— 按钮出现的前提就是站在洞边
     const nearest = level.hideSpots
-      .filter((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 2.6)
+      .filter((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 1.35)
       .sort((a, b) => Math.hypot(player.x - a.entryX, player.z - a.entryZ) - Math.hypot(player.x - b.entryX, player.z - b.entryZ))[0];
     if (!nearest) {
       notify('附近没有可以进入的洞口', 'warn');
@@ -1850,6 +1892,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         if (hiding && player.chocolate) player.chocolate = Math.max(0, player.chocolate - dt);
         // 成就：累计水平位移
         signals.travelled += Math.hypot(player.x - before.x, player.z - before.z);
+        tickHeart(dt);
         tickAchievements(dt);
 
         // 躲进洞里：体力快速回复，同时启动「脱身」计时
@@ -1896,8 +1939,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         refreshSanity();
         const sanityLost = sanity === 0;
         zeroElapsed = sanityLost ? zeroElapsed + delta : 0;
-        if (sanityLost !== wasLost) amb.setDucked(sanityLost);
-        wasLost = sanityLost;
+
         if (zeroElapsed >= SANITY_COUNTDOWN) beginDeath('sanity');
         const spot = activeHideSpot ?? hideTransition?.spot;
         if (spot) { lastHideExit = { x: spot.entryX, z: spot.entryZ }; lastHideUntil = worldAge + 22; }
@@ -1933,6 +1975,22 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
           // 上帝模式：抓取判定整条跳过。否则站在地面上开上帝模式照样被抓死
           // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
           if (active.mode === 'chase') signals.chasedByEntity = true;
+          if (event.grabbed && !exitTimer && !godMode && adrenalineLeft > 0) {
+            // 殊死一搏：这一下不算死，把实体推开并给一次重击反馈
+            const dx = active.x - player.x;
+            const dz = active.z - player.z;
+            const len = Math.max(0.01, Math.hypot(dx, dz));
+            active.x = player.x + (dx / len) * 6;
+            active.z = player.z + (dz / len) * 6;
+            active.mode = 'investigate';
+            active.alert = 0.2;
+            active.path.length = 0;
+            active.pathIndex = 0;
+            adrenalineLeft = Math.max(0, adrenalineLeft - 5);
+            hitFlash = 1;
+            notify('硬扛了一下 · 再来一次就撑不住了', 'warn');
+            continue;
+          }
           if (event.grabbed && !exitTimer && !godMode) {
             const start = (active === secondEntity ? secondEncounter : encounter)?.spawn;
             if (start) recentDefeats.set(encounterKey, { spawnedAt: start, caughtAt: { x: player.x, z: player.z } });
@@ -1980,8 +2038,9 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
 
         // 藏密按钮：附近有可进的洞口就显示，进洞后隐藏
         if (hideBtn) {
+          // 贴近洞口约 1 米才出现（原来 2.4 米，走远一点也亮着，容易误以为是常驻按钮）
           const usableSpot = !activeHideSpot && !hideTransition && !godMode &&
-            level.hideSpots.some((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 2.4);
+            level.hideSpots.some((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 1.15);
           hideBtn.classList.toggle('hidden', !usableSpot);
         }
         interactTick += 1;
@@ -2036,12 +2095,18 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         world.setNightmare(presence);
         if (apparition?.banished) signals.banishedNightmare = true;
         if (apparition?.killed) beginDeath('nightmare');
+        hitFlash = Math.max(0, hitFlash - dt * 1.6);
+        // 殊死一搏期间画面边缘泛红；被硬扛那一下更强
+        world.setHeat?.(Math.max(adrenalineLeft > 0 ? 0.32 : 0, hitFlash));
         canvas.style.filter = zeroElapsed > 0 ? `brightness(${Math.max(.17, 1 - zeroElapsed / SANITY_COUNTDOWN * .83)})` : '';
         world.setSubject(undefined);
         world.setMotionBlur(settings.motionBlur);
         world.setSecondary(visibleEntity === passOne ? passTwo : passOne);
         world.render(player, yaw, pitch, visibleEntity, dt, 0, hideBlend);
         sanityOverlay.render(sanity, dt, zeroElapsed / SANITY_COUNTDOWN);
+        // 被追逐时把环境蜂鸣压到 50%，避免和嘶吼、心跳抢注意力
+        const beingChased = entity?.mode === 'chase' || secondEntity?.mode === 'chase';
+        amb.setDucked(beingChased || sanityLost);
         audio.update(dt, {
           speed: speed,
           stress,

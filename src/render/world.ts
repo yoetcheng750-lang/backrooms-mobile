@@ -90,6 +90,8 @@ export interface WorldRender {
   setPropCells(id: string, cells: number): void;
   setCircuits(circuits: ReadonlyMap<string, number>): void;
   setEmergency(value: boolean, heat: number): void;
+  /** 额外的热感（殊死一搏的红屏），会和蒸汽热感叠加 */
+  setHeat(value: number): void;
   setSecondary(entity?: EntityView): void;
   setSubject(cause?: DeathCause): void;
   setMotionBlur(value: number): void;
@@ -622,6 +624,8 @@ export function createWorld(init: WorldInit): WorldRender {
   let motionBlur = 0.35;
   let emergency = false;
   let heat = 0;
+  /** 外部叠加的热感（殊死一搏 / 硬扛那一下） */
+  let forcedHeat = 0;
   let previousYaw: number | undefined;
   const houndModel = style === 'lobby' ? undefined : createHound(ready => {
     canvas.dataset.houndModel = ready ? 'glb' : 'fallback';
@@ -888,7 +892,7 @@ export function createWorld(init: WorldInit): WorldRender {
 
       const rotation = previousYaw === undefined ? 0 : Math.abs(Math.sin(yaw - previousYaw)) / Math.max(dt, .02);
       previousYaw = yaw;
-      post.setHeat(heat);
+      post.setHeat(Math.max(heat, forcedHeat));
       post.setAnalog(elapsed, style === 'lobby' ? GAME_CONFIG.post.analogLobby : GAME_CONFIG.post.analogOther,
         reducedMotion.matches ? 0 : motionBlur * Math.min(1, state.actualSpeed / 9 + rotation * .19 + (dying > 0 ? .8 : 0)),
         dying > 0 && !entity ? Math.min(.83, dying * .5) : 0);
@@ -905,6 +909,7 @@ export function createWorld(init: WorldInit): WorldRender {
     setPropCells(id, value) { propViews.get(id)?.setCells(value); },
     setCircuits(next) { circuits = next; },
     setEmergency(value, effect) { emergency = value; heat = effect; },
+    setHeat(value) { forcedHeat = Math.max(0, Math.min(1, value)); },
     setSecondary(entity) { extra = entity; },
     setSubject(cause) { subject = cause; },
     setMotionBlur(value) { motionBlur = value; },
