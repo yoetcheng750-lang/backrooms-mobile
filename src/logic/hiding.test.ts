@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generate } from './maze';
 import { createLevel0, reachableCells, validateLevel } from './level';
-import { canEnterHideSpot, generateHideSpots, hideViewYaw, interpolateHidePosition } from './hiding';
+import { canEnterHideSpot, generateHideSpots, hideViewYaw, hideTransitionPose, interpolateHidePosition } from './hiding';
 import { placeLevel } from './level';
 
 describe('墙体凹室候选', () => {
@@ -88,4 +88,11 @@ describe('墙体凹室候选', () => {
     expect(interpolateHidePosition(spot, 0, false)).toEqual({ x: spot.insideX, z: spot.insideZ });
     expect(interpolateHidePosition(spot, 1, false)).toEqual({ x: spot.entryX, z: spot.entryZ });
   });
+});
+
+it('先贴齐洞口并蹲低，从洞内完全退出后再起身', () => {
+  const spot = { id: 'pose', wall: { gx: 2, gy: 2, dx: 1, dz: 0 }, entryX: 8.38, entryZ: 7.5,
+    insideX: 9.82, insideZ: 7.5, yaw: 0 };
+  expect(hideTransitionPose(spot, 0.4, true, { x: 8, z: 8.4 })).toEqual({ x: 8.38, z: 7.5, blend: 1 });
+  expect(hideTransitionPose(spot, 0.72, false, { x: 9.82, z: 7.5 })).toEqual({ x: 8.38, z: 7.5, blend: 1 });
 });

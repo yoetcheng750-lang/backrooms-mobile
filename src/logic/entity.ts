@@ -1,5 +1,5 @@
 import { HEARING_THRESHOLD, hears, type SoundEvent } from './hearing';
-import { CELL_SIZE_METERS, findPath, isWalkable, type GridPoint, type MazeGrid } from './maze';
+import { CELL_SIZE_METERS, findPath, isWalkable, neighbors, type GridPoint, type MazeGrid } from './maze';
 
 export type EntityMode = 'dormant' | 'patrol' | 'investigate' | 'chase' | 'grab';
 
@@ -133,15 +133,22 @@ export function hasLineOfSight(grid: MazeGrid, a: GridPoint, b: GridPoint): bool
 }
 
 function pickPatrolTarget(grid: MazeGrid, from: GridPoint, random: () => number): GridPoint | null {
-  for (let attempt = 0; attempt < 24; attempt += 1) {
-    const gx = Math.floor(random() * grid.w);
-    const gy = Math.floor(random() * grid.h);
-    if (!isWalkable(grid, gx, gy)) continue;
-    const dist = Math.abs(gx - from.x) + Math.abs(gy - from.y);
-    if (dist < 6 || dist > 26) continue;
-    return { x: gx, y: gy };
+  const queue = [{ ...from, distance: 0 }];
+  const visited = new Set([from.y * grid.w + from.x]);
+  const choices: GridPoint[] = [];
+  for (let i = 0; i < queue.length; i += 1) {
+    const { x, y, distance } = queue[i]!;
+    if (distance >= 3) choices.push({ x, y });
+    if (distance >= 9) continue;
+    for (const next of neighbors(grid, x, y)) {
+      const key = next.y * grid.w + next.x;
+      if (visited.has(key)) continue;
+      visited.add(key);
+      queue.push({ ...next, distance: distance + 1 });
+    }
   }
-  return null;
+  const pool = choices.length ? choices : queue.slice(1);
+  return pool[Math.floor(random() * pool.length)] ?? null;
 }
 
 function followPath(state: EntityState, speed: number, dt: number): void {
@@ -233,6 +240,7 @@ export function stepEntity(
   config: EntityConfig = DEFAULT_ENTITY,
   /** 可选：额外的声音事件（开关、门、总闸等），会一并参与听觉判定 */
   extraSounds: readonly SoundEvent[] = [],
+  concealed = false,
 ): StepInfo {
   const distance = Math.hypot(player.x - state.x, player.z - state.z);
   const selfCell = entityCell(state);
@@ -241,7 +249,7 @@ export function stepEntity(
     y: Math.floor(player.z / CELL_SIZE_METERS),
   };
 
-  const sees = distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell) &&
+  const sees = !concealed && distance <= config.sightRadius && hasLineOfSight(grid, selfCell, playerCell) &&
     worldLineClear(grid, state.x, state.z, player.x, player.z);
   const previousMode = state.mode;
   const spawnProtected = state.spawnProtection > 0;
@@ -250,8 +258,10 @@ export function stepEntity(
   // 听觉：脚步声 + 额外声源，都要经过墙体衰减
   let heardStrength = 0;
   let heardAt: { x: number; z: number } | null = null;
+  const onFloor = (point: { x: number; z: number }): boolean =>
+    isWalkable(grid, Math.floor(point.x / CELL_SIZE_METERS), Math.floor(point.z / CELL_SIZE_METERS));
 
-  if (!spawnProtected && playerLoudness > 0.01) {
+  if (!spawnProtected && !concealed && playerLoudness > 0.01) {
     const result = hears(
       grid,
       { x: player.x, z: player.z, kind: 'step', intensity: playerLoudness },
@@ -261,7 +271,7 @@ export function stepEntity(
     );
     if (result.strength > HEARING_THRESHOLD && result.distance <= config.hearingRadius) {
       heardStrength = result.strength;
-      heardAt = result.perceived;
+      heardAt = onFloor(result.perceived) ? result.perceived : player;
     }
   }
 
@@ -269,7 +279,7 @@ export function stepEntity(
     const result = hears(grid, sound, state.x, state.z, Math.round(dt * 1000) + 7);
     if (result.strength > heardStrength && result.distance <= config.hearingRadius) {
       heardStrength = result.strength;
-      heardAt = result.perceived;
+      heardAt = onFloor(result.perceived) ? result.perceived : sound;
     }
   }
 
@@ -287,7 +297,7 @@ export function stepEntity(
   } else if (hearsSomething && heardAt) {
     // 声音只引来查看，不建立长期记忆；定位是模糊的
     state.alert = Math.min(1, state.alert + dt * 1.6 * heardStrength);
-    state.lastKnown = heardAt;
+    if (state.memory <= 0 && onFloor(heardAt)) state.lastKnown = heardAt;
   } else if (state.memory <= 0) {
     state.alert = Math.max(0, state.alert - dt * config.alertDecay);
   }
@@ -327,12 +337,15 @@ export function stepEntity(
 
   // ---- 路径规划 ----
   state.repel -= dt;
-  const needPath = state.mode !== previousMode || (state.repel <= 0 && (state.mode === 'chase' || state.path.length === 0));
+  const known = state.lastKnown;
+  const last = state.path.at(-1);
+  const targetChanged = known && (!last || last.x !== Math.floor(known.x / CELL_SIZE_METERS) ||
+    last.y !== Math.floor(known.z / CELL_SIZE_METERS));
+  const needPath = state.mode !== previousMode || (state.repel <= 0 &&
+    (state.path.length === 0 || (state.mode !== 'patrol' && targetChanged)));
 
   if (needPath) {
-    state.repel = state.mode === 'chase' ? config.repathInterval : 1.6;
-
-    const known = state.lastKnown;
+    state.repel = state.mode === 'patrol' ? 1.6 : config.repathInterval;
     let goal: GridPoint | null = null;
     if (state.mode === 'patrol') {
       state.seed = (Math.imul(state.seed, 1664525) + 1013904223) >>> 0;

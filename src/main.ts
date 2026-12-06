@@ -29,7 +29,7 @@ import {
 } from './logic/save';
 import { createWorld, type WorldRender } from './render/world';
 import { QUALITY_PRESETS, type ImageSharpness, type QualityLevel, type ShadowQuality } from './render/quality';
-import { canEnterHideSpot, hideViewYaw, type HideSpot } from './logic/hiding';
+import { canEnterHideSpot, hideTransitionPose, hideViewYaw, NICHE_EYE_HEIGHT, type HideSpot } from './logic/hiding';
 import { GRAB_DURATION } from './render/grab';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
@@ -754,7 +754,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       snapshot: {
         seed,
         levelId: map.id,
-        player: { x: player.x, z: player.z, yaw, pitch },
+        player: hidingCheckpoint(),
         inventory: { slots: inventory.slots.map((s) => (s ? { ...s } : null)), selected: inventory.selected },
         torch: { ...torch },
         quest: {
@@ -870,6 +870,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     updateCrouchButton();
   }
 
+  function hidingCheckpoint() {
+    const spot = activeHideSpot ?? hideTransition?.spot;
+    return spot ? { x: spot.entryX, z: spot.entryZ, yaw: hideViewYaw(spot), pitch: 0 }
+      : { x: player.x, z: player.z, yaw, pitch };
+  }
+
   function advanceHideTransition(dt: number): void {
     for (const [id, remaining] of hideCooldowns) {
       const next = Math.max(0, remaining - dt);
@@ -881,12 +887,11 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     transition.elapsed = Math.min(0.5, transition.elapsed + dt);
     const progress = transition.elapsed / 0.5;
     const eased = progress * progress * (3 - 2 * progress);
-    const toX = transition.entering ? transition.spot.insideX : transition.spot.entryX;
-    const toZ = transition.entering ? transition.spot.insideZ : transition.spot.entryZ;
-    player.x = transition.fromX + (toX - transition.fromX) * eased;
-    player.z = transition.fromZ + (toZ - transition.fromZ) * eased;
+    const pose = hideTransitionPose(transition.spot, progress, transition.entering, { x: transition.fromX, z: transition.fromZ });
+    player.x = pose.x;
+    player.z = pose.z;
     player.vx = player.vz = player.actualSpeed = 0;
-    hideBlend = transition.entering ? eased : 1 - eased;
+    hideBlend = pose.blend;
     // 凹室内部的相机位于墙体内侧，必须始终朝洞口看；否则会直视背板而全黑。
     const viewYaw = hideViewYaw(transition.spot);
     const delta = Math.atan2(Math.sin(viewYaw - transition.fromYaw), Math.cos(viewYaw - transition.fromYaw));
@@ -1080,10 +1085,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           ? (result.speed < 0.2 ? 0 : 0.12)
           : (result.speed < 0.3 ? 0 : Math.min(1, result.speed / DEFAULT_PLAYER_CONFIG.runSpeed));
         if (!entity) {
-          entity = encounter.advance(dt, player);
+          const spot = activeHideSpot ?? hideTransition?.spot;
+          entity = encounter.advance(frameTime, spot ? { x: spot.entryX, z: spot.entryZ } : player);
           if (entity) canvas.dataset.encounter = 'active';
         }
-        const info = entity ? stepEntity(activeGrid, entity, player, loudness, dt, undefined, interactionSounds) : undefined;
+        const concealed = hiding && !isWalkable(activeGrid, Math.floor(player.x / CELL_SIZE_METERS), Math.floor(player.z / CELL_SIZE_METERS));
+        const info = entity ? stepEntity(activeGrid, entity, player, loudness, dt, undefined, interactionSounds, concealed) : undefined;
         interactionSounds.length = 0;
         const dist = entity ? Math.hypot(entity.x - player.x, entity.z - player.z) : Infinity;
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
@@ -1141,7 +1148,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           movement: player.mode,
           exhausted: player.exhausted,
           hidden: hiding,
-          listener: { x: player.x, y: 1.62 - hideBlend * 1.02, z: player.z, yaw, pitch },
+          listener: { x: player.x, y: 1.62 + hideBlend * (NICHE_EYE_HEIGHT - 1.62), z: player.z, yaw, pitch },
           lights: world.getAudioLights(player.x, player.z),
           threat: entity ? {
             distance: dist,

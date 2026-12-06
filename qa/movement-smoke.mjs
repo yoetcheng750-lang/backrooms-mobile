@@ -80,7 +80,7 @@ try {
       return stop.apply(this, args);
     };
   }, { saveKey, slot });
-  await page.goto(base);
+  await page.goto(base + "?w=44&h=58");
   await startSave();
 
   for (const [width, height] of [[915, 412], [640, 280]]) {

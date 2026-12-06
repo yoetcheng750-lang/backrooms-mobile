@@ -277,7 +277,7 @@ try {
   await page.locator('#settingsNav [data-tab="video"]').tap();
   await page.locator('#shadowGroup [data-shadow="high"]').tap();
   await page.locator('#btnCloseSettings2').tap();
-  assert.equal(await page.locator('#view').getAttribute('data-shadow-map'), '1024');
+  assert.equal(await page.locator('#view').getAttribute('data-shadow-map'), '1536');
   assert.deepEqual(await canvasSize(), [960, 540]);
   console.log('✓ 低画质可独立启用高阴影，画面分辨率保持 540P');
   for (const [quality, expected] of [['medium', [1280, 720]], ['high', [1920, 1080]], ['low', [960, 540]]]) {

@@ -321,6 +321,8 @@ export function validateLevel(
 
   for (const [index, spot] of (level.hideSpots ?? []).entries()) {
     const wall = spot.wall;
+    if (level.props.some(({ wall: other }) => other?.gx === wall.gx && other.gy === wall.gy &&
+        other.dx === wall.dx && other.dz === wall.dz)) problems.push(`躲藏点 ${spot.id} 占用了任务物件墙面`);
     if (!reach.has(`${wall.gx},${wall.gy}`)) problems.push(`躲藏点 ${spot.id} 不在可达区域`);
     if (isWalkable(grid, wall.gx + wall.dx, wall.gy + wall.dz)) problems.push(`躲藏点 ${spot.id} 面向通道而不是墙面`);
     if (Math.abs(wall.dx) + Math.abs(wall.dz) !== 1) problems.push(`躲藏点 ${spot.id} 的墙面方向无效`);

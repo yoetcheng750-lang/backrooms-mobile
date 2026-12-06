@@ -7,16 +7,16 @@ const OPENING_WIDTH = 1.4;
 const OPENING_HEIGHT = 2.23;
 
 /** In local wall space, preserve wallpaper UVs around the opening. */
-export function createDoorway(wallHeight: number): BufferGeometry {
+export function createDoorway(wallHeight: number, width = OPENING_WIDTH, height = OPENING_HEIGHT): BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
   const half = CELL_SIZE_METERS / 2;
-  const opening = OPENING_WIDTH / 2;
+  const opening = width / 2;
   const sections = [
     [-half, -opening, 0, wallHeight],
     [opening, half, 0, wallHeight],
-    [-opening, opening, OPENING_HEIGHT, wallHeight],
+    [-opening, opening, height, wallHeight],
   ] as const;
   for (const [left, right, bottom, top] of sections) {
     for (const [x, y] of [[left, bottom], [right, bottom], [right, top], [left, bottom], [right, top], [left, top]] as const) {

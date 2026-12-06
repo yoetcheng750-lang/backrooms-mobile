@@ -4,7 +4,7 @@ import { CELL_SIZE_METERS, type GridPoint, type MazeGrid } from './maze';
 
 export const SPAWN_GRACE_SECONDS = 60;
 export const SPAWN_RADIUS_METERS = 20;
-const SPAWN_TOLERANCE_METERS = 3;
+const SPAWN_TOLERANCE_METERS = 2;
 const RETRY_CLEARANCE_METERS = 8;
 
 export interface WorldPosition {
@@ -21,29 +21,30 @@ function distance(a: WorldPosition, b: WorldPosition): number {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
 
-/** 只允许可达、视线外且直线与路径距离都足够远的刷新格。 */
+/** Prioritize a nearby, reachable spot with cover. Open rooms still admit a distant spawn. */
 export function chooseEncounterStart(grid: MazeGrid, player: WorldPosition, previous?: PreviousEncounter,
   random: () => number = Math.random): GridPoint | undefined {
   const origin = { x: Math.floor(player.x / CELL_SIZE_METERS), y: Math.floor(player.z / CELL_SIZE_METERS) };
   const reachable = reachableCells(grid, origin.x, origin.y);
-  const candidates: Array<{ cell: GridPoint; error: number }> = [];
+  const candidates: Array<{ cell: GridPoint; error: number; steps: number }> = [];
   let nearest = Infinity;
-  for (const key of reachable.keys()) {
+  for (const [key, steps] of reachable) {
     const [x, y] = key.split(',').map(Number) as [number, number];
     const point = { x: (x + 0.5) * CELL_SIZE_METERS, z: (y + 0.5) * CELL_SIZE_METERS };
     const meters = distance(player, point);
-    const pathMeters = (reachable.get(key) ?? 0) * CELL_SIZE_METERS;
-    if (meters < 22 || meters > 30 || pathMeters < 22) continue;
-    if (hasLineOfSight(grid, origin, { x, y })) continue;
+    if (meters < 17 || meters > 27) continue;
     if (previous && (distance(previous.spawnedAt, point) < RETRY_CLEARANCE_METERS ||
         distance(previous.caughtAt, point) < RETRY_CLEARANCE_METERS)) continue;
     const error = Math.abs(meters - SPAWN_RADIUS_METERS);
     if (error < nearest) nearest = error;
-    candidates.push({ cell: { x, y }, error });
+    candidates.push({ cell: { x, y }, error, steps });
   }
   const ring = candidates.filter(({ error }) => error <= Math.max(SPAWN_TOLERANCE_METERS, nearest + 0.25));
-  // 不再回退到可见候选：没有满足条件的位置就返回 undefined，由 encounter 延后重试。
-  return ring[Math.floor(random() * ring.length)]?.cell;
+  const local = ring.filter(({ steps }) => steps <= 18);
+  const eligible = local.length ? local : ring;
+  const covered = eligible.filter(({ cell }) => !hasLineOfSight(grid, origin, cell));
+  const pool = covered.length ? covered : eligible;
+  return pool[Math.floor(random() * pool.length)]?.cell;
 }
 
 export function createEncounter(grid: MazeGrid, seed: number, previous?: PreviousEncounter, random = Math.random) {

@@ -24,7 +24,7 @@ import { CELL_SIZE_METERS, type MazeGrid, type MazeStyle } from '../logic/maze';
 import { bobOffset, type PlayerState } from '../logic/player';
 import type { BakedLibrary } from './bakeTextures';
 import type { PropDef } from '../logic/level';
-import type { HideSpot } from '../logic/hiding';
+import { NICHE_DEPTH, NICHE_EYE_HEIGHT, NICHE_HEIGHT, NICHE_WIDTH, type HideSpot } from '../logic/hiding';
 import type { AudioLampSource } from '../audio/rig';
 import { createTendril } from './tendril';
 import { createDoorway, createDoorwayBacking, DOOR_FRAME_WIDTH } from './doorway';
@@ -39,7 +39,6 @@ import { grabPose } from './grab';
 
 const WALL_HEIGHT = 3.0;
 const EYE_HEIGHT = 1.62;
-const HIDE_EYE_HEIGHT = 0.82;
 const HIDE_PITCH_LIMIT = 0.36;
 const STRESS_DISTANCE = 22;
 const TORCH_INTENSITY = 48;
@@ -210,6 +209,7 @@ export function createWorld(init: WorldInit): WorldRender {
   const hideSpots = init.hideSpots ?? [];
   const hideSpotByKey = new Map(hideSpots.map((spot) => [`${spot.wall.gx},${spot.wall.gy},${spot.wall.dx},${spot.wall.dz}`, spot]));
   const hideNiches: Group[] = [];
+  const nicheWallGeo = createDoorway(WALL_HEIGHT, NICHE_WIDTH, NICHE_HEIGHT);
   const nicheGeometry = new BoxGeometry(1, 1, 1);
   const nicheFrameMat = new MeshStandardMaterial({ color: 0x8a8062, roughness: 0.94, metalness: 0.02, side: DoubleSide });
   const nicheLiningMat = new MeshStandardMaterial({ color: 0x454235, roughness: 1, metalness: 0, side: DoubleSide });
@@ -263,6 +263,7 @@ export function createWorld(init: WorldInit): WorldRender {
   const ceilings = new InstancedMesh(tile, ceilMat, floorCount);
   const wallTile = new PlaneGeometry(CELL_SIZE_METERS, WALL_HEIGHT);
   const walls = new InstancedMesh(wallTile, wallMat, wallCount - Number(!!opening) - hideSpots.length);
+  const nicheSurrounds = new InstancedMesh(nicheWallGeo, wallMat, hideSpots.length);
   wallMat.shadowSide = DoubleSide;
   const trimGeo = new BoxGeometry(CELL_SIZE_METERS, 0.11, 0.036);
   const trimMat = new MeshStandardMaterial({ color: theme.shade, roughness: 0.82 });
@@ -277,6 +278,7 @@ export function createWorld(init: WorldInit): WorldRender {
   let fi = 0;
   let wi = 0;
   let ti = 0;
+  let ni = 0;
 
   for (let gy = 0; gy < grid.h; gy += 1) {
     for (let gx = 0; gx < grid.w; gx += 1) {
@@ -333,23 +335,25 @@ export function createWorld(init: WorldInit): WorldRender {
             part.scale.set(sx, sy, sz);
             part.castShadow = true;
             part.receiveShadow = true;
-            // 凹室结构始终保留，不因相机进入洞内而被视锥裁剪误删。
-            part.frustumCulled = false;
             niche.add(part);
           };
-          // 门洞边框在墙面，内衬和背板向墙体内部延伸，形成真正可进入的凹室。
-          addPart(-0.69, 0.98, 0.035, 0.16, 1.96, 0.18, nicheFrameMat);
-          addPart(0.69, 0.98, 0.035, 0.16, 1.96, 0.18, nicheFrameMat);
-          addPart(0, 1.91, 0.035, 1.38, 0.16, 0.18, nicheFrameMat);
-          addPart(0, 0.075, 0.035, 1.38, 0.15, 0.2, nicheFrameMat);
-          addPart(-0.57, 0.56, -0.62, 0.1, 0.98, 1.28, nicheLiningMat);
-          addPart(0.57, 0.56, -0.62, 0.1, 0.98, 1.28, nicheLiningMat);
-          addPart(0, 1.045, -0.62, 1.18, 0.1, 1.28, nicheLiningMat);
-          addPart(0, 0.055, -0.62, 1.18, 0.1, 1.28, nicheLiningMat);
-          addPart(0, 0.56, -1.245, 1.18, 0.98, 0.1, nicheBackMat);
+          const halfWidth = NICHE_WIDTH / 2;
+          const length = NICHE_DEPTH + 0.1;
+          for (const side of [-1, 1]) {
+            addPart(side * (halfWidth + 0.05), NICHE_HEIGHT / 2, -NICHE_DEPTH / 2,
+              0.1, NICHE_HEIGHT + 0.12, length, nicheLiningMat);
+            addPart(side * (halfWidth + 0.055), NICHE_HEIGHT / 2, 0.026,
+              0.11, NICHE_HEIGHT + 0.12, 0.12, nicheFrameMat);
+          }
+          addPart(0, NICHE_HEIGHT + 0.05, 0.026, NICHE_WIDTH, 0.10, 0.12, nicheFrameMat);
+          addPart(0, NICHE_HEIGHT + 0.05, -NICHE_DEPTH / 2, NICHE_WIDTH + 0.2, 0.10, length, nicheLiningMat);
+          addPart(0, -0.038, -NICHE_DEPTH / 2, NICHE_WIDTH + 0.2, 0.10, length, nicheLiningMat);
+          addPart(0, NICHE_HEIGHT / 2, -NICHE_DEPTH - 0.02, NICHE_WIDTH + 0.2, NICHE_HEIGHT + 0.20, 0.12, nicheBackMat);
           niche.position.set(cx + edge.dx * CELL_SIZE_METERS / 2, 0, cz + edge.dz * CELL_SIZE_METERS / 2);
-          niche.visible = true; // 洞口是关卡固定几何，不跟随玩家蹲下状态隐藏。
           niche.rotation.y = edge.rotY;
+          niche.updateMatrix();
+          nicheSurrounds.setMatrixAt(ni, niche.matrix);
+          nicheSurrounds.setColorAt(ni++, wallTint);
           scene.add(niche);
           hideNiches.push(niche);
           continue;
@@ -377,7 +381,7 @@ export function createWorld(init: WorldInit): WorldRender {
   ceilings.instanceMatrix.needsUpdate = true;
   walls.instanceMatrix.needsUpdate = true;
 
-  scene.add(floors, ceilings, walls, trims);
+  scene.add(floors, ceilings, walls, trims, nicheSurrounds);
 
   const pipes = style === 'service' ? createServicePipes(grid) : undefined;
   if (pipes) scene.add(pipes);
@@ -564,6 +568,7 @@ export function createWorld(init: WorldInit): WorldRender {
     canvas.dataset.shadowMap = String(shadows.map);
     floors.receiveShadow = walls.receiveShadow = ceilings.receiveShadow = trims.receiveShadow = renderer.shadowMap.enabled;
     walls.castShadow = renderer.shadowMap.enabled;
+    nicheSurrounds.castShadow = nicheSurrounds.receiveShadow = renderer.shadowMap.enabled;
     if (doorway) doorway.castShadow = doorway.receiveShadow = renderer.shadowMap.enabled;
   }
 
@@ -646,7 +651,7 @@ export function createWorld(init: WorldInit): WorldRender {
         camera.updateProjectionMatrix();
       } else {
         const hidden = Math.max(0, Math.min(1, hideBlend));
-        const eyeHeight = EYE_HEIGHT + bobOffset(state) * (1 - hidden) + (HIDE_EYE_HEIGHT - EYE_HEIGHT) * hidden;
+        const eyeHeight = EYE_HEIGHT + bobOffset(state) * (1 - hidden) + (NICHE_EYE_HEIGHT - EYE_HEIGHT) * hidden;
         camera.position.set(state.x, eyeHeight, state.z);
         const hidePitch = Math.max(-HIDE_PITCH_LIMIT, Math.min(HIDE_PITCH_LIMIT, pitch));
         const viewPitch = pitch * (1 - hidden) + hidePitch * hidden;
@@ -754,6 +759,8 @@ export function createWorld(init: WorldInit): WorldRender {
       trimMat.dispose();
       trims.dispose();
       nicheGeometry.dispose();
+      nicheWallGeo.dispose();
+      nicheSurrounds.dispose();
       nicheFrameMat.dispose();
       nicheLiningMat.dispose();
       nicheBackMat.dispose();

@@ -20,6 +20,11 @@ export interface HideSpot {
   readonly yaw: number;
 }
 
+export const NICHE_WIDTH = 1.14;
+export const NICHE_HEIGHT = 1.16;
+export const NICHE_DEPTH = 1.25;
+export const NICHE_EYE_HEIGHT = 0.82;
+
 const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 const SPAWN_CLEARANCE_CELLS = 4;
 const SPOT_SEPARATION_CELLS = 3;
@@ -127,10 +132,27 @@ export function hideViewYaw(spot: HideSpot): number {
   return Math.atan2(Math.sin(yaw), Math.cos(yaw));
 }
 
+function smooth(progress: number): number {
+  const t = Math.max(0, Math.min(1, progress));
+  return t * t * (3 - 2 * t);
+}
+
+/** Align and crouch in the corridor before crossing the lintel. */
+export function hideTransitionPose(
+  spot: HideSpot, progress: number, entering: boolean, from: { x: number; z: number },
+) {
+  if (!entering) {
+    return { ...interpolateHidePosition(spot, Math.min(1, progress / 0.72), false),
+      blend: 1 - smooth((progress - 0.72) / 0.28) };
+  }
+  if (progress >= 0.4) return { ...interpolateHidePosition(spot, (progress - 0.4) / 0.6, true), blend: 1 };
+  const align = smooth(progress / 0.4);
+  return { x: from.x + (spot.entryX - from.x) * align, z: from.z + (spot.entryZ - from.z) * align, blend: align };
+}
+
 /** 以平滑曲线推进进洞/出洞动画；progress 为 0..1。 */
 export function interpolateHidePosition(spot: HideSpot, progress: number, entering: boolean): { x: number; z: number } {
-  const p = Math.max(0, Math.min(1, progress));
-  const eased = p * p * (3 - 2 * p);
+  const eased = smooth(progress);
   const from = entering ? { x: spot.entryX, z: spot.entryZ } : { x: spot.insideX, z: spot.insideZ };
   const to = entering ? { x: spot.insideX, z: spot.insideZ } : { x: spot.entryX, z: spot.entryZ };
   return { x: from.x + (to.x - from.x) * eased, z: from.z + (to.z - from.z) * eased };

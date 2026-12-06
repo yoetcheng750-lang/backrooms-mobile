@@ -4,22 +4,22 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
 const sources = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
-const { generate, CELL_SIZE_METERS } = await sources.ssrLoadModule('/src/logic/maze.ts');
+const { generate, CELL_SIZE_METERS, isWalkable } = await sources.ssrLoadModule('/src/logic/maze.ts');
 const { createLevel0 } = await sources.ssrLoadModule('/src/logic/level.ts');
 const { chooseEncounterStart } = await sources.ssrLoadModule('/src/logic/encounter.ts');
-const { hasLineOfSight } = await sources.ssrLoadModule('/src/logic/entity.ts');
 await sources.close();
 
 const seed = 7;
 const grid = generate(seed, { w: 44, h: 58 });
-const exit = createLevel0(grid, grid.spawn.x, grid.spawn.y, seed).props.find((prop) => prop.id === 'exit');
+const level = createLevel0(grid, grid.spawn.x, grid.spawn.y, seed);
+const exit = level.props.find((prop) => prop.id === 'exit');
 const doorPlayer = {
   x: exit.x - exit.wall.dx * 1.65, z: exit.z - exit.wall.dz * 1.65,
   yaw: Math.atan2(exit.wall.dz, exit.wall.dx), pitch: 0,
 };
-const chasePlayer = { x: 34.5, z: 133.5, yaw: 0, pitch: 0 };
+const chasePlayer = { x: 25.5, z: 115.5, yaw: 0, pitch: 0 };
 const start = chooseEncounterStart(grid, chasePlayer, undefined, () => 0.05);
-assert.ok(start && hasLineOfSight(grid, { x: 11, y: 44 }, start), 'fixture starts on an open 18 m chase route');
+assert.ok(start, 'fixture has a reachable spawn');
 chasePlayer.yaw = Math.atan2((start.y + 0.5) * CELL_SIZE_METERS - chasePlayer.z, (start.x + 0.5) * CELL_SIZE_METERS - chasePlayer.x);
 
 function makeSlot(player, powered) {
@@ -84,7 +84,7 @@ try {
       return start.apply(this, args);
     };
   });
-  await page.goto(base);
+  await page.goto(base + "?w=44&h=58");
 
   async function enter(slot) {
     await page.evaluate((saved) => localStorage.setItem('backrooms.saves.v1', JSON.stringify([saved])), slot);
@@ -101,6 +101,32 @@ try {
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.saves.v1'))[0].snapshot.propStates.exit), 'open');
   assert.equal(await page.evaluate(() => window.voiceEvents.door), 1);
   console.log('✓ 墙上出口可交互，播放开门声并保存已开启状态');
+
+  await page.reload();
+  const niche = level.hideSpots[0];
+  const approach = { x: niche.entryX - niche.wall.dx * 1.15, z: niche.entryZ - niche.wall.dz * 1.15,
+    yaw: niche.yaw, pitch: -0.11 };
+  await enter(makeSlot(approach, false));
+  await page.locator('#levelCard').waitFor({ state: 'hidden' });
+  if (process.env.BACKROOMS_CAPTURE) {
+    await page.screenshot({ path: `${process.env.BACKROOMS_CAPTURE}/Backrooms-niche-fixed.png` });
+  }
+  await page.locator('#btnCrouch').tap();
+  await page.waitForFunction(() => document.getElementById('btnCrouch').getAttribute('aria-label') === '离开');
+  await page.locator('#btnCrouch').tap();
+  await page.waitForFunction(() => document.getElementById('btnCrouch').getAttribute('aria-label') === '蹲下');
+  await page.reload();
+  await enter(makeSlot(approach, false));
+  await page.locator('#btnCrouch').tap();
+  await page.waitForFunction(() => document.getElementById('btnCrouch').getAttribute('aria-label') === '离开');
+  await page.locator('#btnHudToMenu').tap();
+  await page.locator('#btnConfirmOk').tap();
+  await page.locator('#menu').waitFor({ state: 'visible' });
+  const savedOutside = await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.saves.v1'))[0].snapshot.player);
+  assert.ok(isWalkable(grid, Math.floor(savedOutside.x / 3), Math.floor(savedOutside.z / 3)));
+  assert.equal(savedOutside.x, niche.entryX);
+  assert.equal(savedOutside.z, niche.entryZ);
+  console.log('✓ 凹室可进入、离开和从内部保存；站立读档点在走廊');
 
   await page.reload();
   const checkpoint = makeSlot(chasePlayer, false);

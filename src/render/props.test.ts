@@ -1,3 +1,4 @@
+import { NICHE_HEIGHT, NICHE_WIDTH } from '../logic/hiding';
 import { Box3, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { createPropView } from './props';
@@ -73,4 +74,16 @@ describe('任务物件可见标记', () => {
       view.dispose();
     }
   });
+});
+
+it('凹室只在门内开孔，侧墙和门楣都遮挡视线', () => {
+  const opening = new Mesh(createDoorway(3, NICHE_WIDTH, NICHE_HEIGHT), new MeshBasicMaterial());
+  for (const [x, y] of [[-1.25, 0.8], [1.25, 0.8], [0, 1.6]] as const) {
+    const ray = new Raycaster(new Vector3(x, y, 1), new Vector3(0, 0, -1));
+    expect(ray.intersectObject(opening)).toHaveLength(1);
+  }
+  const throughEntrance = new Raycaster(new Vector3(0, 0.8, 1), new Vector3(0, 0, -1));
+  expect(throughEntrance.intersectObject(opening)).toHaveLength(0);
+  opening.material.dispose();
+  opening.geometry.dispose();
 });

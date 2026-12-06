@@ -222,3 +222,19 @@ describe('移动', () => {
     expect(DEFAULT_ENTITY.chaseSpeed).toBeGreaterThan(DEFAULT_ENTITY.patrolSpeed * 2);
   });
 });
+
+it('隔离的小房间仍能从连通的地面选出巡逻路线', () => {
+  const grid = makeGrid(24, 20, (x, y) => y !== 3 || x < 3 || x > 5);
+  const start = cellCenter(4, 3);
+  const entity = createEntity(grid, { x: 4, y: 3 }, 12);
+  run(grid, entity, cellCenter(17, 15), 0, 1);
+  expect(Math.hypot(entity.x - start.x, entity.z - start.z)).toBeGreaterThan(1);
+  expect(isWalkable(grid, entityCell(entity).x, entityCell(entity).y)).toBe(true);
+});
+
+it('凹室中的玩家即使距离近也不会被直接抓取', () => {
+  const grid = makeGrid(12, 12);
+  const entity = createEntity(grid, { x: 4, y: 4 }, 12);
+  const player = { x: entity.x + 0.7, z: entity.z };
+  expect(stepEntity(grid, entity, player, 0, 1 / 30, undefined, [], true).grabbed).toBe(false);
+});

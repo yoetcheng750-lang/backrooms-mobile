@@ -9,19 +9,21 @@ function openArena(): MazeGrid {
   return { w: 30, h: 30, cells: new Uint8Array(900).fill(1), spawn: { x: 5, y: 5 }, exits: [] };
 }
 
-it('60 秒保护期结束后，实体只在 22–30 米、路径足够远且视线外刷新', () => {
-  const grid = generate(20261205, { w: 44, h: 58 });
-  const player = { x: (grid.spawn.x + 0.5) * 3, z: (grid.spawn.y + 0.5) * 3 };
+it('满 60 秒后，优先在约 20 米的可达墙后刷新', () => {
+  const grid = openArena();
+  grid.spawn = { x: 10, y: 13 };
+  for (let y = 7; y <= 19; y += 1) grid.cells[y * grid.w + 13] = 0;
+  const player = { x: 31.5, z: 40.5 };
   const encounter = createEncounter(grid, 2, undefined, () => 0.3);
   expect(encounter.advance(59.5, player)).toBeUndefined();
   expect(encounter.protectionLeft).toBeCloseTo(0.5, 4);
   expect(encounter.advance(0.25, player)).toBeUndefined();
   const spawned = encounter.advance(0.25, player)!;
   const direct = Math.hypot(spawned.x - player.x, spawned.z - player.z);
-  expect(direct).toBeGreaterThanOrEqual(22);
-  expect(direct).toBeLessThanOrEqual(30);
+  expect(direct).toBeGreaterThanOrEqual(18);
+  expect(direct).toBeLessThanOrEqual(22);
   const paths = reachableCells(grid, grid.spawn.x, grid.spawn.y);
-  expect((paths.get(`${Math.floor(spawned.x / 3)},${Math.floor(spawned.z / 3)}`) ?? 0) * 3).toBeGreaterThanOrEqual(22);
+  expect((paths.get(`${Math.floor(spawned.x / 3)},${Math.floor(spawned.z / 3)}`) ?? 0) * 3).toBeGreaterThanOrEqual(18);
   expect(hasLineOfSight(grid,
     { x: Math.floor(player.x / 3), y: Math.floor(player.z / 3) },
     { x: Math.floor(spawned.x / 3), y: Math.floor(spawned.z / 3) },
@@ -45,14 +47,15 @@ it('死亡后重置保护和 AI，并留出旧刷新点与遇袭位置的距离'
   expect(next.alert).toBe(0);
   expect(next.spawnProtection).toBe(4);
   expect(Math.hypot(next.x - entity.x, next.z - entity.z)).toBeGreaterThanOrEqual(8);
-  expect(Math.hypot(next.x - player.x, next.z - player.z)).toBeGreaterThanOrEqual(22);
+  expect(Math.hypot(next.x - player.x, next.z - player.z)).toBeGreaterThanOrEqual(18);
 });
 
-it('无墙后安全点时继续等待，不退回到玩家视线内或 22 米以内', () => {
+it('开阔区也能刷新，空间不足时继续等待', () => {
   const tiny = { w: 4, h: 4, cells: new Uint8Array(16).fill(1), exits: [], spawn: { x: 1, y: 1 } };
   expect(createEncounter(tiny, 5).advance(60, { x: 4.5, z: 4.5 })).toBeUndefined();
   const open = { w: 40, h: 40, cells: new Uint8Array(1600).fill(1), exits: [], spawn: { x: 20, y: 20 } };
-  expect(chooseEncounterStart(open, { x: 61.5, z: 61.5 })).toBeUndefined();
+  const point = chooseEncounterStart(open, { x: 61.5, z: 61.5 }, undefined, () => 0.4)!;
+  expect(Math.abs(Math.hypot(point.x * 3 - 60, point.y * 3 - 60) - 20)).toBeLessThanOrEqual(2);
 });
 
 it('追逐速度高于快走、低于玩家冲刺', () => {
