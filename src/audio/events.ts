@@ -2,33 +2,40 @@ import type { EntityKind } from '../logic/entity';
 
 const FILES = {
   hum: 'sanity-hum.ogg',
-  chase: 'chase-pressure.ogg',
+  chase: 'chase-signal.ogg',
   execution: 'bacteria-execution.ogg',
 } as const;
+type LoopRole = 'hum' | 'chase';
+interface Loop {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+}
 
 export function createEventAudio(context: AudioContext, output: AudioNode) {
   const abort = new AbortController();
   const buffers: Partial<Record<keyof typeof FILES, AudioBuffer>> = {};
-  let hum: { source: AudioBufferSourceNode; gain: GainNode } | undefined;
+  const wanted: Record<LoopRole, boolean> = { hum: false, chase: false };
+  const loops: Partial<Record<LoopRole, Loop>> = {};
   let execution: AudioBufferSourceNode | undefined;
   let fallback: AudioBuffer | undefined;
 
+  async function load(name: string): Promise<AudioBuffer> {
+    const response = await fetch(`${import.meta.env.BASE_URL}audio/event/${name}`, { signal: abort.signal });
+    if (!response.ok) throw new Error('Audio sample unavailable');
+    return context.decodeAudioData(await response.arrayBuffer());
+  }
+
   for (const [role, name] of Object.entries(FILES) as [keyof typeof FILES, string][]) {
-    void fetch(`${import.meta.env.BASE_URL}audio/event/${name}`, { signal: abort.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error('Audio sample unavailable');
-        return res.arrayBuffer();
-      })
-      .then((bytes) => context.decodeAudioData(bytes))
-      .then((buffer) => {
-        if (abort.signal.aborted) return;
-        buffers[role] = buffer;
-        if (role === 'hum' && hum && hum.source.buffer === fallback) {
-          setHum(false);
-          setHum(true);
-        }
-      })
-      .catch(() => { /* Use the procedural game mix until recordings are available. */ });
+    void load(name).catch((error) => {
+      if (role === 'chase' && !abort.signal.aborted) return load('chase-pressure.ogg');
+      throw error;
+    }).then((buffer) => {
+      if (abort.signal.aborted) return;
+      buffers[role] = buffer;
+      if (role === 'execution' || !wanted[role]) return;
+      if (role === 'hum') stopLoop(role);
+      startLoop(role);
+    }).catch(() => { /* Missing event audio does not interrupt the game. */ });
   }
 
   function fallbackHum() {
@@ -43,32 +50,44 @@ export function createEventAudio(context: AudioContext, output: AudioNode) {
     return fallback;
   }
 
-  function setHum(active: boolean): void {
-    if (active === !!hum) return;
+  function startLoop(role: LoopRole): void {
+    if (loops[role]) return;
+    const buffer = buffers[role] ?? (role === 'hum' ? fallbackHum() : undefined);
+    if (!buffer) return;
     const now = context.currentTime;
-    if (hum) {
-      const { source, gain } = hum;
-      hum = undefined;
-      gain.gain.cancelAndHoldAtTime(now);
-      gain.gain.linearRampToValueAtTime(0, now + 0.15);
-      source.stop(now + 0.16);
-      return;
-    }
     const source = context.createBufferSource();
-    source.buffer = buffers.hum ?? fallbackHum();
+    source.buffer = buffer;
     source.loop = true;
     const gain = context.createGain();
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(1, now + 0.32);
+    gain.gain.linearRampToValueAtTime(role === 'hum' ? 1 : 0.84, now + (role === 'hum' ? 0.32 : 0.06));
     source.connect(gain).connect(output);
     source.onended = () => { source.disconnect(); gain.disconnect(); };
     source.start(now);
-    hum = { source, gain };
+    loops[role] = { source, gain };
+  }
+
+  function stopLoop(role: LoopRole): void {
+    const loop = loops[role];
+    if (!loop) return;
+    delete loops[role];
+    const now = context.currentTime;
+    const end = now + (role === 'chase' ? 0.18 : 0.15);
+    loop.gain.gain.cancelAndHoldAtTime(now);
+    loop.gain.gain.linearRampToValueAtTime(0, end);
+    loop.source.stop(end + 0.01);
+  }
+
+  function setLoop(role: LoopRole, active: boolean): void {
+    if (active === wanted[role]) return;
+    wanted[role] = active;
+    if (active) startLoop(role);
+    else stopLoop(role);
   }
 
   return {
-    setHum,
-    chaseSample: () => buffers.chase,
+    setHum: (active: boolean) => setLoop('hum', active),
+    setChase: (active: boolean) => setLoop('chase', active),
     playExecution(kind?: EntityKind): boolean {
       if (kind !== 'bacteria' || !buffers.execution) return false;
       if (execution) return true;
@@ -82,7 +101,8 @@ export function createEventAudio(context: AudioContext, output: AudioNode) {
     },
     dispose() {
       abort.abort();
-      setHum(false);
+      setLoop('hum', false);
+      setLoop('chase', false);
       execution?.stop();
     },
   };

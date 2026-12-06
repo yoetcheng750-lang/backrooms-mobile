@@ -32,23 +32,6 @@ export function advanceGrowl(clock: GrowlClock, distance: number, dt: number): b
   return true;
 }
 
-function chaseBuffer(ctx: AudioContext): AudioBuffer {
-  const seconds = 6;
-  const buffer = ctx.createBuffer(1, seconds * ctx.sampleRate, ctx.sampleRate);
-  const pcm = buffer.getChannelData(0);
-  const tau = 2 * Math.PI;
-  for (let i = 0; i < pcm.length; i += 1) {
-    const t = i / ctx.sampleRate;
-    const air = 0.5 - 0.5 * Math.cos(tau * t / seconds);
-    const contour = 0.48 + 0.24 * Math.sin(tau * t * 2 / seconds) + Math.sin(tau * t * 5 / seconds) * 0.11;
-    const rumble = Math.sin(tau * t * 62 + Math.sin(tau * t * 5) * 1.35) * 0.56 +
-      Math.sin(tau * t * 113 + Math.sin(tau * t * 7) * 1.4) * 0.29 + Math.sin(tau * t * 188) * 0.12;
-    const harmonics = Math.sin(tau * t * 242) * 0.11 + Math.sin(tau * t * 362 + Math.sin(tau * t * 11)) * 0.07;
-    pcm[i] = (rumble + harmonics) * contour * (0.34 + air * 0.66);
-  }
-  return buffer;
-}
-
 interface Voice {
   source: AudioBufferSourceNode;
   envelope: GainNode;
@@ -90,21 +73,15 @@ function setPannerPosition(panner: PannerNode, threat: ThreatPosition): void {
   }
 }
 
-/** Spatial growls, chase bed, periodic locator sounds and player breathing. */
-export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: AudioBuffer, chaseSample?: () => AudioBuffer | undefined) {
+/** Spatial growls, periodic locator sounds and player breathing. */
+export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: AudioBuffer) {
   const abort = new AbortController();
   const growls: GrowlSample[] = [];
   let sample = 0;
   let growl: Voice | undefined;
   let locator: Voice | undefined;
   let breath: Voice | undefined;
-  let bed: AudioBufferSourceNode | undefined;
-  let bedBuffer: AudioBuffer | undefined;
-  let bedGain: GainNode | undefined;
-  let bedFilter: BiquadFilterNode | undefined;
-  let bedPanner: PannerNode | undefined;
-  let bedStereo: StereoPannerNode | undefined;
-  let bedLevel = 0;
+  let fallbackGrowl: AudioBuffer | undefined;
   let wasChasing = false;
   let chaseTimer = 0;
   let locatorTimer = 0;
@@ -182,8 +159,18 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
   function playGrowl(threat: ThreatPosition, chasing: boolean, grabbing = false): void {
     release(growl);
     const clip = growls.length ? growls[sample++ % growls.length] : undefined;
-    const buffer = clip?.buffer ?? (bedBuffer ??= chaseBuffer(ctx));
-    const offset = clip?.offset ?? 0.74;
+    if (!clip && !fallbackGrowl) {
+      fallbackGrowl = ctx.createBuffer(1, Math.round(2.08 * ctx.sampleRate), ctx.sampleRate);
+      const samples = fallbackGrowl.getChannelData(0);
+      for (let i = 0; i < samples.length; i += 1) {
+        const t = i / ctx.sampleRate;
+        const phase = 2 * Math.PI * t;
+        samples[i] = (Math.sin(phase * 62 + 1.35 * Math.sin(phase * 5)) * 0.52 +
+          Math.sin(phase * 113 + Math.sin(phase * 7)) * 0.25) * (0.45 + 0.2 * Math.sin(phase * 2));
+      }
+    }
+    const buffer = clip?.buffer ?? fallbackGrowl!;
+    const offset = clip?.offset ?? 0;
     const wallGain = Math.max(chasing ? 0.48 : 0.13, 0.69 ** threat.walls);
     const distance = grabbing ? 0 : threat.distance;
     const level = (grabbing ? 0.56 : chasing ? 0.62 : 0.31) * wallGain / (1 + distance * (chasing ? 0.022 : 0.052));
@@ -256,49 +243,11 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
     oscillator.stop(now + duration + 0.01);
   }
 
-  function updateBed(chasing: boolean, threat?: ThreatPosition): void {
-    if (chasing && !bed) {
-      bedBuffer ??= chaseBuffer(ctx);
-      bed = ctx.createBufferSource();
-      bed.buffer = chaseSample?.() ?? bedBuffer;
-      bed.loop = true;
-      bedGain = ctx.createGain();
-      bedGain.gain.value = 0;
-      bedFilter = ctx.createBiquadFilter();
-      bedFilter.type = 'lowpass';
-      bedFilter.frequency.value = 4200;
-      if (threat && Number.isFinite(threat.x) && Number.isFinite(threat.z) && typeof ctx.createPanner === 'function') {
-        bedPanner = ctx.createPanner();
-        bedPanner.panningModel = 'HRTF';
-        bedPanner.distanceModel = 'inverse';
-        bedPanner.refDistance = 4;
-        bedPanner.maxDistance = 45;
-        bedPanner.rolloffFactor = 0.32;
-        bedGain.connect(bedPanner).connect(output);
-      } else if (typeof ctx.createStereoPanner === 'function') {
-        bedStereo = ctx.createStereoPanner();
-        bedGain.connect(bedStereo).connect(output);
-      } else bedGain.connect(output);
-      bed.connect(bedFilter).connect(bedGain);
-      bed.start();
-    }
-    if (bedPanner && threat && Number.isFinite(threat.x) && Number.isFinite(threat.z)) setPannerPosition(bedPanner, threat);
-    if (bedStereo && threat) bedStereo.pan.setTargetAtTime(threat.pan, ctx.currentTime, 0.08);
-    if (bedFilter && threat) bedFilter.frequency.setTargetAtTime(threat.behind ? 1350 : 4200, ctx.currentTime, 0.12);
-    const proximity = Math.max(0, 1 - (threat?.distance ?? 15) / 24);
-    const target = chasing ? (0.105 + 0.085 * proximity) * 0.78 ** (threat?.walls ?? 0) : 0;
-    if (bedGain && Math.abs(target - bedLevel) > 0.002) {
-      bedLevel = target;
-      bedGain.gain.setTargetAtTime(target, ctx.currentTime, 0.11);
-    }
-  }
-
   function reset(): void {
     release(growl);
     release(locator);
     release(breath);
     growl = locator = breath = undefined;
-    updateBed(false);
     wasChasing = false;
     chaseTimer = 0;
     locatorTimer = 0;
@@ -322,7 +271,6 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
       }
       if (growl && growl.end <= ctx.currentTime) growl = undefined;
       if (locator && locator.end <= ctx.currentTime) locator = undefined;
-      updateBed(chasing, threat);
       wasChasing = chasing;
 
       // 25 米内每隔一段时间给一个低声实体声源，始终可通过耳机定位。
@@ -373,14 +321,12 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
     grab() {
       release(breath);
       breath = undefined;
-      updateBed(false);
       playGrowl({ distance: 0, pan: 0, walls: 0 }, true, true);
     },
     reset,
     dispose() {
       abort.abort();
       reset();
-      bed?.stop(ctx.currentTime);
     },
   };
 }

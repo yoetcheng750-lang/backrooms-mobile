@@ -446,15 +446,18 @@
   </div>
 
   <canvas id="sanityOverlay" aria-hidden="true" hidden></canvas>
-  <section id="deathTape" class="screen death-tape hidden" aria-labelledby="deathTitle" lang="en">
-    <canvas id="deathTapeFrame" class="death-tape__frame" aria-hidden="true"></canvas>
-    <div class="death-tape__signal" aria-hidden="true"></div>
-    <div class="death-tape__marks"><span>▶ PLAY</span><span>SP <span id="deathCounter">00:00:00</span></span></div>
-    <div class="death-tape__summary">
-      <h2 id="deathTitle">You're dead</h2>
+  <section id="deathTape" class="screen death-tape hidden" aria-labelledby="deathTitle">
+    <div class="death-tape__set">
+      <div class="death-tape__tube">
+        <canvas id="deathTapeFrame" class="death-tape__frame" aria-hidden="true"></canvas>
+        <div class="death-tape__signal" aria-hidden="true"></div>
+        <div class="death-tape__marks" aria-hidden="true"><span id="deathMode">▶ PLAY</span><span>SP <span id="deathCounter">00:00:00</span></span></div>
+        <h2 id="deathTitle" lang="en">M.E.G. MEMBER DECEASED</h2>
+      </div>
+      <div class="death-tape__cabinet" aria-hidden="true"><span></span></div>
       <div class="death-tape__actions">
-        <button type="button" data-action="tape-retry">Retry</button>
-        <button type="button" data-action="tape-menu">Main menu</button>
+        <button type="button" data-action="tape-menu">返回主菜单</button>
+        <button type="button" data-action="tape-retry">重活</button>
       </div>
     </div>
   </section>

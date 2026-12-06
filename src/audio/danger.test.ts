@@ -90,29 +90,29 @@ it('体力耗尽后轻声吸气换气，暂停时停止当前声音', () => {
   audio.dispose();
 });
 
-it('超过 15 米进入追逐也立即吼，间隔后再播且只启动一个循环', () => {
+it('超过 15 米进入追逐也立即吼，并在间隔后再播', () => {
   const { device, audio, started } = audioProbe();
   const threat = { distance: 19, walls: 0, pan: 0 };
   audio.update(0.016, threat, false, false);
   expect(started).toHaveLength(0);
   audio.update(0.016, threat, true, false);
-  expect(started.map((args) => args.length)).toEqual([3, 0]);
+  expect(started.map((args) => args.length)).toEqual([3]);
   device.currentTime += 1;
   audio.update(1, threat, true, false);
-  expect(started).toHaveLength(2);
+  expect(started).toHaveLength(1);
   device.currentTime += 2;
   audio.update(2, threat, true, false);
   audio.grab();
-  expect(started.map((args) => args.length)).toEqual([3, 0, 3, 3]);
+  expect(started.map((args) => args.length)).toEqual([3, 3, 3]);
   audio.dispose();
 });
 
 
-it('实体低吼、追逐底噪和定位声使用 HRTF 三维声源', () => {
+it('实体低吼、重脚步和定位声使用 HRTF 三维声源', () => {
   const { audio, panners } = audioProbe();
   const threat = { distance: 8, walls: 1, pan: 0.2, x: 12, y: 1.22, z: 27, behind: true };
   audio.update(0.016, threat, true, false);
-  expect(panners.length).toBeGreaterThanOrEqual(4);
+  expect(panners.length).toBeGreaterThanOrEqual(3);
   for (const panner of panners) expect(panner.panningModel).toBe('HRTF');
   expect((panners[0]!.positionX as { setTargetAtTime: ReturnType<typeof vi.fn> }).setTargetAtTime)
     .toHaveBeenCalledWith(12, 10, 0.035);

@@ -34,6 +34,7 @@ import { createWorld, type WorldRender } from './render/world';
 import { QUALITY_PRESETS, type ImageSharpness, type QualityLevel, type ShadowQuality } from './render/quality';
 import { canEnterHideSpot, hideTransitionPose, hideViewYaw, NICHE_EYE_HEIGHT, type HideSpot } from './logic/hiding';
 import { GRAB_DURATION } from './render/grab';
+import { createDeathTape } from './render/deathTape';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
 
@@ -147,6 +148,7 @@ let activeQuality: QualityLevel | null = null;
 let applyGameShadows: ((value: ShadowQuality) => void) | null = null;
 let applyGameSharpness: ((value: ImageSharpness) => void) | null = null;
 let deathSaveId: string | null = null;
+let stopDeathPlayback: (() => void) | undefined;
 
 function showError(stage: string, error: unknown): void {
   showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
@@ -825,11 +827,14 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   resetGameInput = input.reset;
   updateGameSensitivity = input.setSensitivity;
   const amb = ensureAmbient();
-  amb.startWind();
 
   const audio = createAudio({ volume: settings.volume });
   updateGameVolume = audio.setVolume;
-  pauseGameAudio = audio.setPaused;
+  pauseGameAudio = (paused) => {
+    audio.setPaused(paused);
+    if (paused || currentScreen !== 'none') amb.stopWind();
+    else amb.startWind(map.style);
+  };
   void audio.start().catch((error: unknown) => {
     console.warn('音频启动失败，本次静音运行。', error);
   });
@@ -987,13 +992,11 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     if (document.hidden) {
       sanityOverlay.hide();
       input.reset();
-      amb.stopWind();
-      audio.setPaused(true);
+      pauseGameAudio?.(true);
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
     } else if (raf === 0) {
-      amb.startWind();
-      audio.setPaused(currentScreen !== 'none' && currentScreen !== 'cutscene');
+      pauseGameAudio?.(currentScreen !== 'none' && currentScreen !== 'cutscene');
       last = performance.now();
       raf = requestAnimationFrame(loop);
     }
@@ -1039,17 +1042,18 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     document.getElementById('saveTip')?.classList.remove('show');
   }
 
+  const deathTape = createDeathTape(canvas);
+
   function showDeathTape(duration: number): void {
     const tape = document.querySelector<HTMLCanvasElement>('#deathTapeFrame')!;
-    tape.width = Math.min(960, canvas.width);
-    tape.height = Math.max(1, Math.round(tape.width * canvas.height / canvas.width));
-    tape.getContext('2d')?.drawImage(canvas, 0, 0, tape.width, tape.height);
+    const mode = document.getElementById('deathMode')!;
     const seconds = Math.max(0, Math.floor(duration / 1000));
     document.getElementById('deathCounter')!.textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
       .map((value) => String(value).padStart(2, '0')).join(':');
     deathSaveId = currentSaveId;
     stop(false);
     showScreen('deathTape');
+    stopDeathPlayback = deathTape.play(tape, mode);
     document.querySelector<HTMLButtonElement>('[data-action="tape-retry"]')?.focus({ preventScroll: true });
   }
 
@@ -1085,6 +1089,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         if (dying > 0) {
           dying += dt;
           world.render(player, yaw, pitch, entity, dt, dying);
+          deathTape.capture(dying, dying >= GRAB_DURATION);
           if (dying >= GRAB_DURATION) {
             showDeathTape(now - startedAt);
             return;
@@ -1244,7 +1249,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   document.addEventListener('visibilitychange', visibilityChanged, { signal: sig });
   canvas.addEventListener('webglcontextlost', contextLost, { signal: sig });
   const wakeAudio = (): void => {
-    amb.startWind();
+    if (currentScreen !== 'none' || document.hidden) return;
+    amb.startWind(map.style);
     void audio.start().catch(() => {});
   };
   canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
@@ -1653,6 +1659,10 @@ type ScreenName = (typeof ALL_SCREENS)[number] | 'none' | 'cutscene';
 let currentScreen: ScreenName = 'menu';
 
 function showScreen(id: ScreenName): void {
+  if (currentScreen === 'deathTape' && id !== 'deathTape') {
+    stopDeathPlayback?.();
+    stopDeathPlayback = undefined;
+  }
   if (id !== 'none') {
     document.querySelector<HTMLCanvasElement>('#sanityOverlay')!.hidden = true;
     resetGameInput?.();
@@ -2364,8 +2374,7 @@ function bindMenu(): void {
       if (action === 'tape-retry') {
         const slot = deathSaveId ? getSave(deathSaveId) : null;
         deathSaveId = null;
-        if (slot) void begin(slot);
-        else openSavesScreen();
+        void begin(slot);
       } else {
         deathSaveId = null;
         showMenuScreen('THE BACKROOMS', '继续游戏', '选择探索档案继续。');

@@ -7,6 +7,8 @@
  * 浏览器要求用户手势后才能播放，首次点击时统一解锁。
  */
 
+import type { MazeStyle } from '../logic/maze';
+
 const DOOR_SOURCES = ['audio/world/door-1.ogg', 'audio/world/door-2.ogg'];
 const WIND_SOURCES = ['audio/world/wind-1.ogg', 'audio/world/wind-2.ogg'];
 
@@ -30,7 +32,7 @@ function makePool(sources: readonly string[], volume: number, loop = false): Poo
 export interface Ambient {
   playSample(name: SampleName, volume?: number): void;
   /** 循环的环境风，返回是否成功启动 */
-  startWind(): void;
+  startWind(style?: MazeStyle): void;
   stopWind(): void;
   setVolume(volume: number): void;
   setDucked(ducked: boolean): void;
@@ -49,6 +51,10 @@ export function createAmbient(initialVolume = 1): Ambient {
   let master = Math.max(0, Math.min(1, initialVolume));
   let mix = 1;
   let unlocked = false;
+  let wind: HTMLAudioElement | null = null;
+  let room: HTMLAudioElement | undefined;
+  let roomStyle: MazeStyle | undefined;
+  let playbackAttempt = 0;
 
   const pools = {
     door: makePool(DOOR_SOURCES, BASE_VOLUME.door),
@@ -60,6 +66,7 @@ export function createAmbient(initialVolume = 1): Ambient {
       const base = BASE_VOLUME[key] * master * mix;
       for (const clip of pool.clips) clip.volume = Math.min(1, base);
     }
+    if (room) room.volume = 0.31 * master * mix;
   };
 
   const unlock = (): void => {
@@ -87,22 +94,33 @@ export function createAmbient(initialVolume = 1): Ambient {
 
   applyVolume();
 
-  let wind: HTMLAudioElement | null = null;
+  function startWind(style?: MazeStyle): void {
+    if (!unlocked || wind) return;
+    if (style && (roomStyle !== style || !room)) {
+      if (room) room.src = '';
+      room = new Audio(`${import.meta.env.BASE_URL}audio/ambience/${style}.flac`);
+      roomStyle = style;
+      room.loop = true;
+    }
+    const clip = style && room ? room : pools.wind.clips[Math.floor(Math.random() * pools.wind.clips.length)]!;
+    const attempt = ++playbackAttempt;
+    wind = clip;
+    applyVolume();
+    void clip.play().catch(() => {
+      if (attempt !== playbackAttempt) return;
+      wind = null;
+      if (style) startWind();
+    });
+  }
 
   return {
     playSample(name: SampleName, gain = 1) {
       play(pools[name], gain);
     },
-    startWind() {
-      if (!unlocked || wind) return;
-      const clip = pools.wind.clips[Math.floor(Math.random() * pools.wind.clips.length)]!;
-      wind = clip;
-      clip.volume = BASE_VOLUME.wind * master * mix;
-      void clip.play().catch(() => {
-        if (wind === clip) wind = null;
-      });
-    },
+    startWind,
     stopWind() {
+      playbackAttempt += 1;
+      room?.pause();
       for (const clip of pools.wind.clips) {
         clip.pause();
         clip.currentTime = 0;
@@ -121,8 +139,14 @@ export function createAmbient(initialVolume = 1): Ambient {
       play(pools.door);
     },
     dispose() {
+      playbackAttempt += 1;
       window.removeEventListener('pointerdown', unlock, true);
       wind = null;
+      if (room) {
+        room.pause();
+        room.src = '';
+        room = undefined;
+      }
       for (const pool of Object.values(pools)) {
         for (const clip of pool.clips) {
           clip.pause();

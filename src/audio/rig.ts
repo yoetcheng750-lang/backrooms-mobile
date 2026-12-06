@@ -373,7 +373,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         normalMix.connect(master);
         events = createEventAudio(context, master);
         footsteps = createFootsteps(context, normalMix, noise);
-        danger = createDangerAudio(context, normalMix, noise, events.chaseSample);
+        danger = createDangerAudio(context, normalMix, noise);
         hum = startHum(context, normalMix);
         startLayers(context, normalMix);
         // 进场提示音：一声低沉闷响，确认真的出声了
@@ -394,6 +394,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         footsteps?.reset();
         danger?.reset();
         events?.setHum(false);
+        events?.setChase(false);
       }
       const context = ctx;
       if (!context || !master || disposed) return;
@@ -447,6 +448,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         if (lost) danger?.reset();
       }
       events?.setHum(lost);
+      events?.setChase(!lost && !state.hidden && state.mode === 'chase');
       updateListener(ctx, state.listener);
       hum?.update(dt, state.lights, state.powered ?? false, state.stress);
 
@@ -498,6 +500,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     impact(kind) {
       if (!ctx || !normalMix || paused) return;
       footsteps?.reset();
+      events?.setChase(false);
       if (events?.playExecution(kind)) {
         danger?.reset();
         return;

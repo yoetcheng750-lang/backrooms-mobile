@@ -3,7 +3,7 @@ import { createEventAudio } from './events';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('只给细菌接通专用处决，归零嗡鸣只创建一个循环并可停止', async () => {
+it('分开触发追逐、细菌处决与归零嗡鸣，重复更新不会叠播', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1]))));
   const active: Array<{ loop: boolean; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> = [];
   const gain = { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), cancelAndHoldAtTime: vi.fn() };
@@ -19,11 +19,10 @@ it('只给细菌接通专用处决，归零嗡鸣只创建一个循环并可停�
     },
   };
   const audio = createEventAudio(context as unknown as AudioContext, {} as AudioNode);
-  await vi.waitFor(() => expect(audio.chaseSample()).toBeDefined());
   expect(audio.playExecution('wanderer')).toBe(false);
   expect(audio.playExecution()).toBe(false);
   expect(active).toHaveLength(0);
-  expect(audio.playExecution('bacteria')).toBe(true);
+  await vi.waitFor(() => expect(audio.playExecution('bacteria')).toBe(true));
   expect(audio.playExecution('bacteria')).toBe(true);
   audio.setHum(true);
   audio.setHum(true);
@@ -32,5 +31,14 @@ it('只给细菌接通专用处决，归零嗡鸣只创建一个循环并可停�
   expect(active[1]?.loop).toBe(true);
   audio.setHum(false);
   expect(active[1]?.stop).toHaveBeenCalledOnce();
+  audio.setChase(true);
+  audio.setChase(true);
+  expect(active).toHaveLength(3);
+  expect(active[2]?.loop).toBe(true);
+  audio.setChase(false);
+  expect(active[2]?.stop).toHaveBeenCalledOnce();
+  audio.setChase(true);
+  expect(active).toHaveLength(4);
   audio.dispose();
+  expect(active[3]?.stop).toHaveBeenCalledOnce();
 });

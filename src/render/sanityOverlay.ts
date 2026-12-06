@@ -31,6 +31,18 @@ export function createSanityOverlay(canvas: HTMLCanvasElement) {
       }
 
       canvas.hidden = false;
+      const cycle = Math.floor(elapsed / CYCLE);
+      const time = elapsed % CYCLE;
+      elapsed += dt;
+      const reduced = reducedMotion.matches;
+      if (!reduced && time >= FLASH_DURATION) {
+        if (canvas.dataset.flash !== undefined) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          delete canvas.dataset.flash;
+        }
+        return;
+      }
+
       const width = Math.max(1, Math.min(960, canvas.clientWidth));
       const height = Math.max(1, Math.round(canvas.clientHeight * width / Math.max(1, canvas.clientWidth)));
       if (canvas.width !== width || canvas.height !== height) {
@@ -38,15 +50,6 @@ export function createSanityOverlay(canvas: HTMLCanvasElement) {
         canvas.height = height;
       }
       ctx.clearRect(0, 0, width, height);
-      const cycle = Math.floor(elapsed / CYCLE);
-      const time = elapsed % CYCLE;
-      elapsed += dt;
-
-      const reduced = reducedMotion.matches;
-      if (!reduced && time >= FLASH_DURATION) {
-        delete canvas.dataset.flash;
-        return;
-      }
       const severity = 1 - sanity / LOW_SANITY_THRESHOLD;
       const place = reduced ? 6 : cycle % POSITIONS.length;
       const [x, y] = POSITIONS[place]!;

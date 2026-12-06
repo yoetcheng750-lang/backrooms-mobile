@@ -52,7 +52,7 @@ try {
   await page.route(`${base}**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
-    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', webp: 'image/webp', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
+    const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', ogg: 'audio/ogg', flac: 'audio/flac', webp: 'image/webp', glb: 'model/gltf-binary' }[path.split('.').at(-1)];
     try {
       const body = await readFile(new URL(`../dist/${path}`, import.meta.url));
       return route.fulfill({ contentType, body });
@@ -72,10 +72,11 @@ try {
     const start = AudioBufferSourceNode.prototype.start;
     const connect = AudioBufferSourceNode.prototype.connect;
     const filters = new WeakMap();
-    window.voiceEvents = { chase: 0, growl: 0, door: 0, hum: 0, humStopped: 0, execution: 0 };
+    window.voiceEvents = { chase: 0, chaseStopped: 0, growl: 0, door: 0, hum: 0, humStopped: 0, execution: 0 };
     const stop = AudioBufferSourceNode.prototype.stop;
     AudioBufferSourceNode.prototype.stop = function (...args) {
       if (this.loop && Math.abs((this.buffer?.duration ?? 0) - 11.4) < 0.06) window.voiceEvents.humStopped += 1;
+      if (this.loop && Math.abs((this.buffer?.duration ?? 0) - 20.92) < 0.05) window.voiceEvents.chaseStopped += 1;
       return stop.apply(this, args);
     };
     AudioBufferSourceNode.prototype.connect = function (destination, ...args) {
@@ -83,9 +84,9 @@ try {
       return connect.call(this, destination, ...args);
     };
     AudioBufferSourceNode.prototype.start = function (...args) {
-      if (this.loop && Math.abs((this.buffer?.duration ?? 0) - 6) < 0.05) window.voiceEvents.chase += 1;
+      if (this.loop && Math.abs((this.buffer?.duration ?? 0) - 20.92) < 0.05) window.voiceEvents.chase += 1;
       if (this.loop && Math.abs((this.buffer?.duration ?? 0) - 11.4) < 0.06) window.voiceEvents.hum += 1;
-      if (!this.loop && args.length === 0 && Math.abs((this.buffer?.duration ?? 0) - 1.46) < 0.06) {
+      if (!this.loop && args.length === 0 && Math.abs((this.buffer?.duration ?? 0) - 0.94) < 0.06) {
         window.voiceEvents.execution += 1;
       }
       if (args.length === 3 && [720, 1100, 3650].includes(filters.get(this))) window.voiceEvents.growl += 1;
@@ -154,20 +155,40 @@ try {
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(await encounterState(), 'protected');
   assert.equal(await page.evaluate(() => window.voiceEvents.growl), 0);
+  assert.equal(await page.evaluate(() => window.voiceEvents.chase), 0);
   await page.evaluate(() => window.addPlayTime(5000));
   await page.waitForFunction(() => document.getElementById('view').dataset.encounter === 'active');
   await page.waitForFunction(() => window.voiceEvents.growl >= 1 && window.voiceEvents.chase === 1);
-  await page.getByRole('heading', { name: "You're dead" }).waitFor();
+  await page.getByRole('heading', { name: 'M.E.G. MEMBER DECEASED' }).waitFor();
   const voices = await page.evaluate(() => window.voiceEvents);
-  assert.ok(voices.chase === 1 && voices.growl >= 1 && voices.door === 0 && voices.execution === 1);
+  assert.ok(voices.chase === 1 && voices.chaseStopped === 1 && voices.growl >= 1 && voices.door === 0 && voices.execution === 1);
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('backrooms.saves.v1'))[0].updatedAt), checkpoint.updatedAt);
-  const captured = await page.locator('#deathTapeFrame').evaluate((frame) => {
-    const { data } = frame.getContext('2d').getImageData(0, 0, frame.width, frame.height);
-    return data.some((value, index) => index % 4 !== 3 && value > 34);
+  const captured = await page.locator('#deathTapeFrame').evaluate(async (frame) => {
+    const canvas = frame.getContext('2d');
+    const first = canvas.getImageData(0, 0, frame.width, frame.height).data;
+    const motion = await new Promise((resolve) => {
+      const start = performance.now();
+      function tick() {
+        const latest = canvas.getImageData(0, 0, frame.width, frame.height).data;
+        if (latest.some((value, index) => index % 16 === 0 && Math.abs(value - first[index]) > 15)) resolve(true);
+        else if (performance.now() - start > 1100) resolve(false);
+        else requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    });
+    return motion && first.some((value, index) => index % 4 !== 3 && value > 34);
   });
-  assert.ok(captured, 'tape displays a frame from the actual level');
+  assert.ok(captured, 'CRT plays changing captured frames from the actual execution');
+  await page.waitForFunction(() => document.getElementById('deathMode').textContent.includes('PAUSE'));
+  await page.getByRole('button', { name: '返回主菜单', exact: true }).filter({ visible: true }).waitFor();
+  for (const viewport of [{ width: 640, height: 280 }, { width: 915, height: 412 }]) {
+    await page.setViewportSize(viewport);
+    const set = await page.locator('.death-tape__set').boundingBox();
+    assert.ok(Math.abs(set.x + set.width / 2 - viewport.width / 2) < 2);
+    assert.ok(set.y >= 0 && set.y + set.height <= viewport.height && set.width >= viewport.width * 0.65);
+  }
   if (process.env.BACKROOMS_CAPTURE) await page.screenshot({ path: `${process.env.BACKROOMS_CAPTURE}/Backrooms-death-tape.png` });
-  await page.getByRole('button', { name: 'Retry', exact: true }).tap();
+  await page.getByRole('button', { name: '重活', exact: true }).tap();
   await page.locator('#hud').waitFor({ state: 'visible' });
   assert.equal(await encounterState(), 'protected');
   await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -177,6 +198,15 @@ try {
   await page.locator('#menu').waitFor({ state: 'visible' });
   assert.deepEqual(errors, []);
   console.log('✓ 60 秒保护、到时刷新、追逐嘶吼和录像，以及死亡重试重新保护');
+
+  await page.reload();
+  await enter(checkpoint);
+  await page.evaluate(() => window.addPlayTime(61000));
+  await page.getByRole('heading', { name: 'M.E.G. MEMBER DECEASED' }).waitFor();
+  await page.getByRole('button', { name: '返回主菜单', exact: true }).filter({ visible: true }).tap();
+  await page.locator('#menu').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#deathTapeFrame').getAttribute('width'), '1');
+  console.log('✓ 死亡录像可返回主菜单并立即释放录像帧');
 
   await page.reload();
   const corridor = makeSlot({ x: 118.5, z: 4.5, yaw: 0, pitch: 0 }, false);
