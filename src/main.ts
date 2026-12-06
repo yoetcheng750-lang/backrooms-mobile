@@ -1699,6 +1699,12 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false): Promi
         const delta = Math.min(frameTime, 0.5);
         const lit = world.isNightmareLit(player.x, player.z, player, yaw, pitch);
         sanity = stepSanity(sanity, delta, diff.sanityDrain);
+        // 被实体追逐时理智急速下降：每秒 6%。
+        // 用上一帧的实体状态判断（此时本帧的 stepEntity 还没跑），差一帧无所谓。
+        const chasedNow = !godMode && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
+        if (chasedNow) {
+          sanity = Math.max(0, sanity - delta * GAME_CONFIG.chaseSanityDrainPerSecond);
+        }
         // 上帝模式：理智锁定要放在 stepSanity 之后 —— 放在前面会被这一步直接覆盖掉，
         // 表现为开着上帝模式理智还在往下掉。
         if (godMode) {

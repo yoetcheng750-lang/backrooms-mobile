@@ -86,6 +86,8 @@ export const GAME_CONFIG = {
     steamWarningTail: 3.6,
     steamJetTail: 1.2,
   },
+  /** 被实体追逐时理智的额外消耗（每秒，0.06 = 6%） */
+  chaseSanityDrainPerSecond: 0.06,
   encounter: {
     graceSeconds: 60,
     spawnRadiusMeters: 20,
