@@ -29,7 +29,7 @@ import {
 } from './logic/save';
 import { createWorld, type WorldRender } from './render/world';
 import { QUALITY_PRESETS, type ImageSharpness, type QualityLevel, type ShadowQuality } from './render/quality';
-import { canEnterHideSpot, type HideSpot } from './logic/hiding';
+import { canEnterHideSpot, hideViewYaw, type HideSpot } from './logic/hiding';
 import { GRAB_DURATION } from './render/grab';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
@@ -887,13 +887,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     player.z = transition.fromZ + (toZ - transition.fromZ) * eased;
     player.vx = player.vz = player.actualSpeed = 0;
     hideBlend = transition.entering ? eased : 1 - eased;
-    if (transition.entering) {
-      const delta = Math.atan2(Math.sin(transition.spot.yaw - transition.fromYaw), Math.cos(transition.spot.yaw - transition.fromYaw));
-      yaw = transition.fromYaw + delta * eased;
-    } else {
-      const delta = Math.atan2(Math.sin(transition.fromYaw - transition.spot.yaw), Math.cos(transition.fromYaw - transition.spot.yaw));
-      yaw = transition.spot.yaw + delta * eased;
-    }
+    // 凹室内部的相机位于墙体内侧，必须始终朝洞口看；否则会直视背板而全黑。
+    const viewYaw = hideViewYaw(transition.spot);
+    const delta = Math.atan2(Math.sin(viewYaw - transition.fromYaw), Math.cos(viewYaw - transition.fromYaw));
+    yaw = transition.fromYaw + delta * eased;
     if (progress >= 1) {
       if (transition.entering) {
         activeHideSpot = transition.spot;

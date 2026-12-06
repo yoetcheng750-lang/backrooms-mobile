@@ -39,6 +39,8 @@ import { grabPose } from './grab';
 
 const WALL_HEIGHT = 3.0;
 const EYE_HEIGHT = 1.62;
+const HIDE_EYE_HEIGHT = 0.82;
+const HIDE_PITCH_LIMIT = 0.36;
 const STRESS_DISTANCE = 22;
 const TORCH_INTENSITY = 48;
 const THEMES = {
@@ -209,9 +211,9 @@ export function createWorld(init: WorldInit): WorldRender {
   const hideSpotByKey = new Map(hideSpots.map((spot) => [`${spot.wall.gx},${spot.wall.gy},${spot.wall.dx},${spot.wall.dz}`, spot]));
   const hideNiches: Group[] = [];
   const nicheGeometry = new BoxGeometry(1, 1, 1);
-  const nicheFrameMat = new MeshStandardMaterial({ color: 0x726a51, roughness: 0.96, metalness: 0.02 });
-  const nicheLiningMat = new MeshStandardMaterial({ color: 0x37352b, roughness: 1, metalness: 0 });
-  const nicheBackMat = new MeshStandardMaterial({ color: 0x080908, roughness: 1, metalness: 0 });
+  const nicheFrameMat = new MeshStandardMaterial({ color: 0x8a8062, roughness: 0.94, metalness: 0.02, side: DoubleSide });
+  const nicheLiningMat = new MeshStandardMaterial({ color: 0x454235, roughness: 1, metalness: 0, side: DoubleSide });
+  const nicheBackMat = new MeshStandardMaterial({ color: 0x24231d, emissive: 0x080806, emissiveIntensity: 0.22, roughness: 1, metalness: 0, side: DoubleSide });
   const exit = propDefs.find((prop) => prop.kind === 'exit' && prop.wall);
   const opening = exit?.wall;
   const doorway = opening ? new Mesh(createDoorway(WALL_HEIGHT), wallMat) : undefined;
@@ -331,6 +333,8 @@ export function createWorld(init: WorldInit): WorldRender {
             part.scale.set(sx, sy, sz);
             part.castShadow = true;
             part.receiveShadow = true;
+            // 凹室结构始终保留，不因相机进入洞内而被视锥裁剪误删。
+            part.frustumCulled = false;
             niche.add(part);
           };
           // 门洞边框在墙面，内衬和背板向墙体内部延伸，形成真正可进入的凹室。
@@ -344,6 +348,7 @@ export function createWorld(init: WorldInit): WorldRender {
           addPart(0, 0.055, -0.62, 1.18, 0.1, 1.28, nicheLiningMat);
           addPart(0, 0.56, -1.245, 1.18, 0.98, 0.1, nicheBackMat);
           niche.position.set(cx + edge.dx * CELL_SIZE_METERS / 2, 0, cz + edge.dz * CELL_SIZE_METERS / 2);
+          niche.visible = true; // 洞口是关卡固定几何，不跟随玩家蹲下状态隐藏。
           niche.rotation.y = edge.rotY;
           scene.add(niche);
           hideNiches.push(niche);
@@ -641,10 +646,12 @@ export function createWorld(init: WorldInit): WorldRender {
         camera.updateProjectionMatrix();
       } else {
         const hidden = Math.max(0, Math.min(1, hideBlend));
-        const eyeHeight = EYE_HEIGHT + bobOffset(state) * (1 - hidden) - hidden * 1.02;
+        const eyeHeight = EYE_HEIGHT + bobOffset(state) * (1 - hidden) + (HIDE_EYE_HEIGHT - EYE_HEIGHT) * hidden;
         camera.position.set(state.x, eyeHeight, state.z);
-        camera.rotation.set(pitch * (1 - hidden), -yaw - Math.PI / 2, 0);
-        const targetFov = baseFov + hidden * (49 - baseFov);
+        const hidePitch = Math.max(-HIDE_PITCH_LIMIT, Math.min(HIDE_PITCH_LIMIT, pitch));
+        const viewPitch = pitch * (1 - hidden) + hidePitch * hidden;
+        camera.rotation.set(viewPitch, -yaw - Math.PI / 2, 0);
+        const targetFov = baseFov + hidden * (58 - baseFov);
         if (Math.abs(camera.fov - targetFov) > 0.01) {
           camera.fov = targetFov;
           camera.updateProjectionMatrix();

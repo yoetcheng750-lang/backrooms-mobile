@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generate } from './maze';
 import { createLevel0, reachableCells, validateLevel } from './level';
-import { canEnterHideSpot, generateHideSpots, interpolateHidePosition } from './hiding';
+import { canEnterHideSpot, generateHideSpots, hideViewYaw, interpolateHidePosition } from './hiding';
 import { placeLevel } from './level';
 
 describe('墙体凹室候选', () => {
@@ -59,6 +59,23 @@ describe('墙体凹室候选', () => {
     expect(canEnterHideSpot({ x: 8, z: 7.5 }, 0, spot)).toBe(true);
     expect(canEnterHideSpot({ x: 6.5, z: 7.5 }, 0, spot)).toBe(false);
     expect(canEnterHideSpot({ x: 8, z: 7.5 }, Math.PI, spot)).toBe(false);
+  });
+
+  it('进入凹室后视线朝向洞口，不能朝向凹室背板', () => {
+    const directions = [
+      { dx: 1, dz: 0, yaw: 0, expected: Math.PI },
+      { dx: -1, dz: 0, yaw: Math.PI, expected: 0 },
+      { dx: 0, dz: 1, yaw: Math.PI / 2, expected: -Math.PI / 2 },
+      { dx: 0, dz: -1, yaw: -Math.PI / 2, expected: Math.PI / 2 },
+    ];
+    for (const direction of directions) {
+      const spot = {
+        id: 'hide-direction', wall: { gx: 1, gy: 1, dx: direction.dx, dz: direction.dz },
+        entryX: 0, entryZ: 0, insideX: 0, insideZ: 0, yaw: direction.yaw,
+      };
+      const actual = hideViewYaw(spot);
+      expect(Math.atan2(Math.sin(actual - direction.expected), Math.cos(actual - direction.expected))).toBeCloseTo(0, 8);
+    }
   });
 
   it('进入和离开动画都平滑地连接入口与凹室内部', () => {

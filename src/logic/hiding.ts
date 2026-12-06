@@ -121,6 +121,12 @@ export function canEnterHideSpot(
   return Math.abs(difference) <= (55 * Math.PI) / 180;
 }
 
+/** 躲藏时视线必须朝向洞口，而不是朝向凹室背板。 */
+export function hideViewYaw(spot: HideSpot): number {
+  const yaw = spot.yaw + Math.PI;
+  return Math.atan2(Math.sin(yaw), Math.cos(yaw));
+}
+
 /** 以平滑曲线推进进洞/出洞动画；progress 为 0..1。 */
 export function interpolateHidePosition(spot: HideSpot, progress: number, entering: boolean): { x: number; z: number } {
   const p = Math.max(0, Math.min(1, progress));
