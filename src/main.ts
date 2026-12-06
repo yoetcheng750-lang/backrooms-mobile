@@ -50,6 +50,8 @@ let godMode = false;
 let flyLift = 0;
 /** 由 begin() 注册：上帝模式切换时用来刷新蹲下键的文案与状态 */
 let refreshCrouchUi: (() => void) | undefined;
+/** 由 begin() 注册：开上帝模式时若正躲在洞里，先退出来 */
+let exitHidingForFlight: (() => void) | undefined;
 
 interface Settings {
   quality: QualityLevel;
@@ -1077,6 +1079,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const hideCooldowns = new Map<string, number>();
 
   refreshCrouchUi = updateCrouchButton;
+  exitHidingForFlight = () => {
+    if (activeHideSpot && !hideTransition) toggleCrouchOrHide();
+  };
 
   function updateCrouchButton(): void {
     crouchButton?.classList.toggle('on', crouching || !!activeHideSpot || !!hideTransition);
@@ -1449,6 +1454,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
     try {
       if (frameTime > 0) {
         const dt = Math.min(frameTime, 0.1);
+        // 帧内缓存（梦魇明暗判定）必须在这一帧任何查询之前失效
+        world.beginFrame();
         if (dying > 0) {
           dying += dt;
           const creature = dangerReason === 'bacteria' || dangerReason === 'hound' || dangerReason === 'skinstealer' || dangerReason === 'wanderer';
@@ -1469,7 +1476,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const look = input.takeLook();
         yaw += look.yaw;
         pitch = Math.max(-1.2, Math.min(1.2, pitch + look.pitch));
-        if (input.state.crouch && !crouchKeyWasDown) toggleCrouchOrHide();
+        // 上帝模式下蹲下键兼作下降，不再触发蹲下/躲藏；
+        // 否则一旦躲进洞口，stepPlayer 会被 hidden 分支跳过，人就没法飞了。
+        if (!godMode && input.state.crouch && !crouchKeyWasDown) toggleCrouchOrHide();
         crouchKeyWasDown = !!input.state.crouch;
         advanceHideTransition(dt);
         const hiding = !!activeHideSpot || !!hideTransition;
@@ -1483,12 +1492,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
           noclip: godMode,
           lift: flyLift,
         }, dt);
-        // 上帝模式：体力与理智锁死在满值，倒计时不推进
+        // 上帝模式：体力在这里锁（stepPlayer 已经扣完，下一帧也不会累加）
         if (godMode) {
           player.stamina = 1;
           player.exhausted = false;
-          sanity = 1;
-          zeroElapsed = 0;
         }
 
         let speed = result.speed;
@@ -1512,6 +1519,12 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const delta = Math.min(frameTime, 0.5);
         const lit = world.isNightmareLit(player.x, player.z, player, yaw, pitch);
         sanity = stepSanity(sanity, delta);
+        // 上帝模式：理智锁定要放在 stepSanity 之后 —— 放在前面会被这一步直接覆盖掉，
+        // 表现为开着上帝模式理智还在往下掉。
+        if (godMode) {
+          sanity = 1;
+          zeroElapsed = 0;
+        }
         refreshSanity();
         const sanityLost = sanity === 0;
         zeroElapsed = sanityLost ? zeroElapsed + delta : 0;
@@ -2850,6 +2863,9 @@ function bindSettings(): void {
 
   /** 上升键只在上帝模式开启时出现；蹲下键切成下行形态 */
   function syncFlyUi(): void {
+    // 开启上帝模式时如果正躲在洞里，先退出来：躲藏期间 stepPlayer 不执行，
+    // 留着会让飞行完全失效（按上升键没反应）。
+    if (godMode) exitHidingForFlight?.();
     flyUpButton?.classList.toggle('hidden', !godMode);
     const crouch = document.getElementById('btnCrouch');
     crouch?.classList.toggle('is-descend', godMode);

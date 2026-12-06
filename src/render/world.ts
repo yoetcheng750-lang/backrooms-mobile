@@ -72,6 +72,8 @@ export interface EntityView {
 }
 
 export interface WorldRender {
+  /** 每帧最开头调用一次，用于让帧内缓存失效 */
+  beginFrame(): void;
   readonly camera: PerspectiveCamera;
   setQuality(preset: QualityPreset, textures: BakedLibrary): void;
   setShadows(value: ShadowQuality): void;
@@ -711,6 +713,12 @@ export function createWorld(init: WorldInit): WorldRender {
   }
 
   return {
+    /** 每帧最开头调用一次：推进明暗判定缓存的世代号，让上一帧结果整体失效。
+     *  必须在任何 isNightmareLit 调用之前执行 —— 之前放在 render() 里，
+     *  而调用方在 render() 之前就查询了，导致缓存一直在用上一帧的结论。 */
+    beginFrame() {
+      litGeneration = litGeneration >= 0xffffffff ? 1 : litGeneration + 1;
+    },
     camera,
     getAudioLights,
     isNightmareLit(x, z, observer, yaw, pitch) {
@@ -768,8 +776,6 @@ export function createWorld(init: WorldInit): WorldRender {
     },
     render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying = 0, hideBlend = 0) {
       elapsed += dt;
-      // 每帧推进一次，上一帧的明暗判定缓存自然失效（不需要清数组）
-      litGeneration = litGeneration >= 0xffffffff ? 1 : litGeneration + 1;
       const motion = grabPose(dying, reducedMotion.matches);
       const baseFov = camera.aspect > 1.4 ? 60 : 74;
 
