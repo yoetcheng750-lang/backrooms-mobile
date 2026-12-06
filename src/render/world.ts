@@ -514,6 +514,10 @@ export function createWorld(init: WorldInit): WorldRender {
     tubes.setColorAt(index * 2 + 1, lampColor);
   }
   let lastLightCell = -1;
+  // isNightmareLit 的帧内缓存：stamp 记录写入世代，整帧只递增一次世代号即可整体失效
+  const litStamp = new Uint32Array(grid.w * grid.h);
+  const litResult = new Uint8Array(grid.w * grid.h);
+  let litGeneration = 1;
   function placeLights(state: PlayerState): void {
     const gx = Math.floor(state.x / CELL_SIZE_METERS);
     const gy = Math.floor(state.z / CELL_SIZE_METERS);
@@ -710,16 +714,30 @@ export function createWorld(init: WorldInit): WorldRender {
     camera,
     getAudioLights,
     isNightmareLit(x, z, observer, yaw, pitch) {
+      // 梦魇每 2 秒会在 11x11 格里逐个试位置（最多 121 次），
+      // 而每次都要扫上千盏灯 + 若干次 countWalls，峰值二十多万次运算。
+      // 按格子做帧内缓存：同一帧内同一个格子只算一次。
+      const cacheKey = Math.floor(z / CELL_SIZE_METERS) * grid.w + Math.floor(x / CELL_SIZE_METERS);
+      if (litStamp[cacheKey] === litGeneration) return litResult[cacheKey] === 1;
       const radius = powered ? 6.5 : 5;
       if (lamps.some((lamp) => (lamp.x - x) ** 2 + (lamp.z - z) ** 2 < radius ** 2 * outputFor(lamp) &&
-        countWalls(grid, x, z, lamp.x, lamp.z) === 0)) return true;
-      if (!torchOn) return false;
-      const dx = x - observer.x;
-      const dz = z - observer.z;
-      const distance = Math.hypot(dx, dz);
-      return distance < torch.distance &&
-        (Math.cos(yaw) * dx + Math.sin(yaw) * dz) * Math.cos(pitch) >= distance * Math.cos(torch.angle) &&
-        countWalls(grid, observer.x, observer.z, x, z) === 0;
+        countWalls(grid, x, z, lamp.x, lamp.z) === 0)) {
+        litStamp[cacheKey] = litGeneration;
+        litResult[cacheKey] = 1;
+        return true;
+      }
+      let lit = false;
+      if (torchOn) {
+        const dx = x - observer.x;
+        const dz = z - observer.z;
+        const distance = Math.hypot(dx, dz);
+        lit = distance < torch.distance &&
+          (Math.cos(yaw) * dx + Math.sin(yaw) * dz) * Math.cos(pitch) >= distance * Math.cos(torch.angle) &&
+          countWalls(grid, observer.x, observer.z, x, z) === 0;
+      }
+      litStamp[cacheKey] = litGeneration;
+      litResult[cacheKey] = lit ? 1 : 0;
+      return lit;
     },
     setNightmare(presence) {
       nightmareSprite.visible = !!presence && !!nightmareTexture.image;
@@ -750,6 +768,8 @@ export function createWorld(init: WorldInit): WorldRender {
     },
     render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying = 0, hideBlend = 0) {
       elapsed += dt;
+      // 每帧推进一次，上一帧的明暗判定缓存自然失效（不需要清数组）
+      litGeneration = litGeneration >= 0xffffffff ? 1 : litGeneration + 1;
       const motion = grabPose(dying, reducedMotion.matches);
       const baseFov = camera.aspect > 1.4 ? 60 : 74;
 

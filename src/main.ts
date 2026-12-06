@@ -394,6 +394,9 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   document.getElementById('hudLevel')!.textContent = level.name;
   let initializedWorld: WorldRender | undefined;
   let exitTimer = 0;
+  /** 威胁隔墙数缓存与计时（音频衰减用，0.15s 刷新） */
+  let threatWalls = 2;
+  let threatWallTimer = 0;
   const timers = new Set<number>();
   function later(action: () => void, delay: number): number {
     const timer = window.setTimeout(() => {
@@ -1534,6 +1537,14 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         }
         interactionSounds.length = 0;
         const dist = visibleEntity ? Math.sqrt(nearestSq) : Infinity;
+        // threatWalls：隔墙数缓存，0.15 秒刷新一次
+        threatWallTimer -= dt;
+        if (threatWallTimer <= 0 || !visibleEntity) {
+          threatWallTimer = 0.15;
+          threatWalls = visibleEntity && dist <= 40
+            ? countWalls(activeGrid, player.x, player.z, visibleEntity.x, visibleEntity.z)
+            : 2;
+        }
         const stress = Math.max(0, Math.min(1, 1 - dist / 22));
         if (soundDirection) {
           if (settings.soundDirection && visibleEntity && dist <= 25 && dist > 0.1) {
@@ -1607,7 +1618,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
             x: visibleEntity.x, y: 1.22, z: visibleEntity.z,
             behind: Math.cos(Math.atan2(visibleEntity.z - player.z, visibleEntity.x - player.x) - yaw) < 0,
             pan: Math.sin(Math.atan2(visibleEntity.z - player.z, visibleEntity.x - player.x) - yaw),
-            walls: dist <= 40 ? countWalls(activeGrid, player.x, player.z, visibleEntity.x, visibleEntity.z) : 2,
+            // 隔墙数只用于音频衰减，不需要帧级精度；每 0.15 秒重算一次
+            walls: threatWalls,
           } : undefined,
         });
 
