@@ -187,6 +187,8 @@ function showError(stage: string, error: unknown): void {
 
 function showMenuScreen(heading: string, buttonText: string, tipText: string): void {
   showScreen('menu');
+  // 只有通关结算会重新填这块；其它入口（启动、返回菜单）先清掉，避免残留上一局成绩
+  document.getElementById('runSummary')?.classList.add('hidden');
   const title = menu.querySelector('h1')!;
   const first = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
   title.textContent = heading;
@@ -723,7 +725,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         const pending: ItemStack[] = [];
         for (const entry of loot) {
           const added = addItem(inventory, entry.id, entry.count);
-          if (added > 0) gained.push(`${ITEMS[entry.id].name}${added > 1 ? ` ×${added}` : ''}`);
+          if (added > 0) {
+            gained.push(`${ITEMS[entry.id].name}${added > 1 ? ` ×${added}` : ''}`);
+            itemsFound += added;
+          }
           if (added < entry.count) pending.push({ id: entry.id, count: entry.count - added });
         }
 
@@ -733,6 +738,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
         } else {
           remainingLoot.delete(def.id);
           setProp(def.id, 'open');
+          propsOpened += 1;
           notify(`获得 ${gained.join('、')}`, 'good');
         }
 
@@ -1008,6 +1014,34 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   }, 25000);
   sig.addEventListener('abort', () => window.clearInterval(autoSaveTimer));
 
+  /** 通关结算：用时 / 死亡 / 拾取 / 开启的容器 / 难度，并给一个粗略评级 */
+  function renderRunSummary(seconds: number): void {
+    const box = document.getElementById('runSummary');
+    if (!box) return;
+    const mm = Math.floor(seconds / 60);
+    const ss = seconds % 60;
+    const timeText = mm > 0 ? `${mm} 分 ${ss} 秒` : `${ss} 秒`;
+    const diffLabel = DIFFICULTIES[settings.difficulty ?? 'standard'].label;
+
+    // 评级：零死亡 + 快通关最好，死得多或拖得久往下掉
+    let grade = 'S';
+    if (deathCount > 0) grade = 'A';
+    if (deathCount >= 2 || seconds > 900) grade = 'B';
+    if (deathCount >= 4 || seconds > 1500) grade = 'C';
+
+    const rows: Array<[string, string]> = [
+      ['用时', timeText],
+      ['死亡', deathCount === 0 ? '一次都没有' : `${deathCount} 次`],
+      ['拾取物资', `${itemsFound} 件`],
+      ['开启容器', `${propsOpened} 个`],
+      ['难度', diffLabel],
+    ];
+    box.innerHTML = rows
+      .map(([k, v]) => `<div class="run-summary__row"><span>${k}</span><b>${v}</b></div>`)
+      .join('') + `<div class="run-summary__grade">评级 ${grade}</div>`;
+    box.classList.remove('hidden');
+  }
+
   function finishLevel(): void {
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
     const next = map.id === 'level-0' ? 'level-1' : map.id === 'level-1' ? 'level-2' : undefined;
@@ -1030,7 +1064,8 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
       }
     }
     stop();
-    showMenuScreen('你离开了这一层', '再玩一次', `用时 ${seconds} 秒 · ${map.code} 已通关`);
+    renderRunSummary(seconds);
+    showMenuScreen('你离开了这一层', '再玩一次', `${map.code} · ${map.name}`);
     const again = menu.querySelector<HTMLButtonElement>('[data-action="start"]')!;
     again.onclick = () => location.reload();
     startMenuScene();
@@ -1230,6 +1265,10 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   let yaw = Number.isFinite(savedYaw) ? savedYaw : facing;
   let pitch = Number.isFinite(savedPitch) ? Math.max(-1.2, Math.min(1.2, savedPitch)) : 0;
   let dying = 0; // 0 = 活着；>0 = 死亡镜头进度（秒）
+  // 本局统计：通关结算用
+  let deathCount = 0;
+  let itemsFound = 0;
+  let propsOpened = 0;
   let hudElapsed = 0;
   let hudFrames = 0;
 
@@ -1302,6 +1341,7 @@ async function begin(slot: SaveSlot | null = null): Promise<void> {
   const deathTape = createDeathTape(canvas);
   function beginDeath(cause: DeathCause): void {
     if (dying > 0 || exitTimer) return;
+    deathCount += 1;
     dangerReason = cause;
     dying = 0.0001;
     showScreen('cutscene');

@@ -77,6 +77,37 @@ html, body {
 #menuItems button:disabled:hover::before { opacity: 0; }
 .soon { font-size: 9px; letter-spacing: 1px; color: var(--faint); margin-left: 6px; }
 
+.run-summary {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 214, 130, .22);
+  background: rgba(0, 0, 0, .34);
+}
+
+.run-summary__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: rgba(243, 234, 216, .82);
+}
+
+.run-summary__row b {
+  color: #ffe9b8;
+  font-weight: 600;
+}
+
+.run-summary__grade {
+  font-size: 15px;
+  letter-spacing: .12em;
+  color: #ffd88a;
+  text-align: center;
+  padding-top: 2px;
+}
+
 .tip {
   margin: 14px 0 0; max-width: 30em;
   font-size: 11px; line-height: 1.7; color: var(--faint);
