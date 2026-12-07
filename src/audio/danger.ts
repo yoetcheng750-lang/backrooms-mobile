@@ -102,7 +102,7 @@ export function createDangerAudio(ctx: AudioContext, output: AudioNode, noise: A
   const clock: GrowlClock = { near: false, remaining: 0 };
 
   for (let index = 1; index <= 4; index += 1) {
-    void fetch(`${import.meta.env.BASE_URL}audio/entity/growl-${index}.ogg`, { signal: abort.signal })
+    void fetch(`./audio/entity/growl-${index}.ogg`, { signal: abort.signal })
       .then((response) => {
         if (!response.ok) throw new Error('嘶吼音频未找到');
         return response.arrayBuffer();

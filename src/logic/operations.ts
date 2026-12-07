@@ -21,6 +21,7 @@ export const SHUTTER_SECONDS = GAME_CONFIG.operations.shutterSeconds;
 export const ESCAPE_SECONDS = GAME_CONFIG.operations.escapeSeconds;
 export const LIGHT_SECONDS = GAME_CONFIG.operations.lightSeconds;
 export const LIGHT_RECHARGE = GAME_CONFIG.operations.lightRecharge;
+export const VALVE_SECONDS = GAME_CONFIG.operations.valveSeconds;
 
 export interface OperationSave {
   cells?: number;
@@ -28,6 +29,7 @@ export interface OperationSave {
   shutter?: number;
   escape?: number;
   health?: number;
+  steamAge?: number;
   zeroElapsed?: number;
   chocolate?: number;
   stamina?: number;
@@ -40,7 +42,7 @@ export function finiteRange(value: unknown, fallback: number, max: number, min =
 }
 
 export function steamPhase(time: number, index: number, emergency: boolean): 'pressure' | 'warning' | 'jet' | 'cooldown' {
-  const cycle = (emergency ? GAME_CONFIG.operations.steamEmergencyCycleSeconds : GAME_CONFIG.operations.steamCycleSeconds) + index % 3 * GAME_CONFIG.operations.steamCycleStep;
+  const cycle = steamCycle(index, emergency);
   const phase = (time + index * GAME_CONFIG.operations.steamPhaseOffset) % cycle;
   if (phase < cycle - GAME_CONFIG.operations.steamPressureTail) return 'pressure';
   if (phase < cycle - GAME_CONFIG.operations.steamWarningTail) return 'warning';
@@ -48,6 +50,10 @@ export function steamPhase(time: number, index: number, emergency: boolean): 'pr
   return 'cooldown';
 }
 
+function steamCycle(index: number, emergency: boolean): number {
+  const tuning = GAME_CONFIG.operations;
+  return (emergency ? tuning.steamEmergencyCycleSeconds : tuning.steamCycleSeconds) + index % 3 * tuning.steamCycleStep;
+}
 
 type Position = { readonly x: number; readonly z: number };
 
@@ -84,3 +90,32 @@ export const DEATH_ADVICE: Record<DeathCause, string> = {
   anomaly: '不要跨越已知危险异常区域，寻找可通行路线。',
   nightmare: '仅中等及以上难度：远距离持续注视梦魇 5 秒，不要靠近。',
 };
+
+/** Exact overlap of the moving player with active jet intervals, including frame boundaries. */
+export function steamExposureSeconds(
+  source: Position & { wall: WallMount }, from: Position, to: Position,
+  start: number, end: number, index: number, emergency: boolean,
+  openFrom = start, openUntil = end,
+): number {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+  const activeFrom = Math.max(start, openFrom);
+  const activeUntil = Math.min(end, openUntil);
+  if (activeUntil <= activeFrom) return 0;
+  const c = GAME_CONFIG.operations;
+  const cycle = steamCycle(index, emergency);
+  const offset = index * c.steamPhaseOffset;
+  const duration = end - start;
+  const at = (t: number) => ({x: from.x + (to.x-from.x)*(t-start)/duration, z: from.z + (to.z-from.z)*(t-start)/duration});
+  let total = 0;
+  for (let n = Math.floor((activeFrom + offset) / cycle); n <= Math.floor((activeUntil + offset) / cycle); n++) {
+    const a = Math.max(activeFrom, (n + 1) * cycle - offset - c.steamWarningTail);
+    const b = Math.min(activeUntil, (n + 1) * cycle - offset - c.steamJetTail);
+    if (b > a) total += (b-a)*steamExposure(source, at(a), at(b));
+  }
+  return Math.min(duration,total);
+}
+
+/** The visual gate, map marker and actual interaction must agree even on old saves. */
+export function canUseExit(levelId: string, powered: boolean, shutter: number, exitKey: string | undefined, targetId: string): boolean {
+  return powered && exitKey === targetId && (levelId !== 'level-1' || shutter === 0);
+}

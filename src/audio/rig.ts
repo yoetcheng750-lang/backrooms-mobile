@@ -161,7 +161,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
     let recorded: AudioBufferSourceNode | undefined;
     let recordedGain: GainNode | undefined;
     const controller = new AbortController();
-    void fetch(`${import.meta.env.BASE_URL}audio/hum/fluorescent-loop.ogg`, { signal: controller.signal })
+    void fetch(`./audio/hum/fluorescent-loop.ogg`, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error('可选荧光灯录音不存在');
         return response.arrayBuffer();

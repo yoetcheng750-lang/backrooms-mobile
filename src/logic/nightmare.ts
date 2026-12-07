@@ -1,10 +1,9 @@
 import type { DifficultyId } from '../config';
 import type { WorldPosition } from './encounter';
-import { countWalls } from './hearing';
-import { CELL_SIZE_METERS, isWalkable, type MazeGrid } from './maze';
+import { CELL_SIZE_METERS, isWalkable, isWalkableSegment, type MazeGrid } from './maze';
 
 /** 刷出后在玩家前方的距离范围 */
-const MIN_DISTANCE = 8;
+const MIN_DISTANCE = 2.2;
 const MAX_DISTANCE = 15;
 const SEARCH_CELLS = Math.ceil(MAX_DISTANCE / CELL_SIZE_METERS);
 /** 注视判定的角度余量：约 ±12° */
@@ -16,8 +15,6 @@ export const NIGHTMARE_HEIGHT = 1.66;
 export const NIGHTMARE_GAZE_SECONDS = 5;
 /** 灯变暗持续多久刷出 */
 export const NIGHTMARE_DARK_SECONDS = 2;
-/** 脱离距离：离太远直接放弃 */
-const ESCAPE_DISTANCE = 27;
 /** 靠近到这个距离就停下注视，不会贴脸；玩家自己走过去才会触发死亡 */
 const STOP_DISTANCE = 3.5;
 
@@ -74,6 +71,7 @@ export function createNightmare(grid: MazeGrid, grace: number, high: boolean, ra
   let time = 0;
   /** 灯已经暗了多久（连续变暗才计数） */
   let darkSeconds = 0;
+  let retry = 0;
   let active: NightmarePresence | undefined;
   /** 困难档靠得更快 */
   const approachSpeed = high ? 1.75 : 1.15;
@@ -81,26 +79,31 @@ export function createNightmare(grid: MazeGrid, grace: number, high: boolean, ra
   function clear(): void {
     active = undefined;
     darkSeconds = 0;
+    retry = 0;
   }
 
   /** 在玩家前方找一个可站、无遮挡的格子 */
   function pickSpawn(observer: NightmareObserver): WorldPosition | undefined {
     const gx = Math.floor(observer.x / CELL_SIZE_METERS);
     const gz = Math.floor(observer.z / CELL_SIZE_METERS);
-    const candidates: WorldPosition[] = [];
-    for (let y = gz - SEARCH_CELLS; y <= gz + SEARCH_CELLS; y += 1) {
-      for (let x = gx - SEARCH_CELLS; x <= gx + SEARCH_CELLS; x += 1) {
+    const candidates: WorldPosition[] = [], side: WorldPosition[] = [];
+    // Sample sub-cell positions, not only centers: tight corners/short halls must work too.
+    for (let y = gz - SEARCH_CELLS; y <= gz + SEARCH_CELLS; y++) {
+      for (let x = gx - SEARCH_CELLS; x <= gx + SEARCH_CELLS; x++) {
         if (!isWalkable(grid, x, y)) continue;
-        const point = { x: (x + 0.5) * CELL_SIZE_METERS, z: (y + 0.5) * CELL_SIZE_METERS };
-        const meters = Math.hypot(point.x - observer.x, point.z - observer.z);
-        if (meters < MIN_DISTANCE || meters > MAX_DISTANCE) continue;
-        // 放在前方约 ±57° 内；没有别的筛选，保证一定挑得出来
-        if (facing(observer, point) < 0.55) continue;
-        if (countWalls(grid, observer.x, observer.z, point.x, point.z)) continue;
-        candidates.push(point);
+        for (const [ox, oz] of [[.5,.5],[.2,.5],[.8,.5],[.5,.2],[.5,.8]] as const) {
+          const point = { x: (x + ox) * CELL_SIZE_METERS, z: (y + oz) * CELL_SIZE_METERS };
+          const meters = Math.hypot(point.x - observer.x, point.z - observer.z);
+          if (meters < MIN_DISTANCE || meters > MAX_DISTANCE) continue;
+          if (!isWalkableSegment(grid, observer.x, observer.z, point.x, point.z)) continue;
+          const dot = facing(observer, point);
+          if (dot >= .72) candidates.push(point);
+          else side.push(point);
+        }
       }
     }
-    return candidates[Math.floor(random() * candidates.length)];
+    const pool = candidates.length ? candidates : side;
+    return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
   }
 
   return {
@@ -122,9 +125,10 @@ export function createNightmare(grid: MazeGrid, grace: number, high: boolean, ra
         const dx = observer.x - active.x;
         const dz = observer.z - active.z;
         const meters = Math.hypot(dx, dz);
+        const visible = canInteract && isWalkableSegment(grid, observer.x, observer.z, active.x, active.z);
 
         // 主动靠近到注视距离就停住
-        if (canInteract && meters > STOP_DISTANCE && countWalls(grid, observer.x, observer.z, active.x, active.z) === 0) {
+        if (visible && meters > STOP_DISTANCE) {
           const step = Math.min(approachSpeed * seconds, meters - STOP_DISTANCE);
           if (step > 0) {
             const x = active.x + (dx / meters) * step;
@@ -136,12 +140,6 @@ export function createNightmare(grid: MazeGrid, grace: number, high: boolean, ra
           }
         }
 
-        if (meters > ESCAPE_DISTANCE) {
-          clear();
-          return {};
-        }
-
-        const visible = canInteract && countWalls(grid, observer.x, observer.z, active.x, active.z) === 0;
         if (visible && meters <= KILL_DISTANCE) return { presence: active, killed: true };
 
         const watching = visible && facing(observer, active) >= GAZE_COS;
@@ -160,12 +158,12 @@ export function createNightmare(grid: MazeGrid, grace: number, high: boolean, ra
       }
 
       const darkNow = !isLit({ x: observer.x, z: observer.z });
-      darkSeconds = darkNow ? darkSeconds + seconds : 0;
-      if (darkSeconds + 1e-8 < NIGHTMARE_DARK_SECONDS) return {};
-
-      darkSeconds = 0;
+      darkSeconds = darkNow ? Math.min(NIGHTMARE_DARK_SECONDS, darkSeconds + seconds) : 0;
+      retry = Math.max(0, retry - seconds);
+      if (darkSeconds + 1e-8 < NIGHTMARE_DARK_SECONDS || retry > 1e-8) return {};
       const point = pickSpawn(observer);
-      if (!point) return {};
+      if (!point) { retry = .25; return {}; }
+      darkSeconds = 0;
       active = { ...point, gazeSeconds: 0 };
       return { presence: active, watching: facing(observer, active) >= GAZE_COS, spawned: true };
     },

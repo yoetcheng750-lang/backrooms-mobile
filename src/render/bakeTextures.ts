@@ -292,7 +292,7 @@ async function readPackagedMaterial(kind: Exclude<MaterialKind, 'lamp'>, size: n
   const textures: Texture[] = [];
   try {
     for (const suffix of ['color', 'normal'] as const) {
-      const response = await fetch(`${import.meta.env.BASE_URL}materials/${kind}-${suffix}.webp`, { signal });
+      const response = await fetch(`./materials/${kind}-${suffix}.webp`, { signal });
       if (!response.ok) throw new Error(`材质 ${kind}-${suffix} 无法读取`);
       const bitmap = await createImageBitmap(await response.blob(), {
         resizeWidth: size, resizeHeight: size, resizeQuality: 'high', colorSpaceConversion: 'none', imageOrientation: 'flipY',

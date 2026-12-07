@@ -274,6 +274,34 @@ export function isWalkable(grid: MazeGrid, x: number, y: number): boolean {
   );
 }
 
+/** Check each grid cell crossed by a world-space segment, even at shallow corners. */
+export function isWalkableSegment(grid: MazeGrid, x0: number, z0: number, x1: number, z1: number): boolean {
+  let x = Math.floor(x0 / CELL_SIZE_METERS);
+  let y = Math.floor(z0 / CELL_SIZE_METERS);
+  const endX = Math.floor(x1 / CELL_SIZE_METERS);
+  const endY = Math.floor(z1 / CELL_SIZE_METERS);
+  if (!isWalkable(grid, x, y) || !isWalkable(grid, endX, endY)) return false;
+
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const stepX = Math.sign(dx);
+  const stepY = Math.sign(dz);
+  const strideX = CELL_SIZE_METERS / Math.abs(dx);
+  const strideY = CELL_SIZE_METERS / Math.abs(dz);
+  let nextX = dx === 0 ? Infinity : ((x + Number(dx > 0)) * CELL_SIZE_METERS - x0) / dx;
+  let nextY = dz === 0 ? Infinity : ((y + Number(dz > 0)) * CELL_SIZE_METERS - z0) / dz;
+
+  while (x !== endX || y !== endY) {
+    const crossX = x !== endX && (y === endY || nextX <= nextY + 1e-10);
+    const crossY = y !== endY && (x === endX || nextY <= nextX + 1e-10);
+    if (crossX && crossY && !isWalkable(grid, x + stepX, y) && !isWalkable(grid, x, y + stepY)) return false;
+    if (crossX) { x += stepX; nextX += strideX; }
+    if (crossY) { y += stepY; nextY += strideY; }
+    if (!isWalkable(grid, x, y)) return false;
+  }
+  return true;
+}
+
 /** Start facing down a clear aisle instead of into the nearest wall. */
 export function spawnYaw(grid: MazeGrid): number {
   const { x, y } = grid.spawn;

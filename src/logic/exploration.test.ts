@@ -6,14 +6,14 @@ import { openLevels } from './levels';
 import { CAUSE_LABELS, DEATH_ADVICE } from './operations';
 
 describe('exploration integration invariants', () => {
-  it('keeps original rows and objectives; both pockets are isolated and internally reachable (96 layouts)', () => {
+  it('keeps original rows and objectives; generated pockets are isolated and internally reachable (96 layouts)', () => {
     for (const map of openLevels()) for (let seed = 0; seed < 32; seed++) {
       const grid = generate(seed, map.size, map.style);
       const level = createLevel(grid, grid.spawn.x, grid.spawn.y, map, seed);
       const result = addExploration(grid, level, seed);
       expect(result.grid.cells.slice(0, grid.cells.length)).toEqual(grid.cells);
       expect(result.level.props.slice(0, level.props.length)).toEqual(level.props);
-      expect(result.pockets).toHaveLength(2);
+      expect(result.pockets).toHaveLength(map.id === 'level-2' ? 2 : 1);
       const walkable = { ...result.grid, cells: result.grid.cells.slice() };
       if (grid.warehouseExit) { const gate = grid.warehouseExit.gate; walkable.cells[gate.y * grid.w + gate.x] = 0; }
       const reachable = reachableCells(walkable, grid.spawn.x, grid.spawn.y);

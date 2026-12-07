@@ -65,7 +65,7 @@ export const LEVEL0_QUESTS: readonly QuestDef[] = [
     title: '任务目标',
     steps: [
       { id: 'breakers', text: '寻找并开启配电箱', need: 2 },
-      { id: 'cells', text: '向总闸装入三块任务电池', need: 3, requires: ['breakers'] },
+      { id: 'cells', text: '向总闸装入三块任务电池', need: GAME_CONFIG.operations.batteriesRequired, requires: ['breakers'] },
       { id: 'mains', text: '启动总闸', requires: ['cells'] },
       { id: 'escape', text: '找到出口并离开', requires: ['mains'] },
     ],
@@ -346,7 +346,7 @@ export function validateLevel(
   }
   if (level.exitOptions) {
     const total = level.props.reduce((sum, prop) => sum + (prop.loot ?? []).reduce((n, item) => n + (item.id === 'power_cell' ? item.count : 0), 0), 0);
-    if (total < 3) problems.push('任务电池不足');
+    if (total < GAME_CONFIG.operations.batteriesRequired) problems.push('任务电池不足');
     if (!level.exitOptions.length) problems.push('总闸附近无可用出口');
     if (mode === 'level-2' && !level.props.some((prop) => prop.loot?.some((item) => item.id === 'wrench'))) problems.push('缺少重型管钳');
   }
@@ -356,18 +356,18 @@ export function validateLevel(
 
 export function requiredObjectives(levelId: string, exitId = 'exit'): string[] {
   if (levelId === 'level-1') return ['mains', 'light-1', 'light-2', 'light-3', exitId];
-  if (levelId === 'level-2') return ['mains', 'isolation-1', 'isolation-2', exitId];
+  if (levelId === 'level-2') return ['mains', 'isolation-1', 'isolation-2', 'steam-1', 'steam-2', 'steam-3', 'steam-4', exitId];
   return ['breaker-1', 'breaker-2', 'mains', exitId];
 }
 
 const PARKING_STEPS: QuestDef['steps'] = [
-  { id: 'cells', text: '从车辆、木箱和维修柜搜寻任务电池，并装入卷帘门电源', need: 3 },
+  { id: 'cells', text: '从车辆、木箱和维修柜搜寻任务电池，并装入卷帘门电源', need: GAME_CONFIG.operations.batteriesRequired },
   { id: 'mains', text: '启动卷帘门并避开机械噪声', requires: ['cells'] },
   { id: 'escape', text: '卷帘门升起后前往 Level 2 入口', requires: ['mains'] },
 ];
 const PIPE_STEPS: QuestDef['steps'] = [
   { id: 'isolation', text: '手持重型管钳关闭两处主回路隔离阀', need: 2 },
-  { id: 'cells', text: '向应急系统装入三块任务电池', need: 3, requires: ['isolation'] },
+  { id: 'cells', text: '向应急系统装入三块任务电池', need: GAME_CONFIG.operations.batteriesRequired, requires: ['isolation'] },
   { id: 'mains', text: '启动应急供电', requires: ['cells'] },
   { id: 'escape', text: '高压过载前找到逃生门', requires: ['mains'] },
 ];
@@ -395,27 +395,16 @@ export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map:
   });
   const depth = Math.max(...reach.values());
   function availableWalls() { return wallCandidates.filter(cell => !occupied.has(cell.key)); }
-  function add(id: string, name: string, feature: Operation, fraction: number, loot?: PropDef['loot'], circuit?: string): boolean {
-    // 原来候选为空就直接 return，不报错也不重试：
-    // 极端情况下 steam-1..4 一个都放不下，整关的危险机制会静默消失，
-    // 而 requiredObjectives 只查 mains/isolation/exit，查不出这种缺失。
-    // 现在退化为「在剩余候选里按距离挑最接近的」，一个候选都没有才失败并记录。
+  function add(id: string, name: string, feature: Operation, fraction: number, loot?: PropDef['loot'], circuit?: string): void {
     const preferred = availableWalls().filter(c => !grid.warehouseExit || c.x < grid.warehouseExit.gate.x);
     const pool = preferred.length ? preferred : availableWalls();
-    if (!pool.length) {
-      missingProps.push(`${id}(${feature})`);
-      return false;
-    }
+    if (!pool.length) return;
     pool.sort((a, b) => Math.abs(a.dist - depth * fraction) - Math.abs(b.dist - depth * fraction));
     const window = Math.max(1, Math.min(6, pool.length));
     const cell = pool[(seed >>> 0) % window]!;
     occupied.add(cell.key);
     props.push({ id, name, feature, circuit, kind: 'locker', radius: 2.5, ...wallPosition(cell, 0.32), loot });
-    return true;
   }
-
-  /** 放不下的物件（墙面不够时），交给 validateLevel 报告 */
-  const missingProps: string[] = [];
 
   const stock = { id: 'power_cell', count: 1 } as const;
   const snack = { id: 'chocolate', count: 1 } as const;
@@ -487,17 +476,18 @@ export function createLevel(grid: MazeGrid, spawnX: number, spawnY: number, map:
     const toEnd = end ? reachableCells(grid, end.x, end.y) : undefined;
     const mainLength = toEnd?.get(`${spawnX},${spawnY}`) ?? depth;
     const placedDepths: number[] = [];
-    const straightTunnels = availableWalls().filter(({ key, x, y, wall, dist }) =>
-      (!toEnd || dist + (toEnd.get(key) ?? Infinity) === mainLength) &&
+    const straightTunnels = availableWalls().filter(({ x, y, wall }) =>
       !isWalkable(grid, x - wall.dx, y - wall.dz) &&
       isWalkable(grid, x + wall.dz, y - wall.dx) &&
       isWalkable(grid, x - wall.dz, y + wall.dx));
+    const mainTunnels = straightTunnels.filter(({ key, dist }) => !toEnd || dist + (toEnd.get(key) ?? Infinity) === mainLength);
     for (let i = 1; i <= 4; i += 1) {
       const cutoff = props.find(prop => prop.id === `valve-${i}`);
       const valveDepth = cutoff?.wall ? reach.get(`${cutoff.wall.gx},${cutoff.wall.gy}`) : undefined;
       const targetDepth = Math.max(i * 0.2 * mainLength, (valveDepth ?? 0) + 4);
-      const candidates = straightTunnels.filter(cell => !occupied.has(cell.key) &&
-        !placedDepths.some(depth => Math.abs(depth - cell.dist) < 5));
+      const onPath = mainTunnels.filter(cell => !occupied.has(cell.key));
+      const separated = onPath.filter(cell => !placedDepths.some(depth => Math.abs(depth - cell.dist) < 5));
+      const candidates = separated.length ? separated : onPath.length ? onPath : straightTunnels.filter(cell => !occupied.has(cell.key));
       candidates.sort((a, b) => Math.abs(a.dist - targetDepth) - Math.abs(b.dist - targetDepth));
       const cell = candidates[0];
       if (!cell) continue;

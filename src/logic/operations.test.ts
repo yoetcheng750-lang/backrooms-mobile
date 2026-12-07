@@ -57,12 +57,12 @@ it('三关 96 个种子，任务物资和预设门可走到，总闸附近的门
 }, 20_000);
 
 it('蒸汽在压力、预警、喷射、冷却四个阶段循环', () => {
-  // 周期 11s，压力 6s、预警 1.4s、喷射 1.2s、冷却 2.4s
-  expect([2, 6.5, 8.5, 10.3, 11.5].map(t => steamPhase(t, 0, false)))
+  // 周期 11s，压力 4.4s、预警 1.4s、喷射 4s、冷却 1.2s
+  expect([2, 5, 8.5, 10.3, 11.5].map(t => steamPhase(t, 0, false)))
     .toEqual(['pressure', 'warning', 'jet', 'cooldown', 'pressure']);
-  // 紧急周期 9s：压力 4s、预警 1.4s、喷射 1.2s、冷却 2.4s
+  // 紧急周期 9s：压力 2.4s、预警 1.4s、喷射 4s、冷却 1.2s
   expect(steamPhase(6.5, 0, true)).toBe('jet');
-  expect(steamPhase(4.5, 0, true)).toBe('warning');
+  expect(steamPhase(3, 0, true)).toBe('warning');
 });
 
 it('扣任务电池失败时不会部分扣除，也不会消耗手电电池', () => {
@@ -81,4 +81,13 @@ it('蒸汽以实际经过时间结算，快跑穿过会受伤，离开喷射带�
   expect(steamExposure(source, { x: 2.7, z: 0 }, { x: 2.7, z: 4 })).toBeCloseTo(0.515);
   expect(steamExposure(source, { x: 2.7, z: 0 }, { x: 2.7, z: 0 })).toBe(0);
   expect(steamExposure(source, { x: 3.1, z: 1.5 }, { x: 3.1, z: 1.5 })).toBe(0);
+});
+
+import { canUseExit } from './operations';
+it('a saved exit key cannot bypass the Level 1 shutter, power, or selected door',()=>{
+  expect(canUseExit('level-1',true,.01,'exit-a','exit-a')).toBe(false);
+  expect(canUseExit('level-1',true,0,'exit-a','exit-a')).toBe(true);
+  expect(canUseExit('level-1',false,0,'exit-a','exit-a')).toBe(false);
+  expect(canUseExit('level-1',true,0,'exit-a','exit-b')).toBe(false);
+  expect(canUseExit('level-2',true,0,'exit-a','exit-a')).toBe(true);
 });

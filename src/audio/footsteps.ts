@@ -1,7 +1,7 @@
 import { holdAudioParam } from './automation';
 import type { MoveMode } from '../logic/player';
 
-const STEP_SOURCES = [1, 2, 3, 4].map((index) => `${import.meta.env.BASE_URL}audio/step/carpet-${index}.ogg`);
+const STEP_SOURCES = [1, 2, 3, 4].map((index) => `./audio/step/carpet-${index}.ogg`);
 const FADE_ON_STOP = 0.035;
 
 type Gait = 'walk' | 'jog' | 'run' | 'crouch';

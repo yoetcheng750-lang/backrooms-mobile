@@ -23,6 +23,8 @@ try {
   await page.route(`${base}**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const path = pathname === '/' ? 'index.html' : pathname.slice(1);
+    // The separate intro smoke serves video ranges. This suite checks the UI and WebGL error path.
+    if (path === 'intro/level0-arrival.mp4') return route.fulfill({ status: 404 });
     const ext = path.split('.').at(-1);
     const type = { html: 'text/html', css: 'text/css', js: 'text/javascript',
                    ogg: 'audio/ogg', png: 'image/png', jpg: 'image/jpeg',
@@ -43,6 +45,10 @@ try {
     };
   });
   await page.goto(base);
+  await visible(page, '#menu');
+  await page.locator('#startup').waitFor({ state: 'detached' });
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'quit');
 
   // 1. 设置：打开 → 分类切换 → 关闭
   await page.locator('#menu [data-action="settings"]').tap();

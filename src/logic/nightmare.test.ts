@@ -42,24 +42,26 @@ it('刷出后不会因为灯重新亮起而消失', () => {
 
 it('被墙体挡住时刷不出来', () => {
   const blocked = corridor();
-  blocked.cells[5 * blocked.w + 7] = 0;
+  blocked.cells.fill(0); blocked.cells[5 * blocked.w + 5] = 1;
   expect(createNightmare(blocked, 0, false).advance(100, player, true, true, dark).presence).toBeUndefined();
 });
 
 it('盯着它满五秒就消失，中途移开视线要重新计', () => {
   const nightmare = createNightmare(corridor(), 0, false, () => 0);
-  nightmare.advance(2.1, player, true, true, dark);
-  expect(nightmare.advance(4, player, true, true, () => true).presence?.gazeSeconds).toBe(4);
+  const point=nightmare.advance(2.1, player, true, true, dark).presence!;
+  const watch={...player,yaw:Math.atan2(point.z-player.z,point.x-player.x)};
+  expect(nightmare.advance(4, watch, true, true, () => true).presence?.gazeSeconds).toBe(4);
   // 低头看地板 —— 视线断了，计数归零
-  expect(nightmare.advance(0.1, { ...player, pitch: 0.7 }, true, true, dark).presence?.gazeSeconds).toBe(0);
+  expect(nightmare.advance(0.1, { ...watch, pitch: 0.7 }, true, true, dark).presence?.gazeSeconds).toBe(0);
   // 重新盯满 5 秒，消失
-  expect(nightmare.advance(4.9, player, true, true, () => true).presence).toBeDefined();
-  expect(nightmare.advance(0.2, player, true, true, () => true).presence).toBeUndefined();
+  expect(nightmare.advance(4.9, watch, true, true, () => true).presence).toBeDefined();
+  expect(nightmare.advance(0.2, watch, true, true, () => true).presence).toBeUndefined();
 });
 
 it('接近梦魇会触发死亡，藏匿期间隔墙安全', () => {
   const nightmare = createNightmare(corridor(), 60, false, () => 0);
-  nightmare.advance(76, player, true, true, dark);
-  expect(nightmare.advance(0.1, { ...player, x: 24.5 }, false, false, dark).killed).toBeUndefined();
-  expect(nightmare.advance(0.1, { ...player, x: 24.5 }, false, true, dark).killed).toBe(true);
+  const presence=nightmare.advance(76, player, true, true, dark).presence!;
+  const near={ ...player, x:presence.x, z:presence.z };
+  expect(nightmare.advance(0.1, near, false, false, dark).killed).toBeUndefined();
+  expect(nightmare.advance(0.1, near, false, true, dark).killed).toBe(true);
 });

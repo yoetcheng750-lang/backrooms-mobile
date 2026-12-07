@@ -1,8 +1,8 @@
 import { CELL_SIZE_METERS } from './maze';
 import type { GridPoint, MazeGrid } from './maze';
 
-/** 玩家碰撞体半径（米）。后室走廊 3 米宽，0.3 米够过门。 */
 export const CHOCOLATE_SECONDS = 12;
+/** 玩家碰撞体半径（米）。后室走廊 3 米宽，0.3 米够过门。 */
 export const PLAYER_RADIUS = 0.3;
 
 export type MoveMode = 'idle' | 'walk' | 'jog' | 'run' | 'crouch';
@@ -97,6 +97,7 @@ export interface StepResult {
 
 /** 单步最大时长，超过就拆子步，防止低帧率穿墙。 */
 const MAX_SUBSTEP = 1 / 90;
+const MAX_PLAYER_FRAME = 0.25;
 const SOLVER_ITERATIONS = 4;
 const MOVE_DEADZONE = 0.12;
 const JOG_INPUT = 0.55;
@@ -151,15 +152,17 @@ function resolveCircle(
 ): { hitX: boolean; hitZ: boolean } {
   let hitX = false;
   let hitZ = false;
-  const reach = Math.ceil(radius / CELL_SIZE_METERS) + 1;
-  const cx = Math.floor(state.x / CELL_SIZE_METERS);
-  const cz = Math.floor(state.z / CELL_SIZE_METERS);
+  const radiusSquared = radius * radius;
 
   for (let iter = 0; iter < SOLVER_ITERATIONS; iter += 1) {
     let moved = false;
+    const minX = Math.floor((state.x - radius) / CELL_SIZE_METERS);
+    const maxX = Math.floor((state.x + radius) / CELL_SIZE_METERS);
+    const minZ = Math.floor((state.z - radius) / CELL_SIZE_METERS);
+    const maxZ = Math.floor((state.z + radius) / CELL_SIZE_METERS);
 
-    for (let gy = cz - reach; gy <= cz + reach; gy += 1) {
-      for (let gx = cx - reach; gx <= cx + reach; gx += 1) {
+    for (let gy = minZ; gy <= maxZ; gy += 1) {
+      for (let gx = minX; gx <= maxX; gx += 1) {
         if (!isSolid(grid, gx, gy)) continue;
 
         const rect = cellRect(gx, gy);
@@ -169,11 +172,12 @@ function resolveCircle(
         const dz = state.z - nearestZ;
         const dist2 = dx * dx + dz * dz;
 
-        if (dist2 > radius * radius) continue;
+        if (dist2 >= radiusSquared) continue;
 
         if (dist2 > 1e-9) {
           const dist = Math.sqrt(dist2);
           const push = radius - dist;
+          if (push <= 1e-9) continue;
           state.x += (dx / dist) * push;
           state.z += (dz / dist) * push;
           if (Math.abs(dx / dist) > Math.abs(dz / dist)) hitX = true;
@@ -228,8 +232,9 @@ export function stepPlayer(
   if (!Number.isFinite(dt) || dt <= 0) return { hitX, hitZ, speed: state.actualSpeed };
 
   const noclipNow = input.noclip === true;
-  const steps = Math.min(12, Math.max(1, Math.ceil(dt / MAX_SUBSTEP)));
-  const sub = dt / steps;
+  const elapsed = Math.min(dt, MAX_PLAYER_FRAME);
+  const steps = Math.ceil(elapsed / MAX_SUBSTEP);
+  const sub = elapsed / steps;
 
   // 输入方向（yaw = 0 面向 +X）
   let wishX = 0;
@@ -344,18 +349,18 @@ export function stepPlayer(
     if (lift !== 0) {
       const base = Number.isFinite(state.flyY) ? state.flyY! : 0;
       // 上限 220 米、下限 -60 米：够飞到天上和地下，又不会飞进数值深渊
-      state.flyY = Math.max(-60, Math.min(220, base + lift * FLY_SPEED * dt));
+      state.flyY = Math.max(-60, Math.min(220, base + lift * FLY_SPEED * elapsed));
     }
   } else if (state.flyY) {
     // 关掉上帝模式时不要瞬间落地：平滑降回地面。
     // 速度随高度递增（越高降得越快），避免在 200 米高空关模式要等十几秒才落地。
     const height = Math.abs(state.flyY);
-    const drop = Math.max(FLY_SPEED * 2, height * 2.2) * dt;
+    const drop = Math.max(FLY_SPEED * 2, height * 2.2) * elapsed;
     if (height <= drop) state.flyY = 0;
     else state.flyY -= Math.sign(state.flyY) * drop;
   }
 
-  state.actualSpeed = distance / dt;
+  state.actualSpeed = distance / elapsed;
   return { hitX, hitZ, speed: state.actualSpeed };
 }
 

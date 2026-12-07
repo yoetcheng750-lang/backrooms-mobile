@@ -182,3 +182,20 @@ export function interpolateHidePosition(spot: HideSpot, progress: number, enteri
   const to = entering ? { x: spot.insideX, z: spot.insideZ } : { x: spot.entryX, z: spot.entryZ };
   return { x: from.x + (to.x - from.x) * eased, z: from.z + (to.z - from.z) * eased };
 }
+
+/** Only pursuers present at entry are eligible for the ten-second escape. */
+export function createHideEscape<T>() {
+  let targets: T[] = [], elapsed = 0;
+  return {
+    begin(pursuers: readonly T[]) { targets=[...pursuers]; elapsed=0; },
+    get active() { return targets.length>0; },
+    has(target: T) { return targets.includes(target); },
+    advance(dt: number, hidden: boolean): T[] {
+      if(!hidden || !targets.length || !Number.isFinite(dt) || dt<=0) return [];
+      elapsed+=dt;
+      if(elapsed+1e-8<10) return [];
+      const result=targets; targets=[]; return result;
+    },
+    clear() { targets=[]; elapsed=0; },
+  };
+}

@@ -72,12 +72,13 @@ export function createEncounter(
   let entity: EntityState | undefined;
   let spawnedAt: WorldPosition | undefined;
   return {
-    advance(seconds: number, player: WorldPosition, yaw?: number, hideExit?: WorldPosition): EntityState | undefined {
+    advance(seconds: number, player: WorldPosition, yaw?: number, hideExit?: WorldPosition, allowSpawn = true): EntityState | undefined {
       if (entity && (entity.mode === 'chase' || entity.mode === 'search' || entity.mode === 'grab' || distance(entity, player) <= 110)) return entity;
       if (entity) {
         entity = undefined;
         nextAttempt = elapsed + 2;
       }
+      if (!allowSpawn) return undefined;
       elapsed += Math.max(0, seconds);
       if (elapsed < nextAttempt) return undefined;
       const cell = chooseEncounterStart(grid, player, previous, random, yaw, hideExit);

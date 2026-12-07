@@ -43,6 +43,15 @@ export type QuestEvent =
 
 export type QuestListener = (event: QuestEvent) => void;
 
+/** Rebuild old count-only objectives without counting already recorded props twice. */
+export function savedObjectiveIds(
+  ids: readonly string[], states: Readonly<Record<string, string>> | undefined, count: number,
+): string[] {
+  const recorded = ids.filter(id => states?.[id] === 'active');
+  const missing = Math.max(0, Math.floor(count) - recorded.length);
+  return [...recorded, ...ids.filter(id => states?.[id] === undefined).slice(0, missing)];
+}
+
 export class QuestLog {
   private readonly states = new Map<string, QuestState>();
   private readonly listeners = new Set<QuestListener>();
@@ -119,6 +128,21 @@ export class QuestLog {
     this.checkDone(state, events);
     this.publish(events);
     return true;
+  }
+
+  /** Roll back a failed terminal transaction without leaving dependent tasks unlocked. */
+  resetStep(questId: string, stepId: string): void {
+    const state = this.states.get(questId);
+    if (!state) return;
+    const step = state.steps.find(s => s.def.id === stepId);
+    if (!step) return;
+    step.progress = 0; step.done = false;
+    for (const s of state.steps) {
+      s.unlocked = (s.def.requires ?? []).every(id => state.steps.some(r => r.def.id === id && r.done));
+      if (!s.unlocked) { s.progress = 0; s.done = false; }
+    }
+    state.done = state.steps.every(s => s.done);
+    this.publish([{type: 'progress', quest: questId, step: stepId, progress: 0, need: step.def.need ?? 1}]);
   }
 
   /** 某步骤的当前进度（已推进的数量） */

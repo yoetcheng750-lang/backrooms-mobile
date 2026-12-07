@@ -22,6 +22,9 @@ export interface InputOptions {
   /** 1.0 = 默认灵敏度 */
   sensitivity?: number;
   enabled?: () => boolean;
+  defaultSprint?: boolean;
+  /** Invisible left-side joystick for HUD-free camera view. */
+  immersive?: () => boolean;
 }
 
 interface MutableInput {
@@ -54,8 +57,10 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   let stickForward = 0;
   let stickStrafe = 0;
 
+  let moveId: number | null = null;
+  let moveOriginX = 0, moveOriginY = 0;
   let lookId: number | null = null;
-  let sprintToggled = false;
+  let sprintToggled = options.defaultSprint === true;
   let sprintPointer: number | null = null;
   let lookLastX = 0;
   let lookLastY = 0;
@@ -99,7 +104,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
         event.clientY >= bounds.top && event.clientY <= bounds.bottom) toggleSprint();
   };
   const onSprintClick = (event: MouseEvent): void => {
-    if (event.detail === 0) toggleSprint(); // Keyboard and assistive activation.
+    if (event.detail === 0 && !(event as PointerEvent).pointerType && !(event as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities?.firesTouchEvents) toggleSprint(); // Keyboard and assistive activation.
   };
 
   function setKnob(dx: number, dy: number): void {
@@ -108,7 +113,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
 
   // ---- 摇杆 ----
   const onStickDown = (event: PointerEvent): void => {
-    if (stickId !== null || !stick || options.enabled?.() === false) return;
+    if (event.button !== 0 || stickId !== null || !stick || options.enabled?.() === false) return;
     event.preventDefault();
     stickId = event.pointerId;
     const rect = stick.getBoundingClientRect();
@@ -153,8 +158,13 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
 
   // ---- 右侧拖动转头 ----
   const onCanvasDown = (event: PointerEvent): void => {
-    if (options.enabled?.() === false || event.clientX < canvas.clientWidth * 0.38) return;
-    if (lookId !== null) return;
+    if (options.enabled?.() === false || event.button !== 0) return;
+    if (options.immersive?.() && event.clientX < canvas.clientWidth * .48) {
+      if (moveId !== null) return;
+      moveId = event.pointerId; moveOriginX = event.clientX; moveOriginY = event.clientY;
+      canvas.setPointerCapture(event.pointerId); event.preventDefault(); return;
+    }
+    if (event.clientX < canvas.clientWidth * (options.immersive?.() ? .48 : .38) || lookId !== null) return;
     lookId = event.pointerId;
     lookLastX = event.clientX;
     lookLastY = event.clientY;
@@ -162,6 +172,12 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   };
 
   const onCanvasMove = (event: PointerEvent): void => {
+    if (event.pointerId === moveId) {
+      const dx = event.clientX - moveOriginX, dy = event.clientY - moveOriginY;
+      const travel = Math.max(36, canvas.clientHeight * .13);
+      const scale = Math.max(travel, Math.hypot(dx, dy));
+      stickStrafe = dx / scale; stickForward = -dy / scale; syncInput(); return;
+    }
     if (event.pointerId !== lookId) return;
     const dx = event.clientX - lookLastX;
     const dy = event.clientY - lookLastY;
@@ -173,6 +189,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   };
 
   const onCanvasUp = (event: PointerEvent): void => {
+    if (event.pointerId === moveId) { moveId = null; stickStrafe = stickForward = 0; syncInput(); }
     if (event.pointerId === lookId) lookId = null;
   };
 
@@ -190,12 +207,14 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   function reset(): void {
     const oldStick = stickId;
     const oldLook = lookId;
+    const oldMove = moveId; moveId = null;
     const oldSprint = sprintPointer;
     stickId = null;
     lookId = null;
     sprintPointer = null;
     if (oldSprint !== null && runButton?.hasPointerCapture(oldSprint)) runButton.releasePointerCapture(oldSprint);
     if (oldStick !== null && stick?.hasPointerCapture(oldStick)) stick.releasePointerCapture(oldStick);
+    if (oldMove !== null && canvas.hasPointerCapture(oldMove)) canvas.releasePointerCapture(oldMove);
     if (oldLook !== null && canvas.hasPointerCapture(oldLook)) canvas.releasePointerCapture(oldLook);
     if (stick) {
       stick.onpointermove = null;
@@ -233,6 +252,7 @@ export function createInput(canvas: HTMLCanvasElement, options: InputOptions = {
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
 
+  syncInput();
   return {
     get state() {
       return state;

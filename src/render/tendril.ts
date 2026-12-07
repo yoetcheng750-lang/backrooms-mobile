@@ -5,7 +5,7 @@ import { createBacteria } from './bacteria';
 
 const HEIGHT = 2.48;
 const UPRIGHT_TILT = 0.23;
-const MODEL_URL = `${import.meta.env.BASE_URL}models/tendril.glb`;
+const MODEL_URL = `./models/tendril.glb`;
 
 function release(root: Group): void {
   root.traverse((node) => {

@@ -21,6 +21,8 @@ export interface MusicPlayer {
   pause(): void;
   /** 立刻停止（进游戏时用，不留尾巴） */
   halt(): void;
+  /** Stop and rewind; unlike pause, the next play starts from the beginning. */
+  rewind(): void;
   /** 是否允许播放：进游戏时设为 false，回菜单设回 true */
   setActive(active: boolean): void;
   setVolume(volume: number): void;
@@ -256,6 +258,16 @@ export function createMusic(
         audio.volume = 0;
         audio.pause();
       }
+    },
+    rewind() {
+      if (disposed) return;
+      wanted = false; generation++; disarmGesture();
+      if (crossTimer) window.clearTimeout(crossTimer); crossTimer=0; crossing=false;
+      if (fadeTimer) window.clearInterval(fadeTimer); fadeTimer=0;
+      if (pauseTimer) window.clearTimeout(pauseTimer); pauseTimer=0;
+      if (watchTimer) window.clearInterval(watchTimer); watchTimer=0;
+      current=0;
+      for (const audio of players) { audio.pause(); audio.volume=0; try { audio.currentTime=START_AT; } catch { /* metadata pending */ } }
     },
     setActive(next: boolean) {
       if (disposed) return;

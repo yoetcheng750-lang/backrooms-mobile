@@ -3,7 +3,7 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const MODEL_URL = `${import.meta.env.BASE_URL}models/hound.glb`;
+const MODEL_URL = `./models/hound.glb`;
 
 function disposeModel(root: Group): void {
   root.traverse(node => {

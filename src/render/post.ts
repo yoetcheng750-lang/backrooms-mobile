@@ -37,6 +37,7 @@ uniform float uAberration;
 uniform float uGrain;
 uniform float uScanline;
 uniform float uWarmGrade;
+uniform float uCamcorder;
 varying vec2 vUv;
 
 float luma(vec3 color) {
@@ -119,6 +120,12 @@ void main() {
     color += ember;
     color *= 1.0 - uHeat * 0.12;
   }
+  // A light, in-pipeline colour tape grade, not a second scene or a DOM texture.
+  if (uCamcorder > .5) {
+    color = mix(color, vec3(luma(color)), .11);
+    color = color * vec3(1.015, 1.005, .975) * .96 + .007;
+    color += noise * .014 * (1.0 - clamp(luma(color), 0.0, 1.0) * .5);
+  }
   gl_FragColor = vec4(max(color,0.0), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -143,6 +150,7 @@ export function createPostFX(renderer: WebGLRenderer) {
       uGrain: { value: GAME_CONFIG.post.grainStrength },
       uScanline: { value: GAME_CONFIG.post.scanlineStrength },
       uWarmGrade: { value: GAME_CONFIG.post.warmGrade },
+      uCamcorder: { value: 0 },
       uAberration: { value: GAME_CONFIG.post.aberration },
       uResolution: { value: new Float32Array([1, 1]) },
     },
@@ -168,6 +176,7 @@ export function createPostFX(renderer: WebGLRenderer) {
       material.uniforms.uFilm!.value = film;
       setPostResolution(material.uniforms.uResolution!.value as Float32Array, pixelWidth, pixelHeight);
     },
+    setCamcorder(on: boolean) { material.uniforms.uCamcorder!.value = on ? 1 : 0; },
     setHeat(value: number) { material.uniforms.uHeat!.value = value; },
     setAnalog(time: number, amount: number, motion: number, fade: number) {
       const data = material.uniforms.uAnalog!.value as Float32Array;

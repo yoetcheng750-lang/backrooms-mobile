@@ -1,5 +1,4 @@
-import { isWalkable, type MazeGrid } from './maze';
-import { CELL_SIZE_METERS } from './maze';
+import { isWalkableSegment, type MazeGrid } from './maze';
 
 /**
  * 交互系统：距离 + 视线 + 朝向 + 冷却，全部数据驱动。
@@ -38,6 +37,7 @@ export class InteractRegistry {
   private current: InteractTarget | null = null;
 
   add(item: Interactable): void {
+    if (this.current?.item.id === item.id) this.current = null;
     this.items.set(item.id, item);
   }
 
@@ -91,7 +91,7 @@ export class InteractRegistry {
         if (dot < FACING_DOT) continue;
       }
 
-      if (!this.hasLineOfSight(grid, px, pz, item.x, item.z)) continue;
+      if (!isWalkableSegment(grid, px, pz, item.x, item.z)) continue;
 
       const label = item.label();
       if (!label) continue;
@@ -116,29 +116,15 @@ export class InteractRegistry {
   trigger(): string | null {
     const target = this.current;
     if (!target) return null;
-    if (this.cooldowns.has(target.item.id)) return null;
+    if (this.cooldowns.has(target.item.id) || this.items.get(target.item.id) !== target.item) { this.current = null; return null; }
+    const label = target.item.label();
+    if (!label) { this.current = null; return null; }
 
     const ok = target.item.onInteract();
     if (ok) {
       this.cooldowns.set(target.item.id, target.item.cooldown ?? DEFAULT_COOLDOWN);
       this.current = null;
     }
-    return ok ? target.label : null;
-  }
-
-  /** 网格视线：沿两点连线采样，遇到不可通行的格子就判定被遮挡 */
-  private hasLineOfSight(grid: MazeGrid, x0: number, z0: number, x1: number, z1: number): boolean {
-    const dist = Math.hypot(x1 - x0, z1 - z0);
-    const steps = Math.max(2, Math.ceil(dist / (CELL_SIZE_METERS * 0.5)));
-
-    for (let i = 1; i < steps; i += 1) {
-      const t = i / steps;
-      const x = x0 + (x1 - x0) * t;
-      const z = z0 + (z1 - z0) * t;
-      const cellX = Math.floor(x / CELL_SIZE_METERS);
-      const cellY = Math.floor(z / CELL_SIZE_METERS);
-      if (!isWalkable(grid, cellX, cellY)) return false;
-    }
-    return true;
+    return ok ? label : null;
   }
 }

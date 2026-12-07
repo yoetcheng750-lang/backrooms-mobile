@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { InteractRegistry } from './interact';
-import { QuestLog } from './quest';
+import { QuestLog, savedObjectiveIds } from './quest';
 import { createSessionScope } from './session';
 import type { MazeGrid } from './maze';
 
@@ -41,4 +41,33 @@ it('释放器和错误日志同时抛错也不影响剩余资源释放', () => {
   expect(scope.release()).toBe(true);
   expect(order).toEqual(['last','first']);
   expect(scope.cleanups.length).toBe(0);
+});
+
+
+it('interaction revalidates its label and discards a replaced target before triggering', () => {
+  const grid: MazeGrid = { w: 4, h: 4, cells: new Uint8Array(16).fill(1), spawn: {x:1,y:1}, exits: [] };
+  const registry = new InteractRegistry(); let used = 0; let label: string | null = '旧提示';
+  const item = {id:'door',x:5,z:4.5,radius:2,label:()=>label,onInteract:()=>{used++;return true;}};
+  registry.add(item); registry.update(grid,4.5,4.5,0,0); label=null;
+  expect(registry.trigger()).toBeNull(); expect(used).toBe(0); expect(registry.target).toBeNull();
+  label='旧提示'; registry.update(grid,4.5,4.5,0,0); label='新提示';
+  expect(registry.trigger()).toBe('新提示'); expect(used).toBe(1);
+  registry.update(grid,4.5,4.5,0,1); registry.add({...item,label:()=> '替换'});
+  expect(registry.trigger()).toBeNull(); expect(used).toBe(1);
+});
+
+it('blocks interactions when a short ray grazes a solid corner between its endpoints', () => {
+  const grid: MazeGrid = { w: 2, h: 2, cells: new Uint8Array([1, 0, 1, 1]), spawn: { x: 0, y: 0 }, exits: [] };
+  const registry = new InteractRegistry();
+  registry.add({ id: 'switch', x: 3.6, z: 3.75, radius: 2.5, label: () => '开关', onInteract: () => true });
+  expect(registry.update(grid, 2.8, 2.6, 1, 0)).toBeNull();
+  expect(registry.update(grid, 2.8, 3.1, 1, 0)?.label).toBe('开关');
+});
+
+it('old task counts fill in missing props without reopening or duplicating recorded progress', () => {
+  const ids = ['isolation-1', 'isolation-2'];
+  expect(savedObjectiveIds(ids, { 'isolation-2': 'active' }, 1)).toEqual(['isolation-2']);
+  expect(savedObjectiveIds(ids, undefined, 1)).toEqual(['isolation-1']);
+  expect(savedObjectiveIds(ids, { 'isolation-2': 'active' }, 2)).toEqual(['isolation-2', 'isolation-1']);
+  expect(savedObjectiveIds(ids, { 'isolation-1': 'idle' }, 1)).toEqual(['isolation-2']);
 });

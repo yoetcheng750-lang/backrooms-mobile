@@ -34,7 +34,7 @@ export function createRescueSession(cooldowns: ReturnType<typeof createRescueCoo
     get protection() { return protection; },
     advance(dt: number) { if (Number.isFinite(dt) && dt > 0) protection = Math.max(0, protection - dt); },
     onAttack(): 'activated' | 'protected' | 'unprotected' {
-      if (!enabled) return 'unprotected';
+      if (difficulty !== 'calm') return 'unprotected';
       if (protection > 0) return 'protected';
       if (!cooldowns.use('lastStand')) return 'unprotected';
       protection = LAST_STAND_SECONDS;

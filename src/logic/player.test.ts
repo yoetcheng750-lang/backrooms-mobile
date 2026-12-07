@@ -234,6 +234,16 @@ describe('碰撞', () => {
     expect(Number.isFinite(p.z)).toBe(true);
   });
 
+  it('丢帧后不会把运动子步拉长到可以跨过整面墙', () => {
+    const grid = makeGrid(12, 5, gx => gx === 4);
+    const player = createPlayer(grid, { x: 3, y: 2 });
+    const wallX = 4 * CELL_SIZE_METERS;
+    player.x = wallX - PLAYER_RADIUS - .01;
+    player.vx = DEFAULT_PLAYER_CONFIG.runSpeed;
+    stepPlayer(grid, player, input({ forward: 1, sprint: true }), 12);
+    expect(player.x).toBeLessThanOrEqual(wallX - PLAYER_RADIUS + 1e-6);
+  });
+
   it('极端 dt 下位置仍然有限且不越界', () => {
     const grid = makeGrid(12, 12, (gx, gy) => gx === 0 || gy === 0 || gx === 11 || gy === 11);
     const p = createPlayer(grid);

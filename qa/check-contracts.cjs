@@ -61,7 +61,7 @@ for (const id of ['menu','saves','saveForm','confirm','settings','credits','layo
 for (const id of ['stepVolume','entityVolume','environmentVolume']) {
   const a=ids.get(id)?.a; if(a?.type!=='range'||a.min!=='0'||a.max!=='100') problems.push(`${id}: must be a 0..100 range`);
 }
-for(const id of ['adaptiveResolution','vibration']) if(ids.get(id)?.a.type!=='checkbox') problems.push(`${id}: must be checkbox`);
+for(const id of ['adaptiveResolution','vibration','cameraShake']) if(ids.get(id)?.a.type!=='checkbox') problems.push(`${id}: must be checkbox`);
 for(const [,tag,raw] of tags) { const a=attrs(raw); for(const key of ['aria-controls','aria-labelledby','aria-describedby','for']) if(a[key]) for(const id of a[key].split(/\s+/)) requireId(id,`${tag} ${key}`); }
 const values = (key, filter) => tags.map(([,tag,raw])=>({tag,a:attrs(raw)})).filter(filter).map(x=>x.a[key]).filter(Boolean).sort();
 assert.deepEqual(values('data-tab',x=>x.a['data-tab']),values('data-panel',x=>x.a.class?.split(/\s+/).includes('ui-panel')),'settings tabs/panels mismatch');
@@ -70,7 +70,7 @@ assert.deepEqual(values('data-mode',x=>x.tag==='button'&&x.a['data-mode']),['com
 // Asset filenames referenced through template paths must also exist. Fluorescent recorded hum is optional (synth fallback).
 assert.ok(html.includes('class="startup__art" src="data:image/png;base64,'), 'startup art must be embedded');
 assert.ok(!html.includes('id="startupVideo"'), 'native video must not reappear');
-const assets = ['menu/background.webp','intro/startup.mp4','music/menu-long.ogg','music/level0-loop.ogg','models/hound.glb','models/tendril.glb','effects/smiler-reference.webp',
+const assets = ['menu/background.webp','intro/startup.mp4','intro/level0-arrival.mp4','intro/level0-arrival.png','music/menu-long.ogg','music/level0-loop.ogg','models/hound.glb','models/tendril.glb','effects/smiler-reference.webp','effects/smiler-scare.webp','effects/dv-grain.png',
   ...[1,2,3,4].flatMap(i=>[`audio/step/carpet-${i}.ogg`,`audio/entity/growl-${i}.ogg`]),
   ...['lobby','warehouse','service'].map(s=>`audio/ambience/${s}.flac`),
   ...['sanity-hum','chase-signal','chase-pressure','bacteria-execution'].map(s=>`audio/event/${s}.ogg`),

@@ -112,18 +112,19 @@ export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[
   texture.needsUpdate = true;
   const strength = { value: 1 };
   const power = { value: 0.68 };
+  const blackout = { value: new Vector3(0,0,0) };
   const dimensions = new Vector2(grid.w * CELL_SIZE_METERS, grid.h * CELL_SIZE_METERS);
   const hue = new Color(light);
 
   return {
-    strength, power,
+    strength, power, blackout,
     install(material: MeshStandardMaterial, role: 'wall' | 'floor' | 'ceiling', tone?: readonly [number, number, number]) {
       const wall = role === 'wall';
       const fillFactor = role === 'wall' ? '1.0' : role === 'floor' ? '0.68' : '0.22';
       const surface = tone ? new Vector3(...tone) : undefined;
       material.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, {
-          lobbyTexture: { value: texture }, lobbySize: { value: dimensions }, lobbyShadows: strength, lobbyPower: power,
+          lobbyTexture: { value: texture }, lobbySize: { value: dimensions }, lobbyShadows: strength, lobbyPower: power, lobbyBlackout: blackout,
           lobbyHue: { value: hue }, lobbySurface: { value: surface },
         });
         shader.vertexShader = `varying vec3 lobbyPosition;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
@@ -139,7 +140,8 @@ export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[
           uniform sampler2D lobbyTexture;
           uniform vec2 lobbySize;
           uniform float lobbyShadows;
-          uniform float lobbyPower;\n${shader.fragmentShader}`.replace('#include <aomap_fragment>', `
+          uniform float lobbyPower;
+          uniform vec3 lobbyBlackout;\n${shader.fragmentShader}`.replace('#include <aomap_fragment>', `
           #include <aomap_fragment>
           vec2 lobby = texture2D(lobbyTexture, lobbyPosition.xz / lobbySize).rg;
           float bakedAO = clamp(lobby.g, 0.0, 1.0);
@@ -147,7 +149,8 @@ export function createLobbyLighting(grid: MazeGrid, lamps: readonly CeilingLamp[
           float farDimming = 1.0 - 0.39 * smoothstep(12.0, 56.0, distance(cameraPosition.xz, lobbyPosition.xz));
           float localVisibility = 1.0 - lobbyShadows * localShade;
           // Do not attenuate direct lighting here: the player's flashlight keeps its authored intensity.
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * lobbyHue * lobby.r * lobbyPower * ${fillFactor};
+          float blackoutFactor = lobbyBlackout.z > 0.0 ? mix(0.06, 1.0, smoothstep(lobbyBlackout.z * 0.65, lobbyBlackout.z, distance(lobbyPosition.xz, lobbyBlackout.xy))) : 1.0;
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * lobbyHue * lobby.r * lobbyPower * ${fillFactor} * blackoutFactor;
           reflectedLight.indirectDiffuse *= localVisibility * farDimming;
         `);
         shader.fragmentShader = `uniform vec3 lobbyHue;\n${shader.fragmentShader}`;

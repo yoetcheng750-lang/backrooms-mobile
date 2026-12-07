@@ -85,6 +85,9 @@ export interface WorldRender {
   setNightmare(presence?: { x: number; z: number; gazeSeconds: number }): void;
   /** 手电筒开关 */
   toggleTorch?(): boolean;
+  setTorch(on: boolean): void;
+  setCameraShake(on: boolean): void;
+  setSmilerBlackout(point?: {x:number;z:number}): void;
   /** 更新某个关卡物件的表现 */
   setPropState(id: string, state: PropState): void;
   setPropVisible(id: string, visible: boolean): void;
@@ -532,6 +535,7 @@ export function createWorld(init: WorldInit): WorldRender {
     return nearest ? [[lamp, nearest.id] as const] : [];
   }));
   function outputFor(lamp: Lamp): number {
+    if (smilerBlackout && (lamp.x-smilerBlackout.x)**2+(lamp.z-smilerBlackout.z)**2 <= 7**2) return 0;
     const id = lampCircuit.get(lamp);
     return lampOutput(lamp, elapsed) * (id && (circuits.get(id) ?? 0) <= 0 ? .32 : 1);
   }
@@ -676,6 +680,14 @@ export function createWorld(init: WorldInit): WorldRender {
     model.update(dt, speed, target.mode === 'chase' || target.mode === 'grab', grasp);
   }
 
+  const nightmareFallbackCanvas = document.createElement('canvas');
+  nightmareFallbackCanvas.width = 256; nightmareFallbackCanvas.height = 194;
+  const nightmareFallbackContext = nightmareFallbackCanvas.getContext('2d')!;
+  nightmareFallbackContext.fillStyle = '#fff';
+  for (const x of [72,184]) { nightmareFallbackContext.beginPath(); nightmareFallbackContext.ellipse(x,62,12,16,0,0,Math.PI*2); nightmareFallbackContext.fill(); }
+  nightmareFallbackContext.strokeStyle='#fff'; nightmareFallbackContext.lineWidth=8;
+  nightmareFallbackContext.beginPath(); nightmareFallbackContext.ellipse(128,110,72,35,0,.18,Math.PI-.18); nightmareFallbackContext.stroke();
+  const nightmareFallback = new CanvasTexture(nightmareFallbackCanvas);
   const nightmareTexture = new TextureLoader().load(SMILER_SOURCE, (texture) => {
     const { x, y, width, height } = SMILER_CROP;
     texture.offset.set(x / texture.image.width, 1 - (y + height) / texture.image.height);
@@ -683,7 +695,7 @@ export function createWorld(init: WorldInit): WorldRender {
   }, undefined, () => {});
   nightmareTexture.colorSpace = SRGBColorSpace;
   const nightmareMaterial = new SpriteMaterial({
-    map: nightmareTexture, blending: AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false, fog: false,
+    map: nightmareFallback, blending: AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false, fog: false,
   });
   const nightmareSprite = new Sprite(nightmareMaterial);
   nightmareSprite.scale.set(1.65, 1.65 * SMILER_CROP.height / SMILER_CROP.width, 1);
@@ -708,6 +720,28 @@ export function createWorld(init: WorldInit): WorldRender {
   let cameraRoll = 0;
   let resolutionScale = 1;
   let scareLight = 1;
+  let smilerBlackout: {x:number;z:number} | undefined;
+  let smilerDim = 1;
+  let cameraShake = true;
+  const earlyStyle = style !== 'service';
+  const baselineLight = earlyStyle ? .76 : 1;
+  // Track only affected fixtures so a flash never scans the entire map each frame.
+  const dirtySmilerLamps = new Set<number>();
+  const lampIndex = new Map(lamps.map((lamp,index)=>[lamp,index]));
+  function setSmilerBlackout(point?: {x:number;z:number}): void {
+    if (point?.x === smilerBlackout?.x && point?.z === smilerBlackout?.z) return;
+    const mark = (p: {x:number;z:number} | undefined) => {
+      if (!p) return;
+      someLampNear(p.x,p.z,7,lamp=>{ const i=lampIndex.get(lamp); if(i!==undefined) dirtySmilerLamps.add(i); return false; });
+    };
+    mark(smilerBlackout); mark(point);
+    smilerBlackout=point;
+    lobbyLighting.blackout.value.set(point?.x ?? 0,point?.z ?? 0,point ? 7 : 0);
+  }
+  function setTorch(on: boolean): void {
+    torchOn=on; torch.intensity=on ? TORCH_INTENSITY : 0;
+    torch.castShadow=on && shadows.map>0;
+  }
   function resize(w: number, h: number): void {
     if (!(w > 0) || !(h > 0)) return;
     width = w;
@@ -808,14 +842,16 @@ export function createWorld(init: WorldInit): WorldRender {
         const dx = x - observer.x;
         const dz = z - observer.z;
         const distance = Math.hypot(dx, dz);
-        lit = distance < torch.distance &&
+        lit = distance > .35 && distance < torch.distance &&
           (Math.cos(yaw) * dx + Math.sin(yaw) * dz) * Math.cos(pitch) >= distance * Math.cos(torch.angle) &&
           countWalls(grid, observer.x, observer.z, x, z) === 0;
       }
       return lit;
     },
     setNightmare(presence) {
-      nightmareSprite.visible = !!presence && !!nightmareTexture.image;
+      nightmareSprite.visible = !!presence;
+      const nextTexture = nightmareTexture.image ? nightmareTexture : nightmareFallback;
+      if (nightmareMaterial.map !== nextTexture) { nightmareMaterial.map = nextTexture; nightmareMaterial.needsUpdate = true; }
       canvas.dataset.nightmare = nightmareSprite.visible ? 'active' : 'idle';
       if (!presence) return;
       nightmareSprite.position.set(presence.x, NIGHTMARE_HEIGHT, presence.z);
@@ -844,8 +880,8 @@ export function createWorld(init: WorldInit): WorldRender {
     render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying = 0, hideBlend = 0) {
       elapsed += dt;
       const smooth = 1 - Math.exp(-10 * Math.max(0, dt));
-      const motion = grabPose(dying, reducedMotion.matches);
-      const allowSway = !reducedMotion.matches && dying <= 0 && hideBlend <= .01;
+      const motion = grabPose(dying, reducedMotion.matches || !cameraShake);
+      const allowSway = cameraShake && !reducedMotion.matches && dying <= 0 && hideBlend <= .01;
       const targetStride = allowSway ? Math.min(1, state.actualSpeed / 3.6) : 0;
       strideBlend += (targetStride - strideBlend) * smooth;
       crouchOffset += ((state.crouching && hideBlend <= .01 ? -.32 : 0) - crouchOffset) * smooth;
@@ -860,7 +896,7 @@ export function createWorld(init: WorldInit): WorldRender {
         const turn = Math.atan2(Math.sin(faceYaw - yaw), Math.cos(faceYaw - yaw)) * motion.turn;
         const drag = motion.pull * Math.max(0, distance - 1.16) / Math.max(distance, 0.01);
         const shake = (Math.sin(dying * (subject === 'hound' ? 47 : 29)) + Math.sin(dying * 42) * 0.32) * motion.shake;
-        camera.position.set(state.x + dx * drag, EYE_HEIGHT + bobOffset(state) - motion.pull * 0.15, state.z + dz * drag);
+        camera.position.set(state.x + dx * drag, EYE_HEIGHT + (cameraShake && !reducedMotion.matches ? bobOffset(state) : 0) - motion.pull * 0.15, state.z + dz * drag);
         camera.rotation.set(pitch * (1 - motion.turn) + motion.turn * 0.38 + shake * 0.085,
           -(yaw + turn) - Math.PI / 2 + shake * 0.054, Math.sin(dying * 23) * motion.shake * 0.14);
         camera.fov = baseFov + motion.shake * 9;
@@ -868,7 +904,7 @@ export function createWorld(init: WorldInit): WorldRender {
       } else if (dying > 0) {
         const progress = Math.min(1, dying / 1.6);
         const direction = subject === 'steam' ? -1 : 1;
-        const sway = Math.sin(dying * (subject === 'anomaly' ? 40 : 19)) * .09 * (1-progress);
+        const sway = (cameraShake && !reducedMotion.matches ? 1 : 0) * Math.sin(dying * (subject === 'anomaly' ? 40 : 19)) * .09 * (1-progress);
         camera.position.set(state.x, EYE_HEIGHT - progress * .82, state.z);
         camera.rotation.set(pitch + direction * progress * .57, -yaw - Math.PI/2 + sway, progress * .20);
       } else {
@@ -901,12 +937,13 @@ export function createWorld(init: WorldInit): WorldRender {
       const dist = entity ? Math.hypot(entity.x - state.x, entity.z - state.z) : Infinity;
       const stress = Math.max(0, Math.min(1, 1 - dist / STRESS_DISTANCE));
 
-      const exposure = (powered ? GAME_CONFIG.post.exposurePowered : GAME_CONFIG.post.exposureUnpowered) * (1 - stress * GAME_CONFIG.post.stressExposureLoss);
-      ambient.intensity = powered ? GAME_CONFIG.post.ambientPowered : GAME_CONFIG.post.ambientUnpowered;
+      smilerDim += ((smilerBlackout ? .48 : 1)-smilerDim) * (1-Math.exp(-18*Math.max(0,dt)));
+      const exposure = baselineLight * smilerDim * (powered ? GAME_CONFIG.post.exposurePowered : GAME_CONFIG.post.exposureUnpowered) * (1 - stress * GAME_CONFIG.post.stressExposureLoss);
+      ambient.intensity = baselineLight * smilerDim * (powered ? GAME_CONFIG.post.ambientPowered : GAME_CONFIG.post.ambientUnpowered);
       glassMat.color.setHex(powered ? theme.bake : theme.lamp);
       if (glasses.instanceColor) {
         let lampColorsChanged = false;
-        for (const index of circuitControls.length ? lamps.keys() : faultyLamps) {
+        for (const index of circuitControls.length ? lamps.keys() : (dirtySmilerLamps.size ? new Set([...faultyLamps,...dirtySmilerLamps]) : faultyLamps)) {
           const output = outputFor(lamps[index]!);
           if (Math.abs(output - lastLampOutputs[index]!) < 0.01) continue;
           lastLampOutputs[index] = output;
@@ -916,18 +953,20 @@ export function createWorld(init: WorldInit): WorldRender {
           tubes.setColorAt(index * 2 + 1, lampColor);
           lampColorsChanged = true;
         }
+        dirtySmilerLamps.clear();
         if (lampColorsChanged) {
           glasses.instanceColor.needsUpdate = true;
           if (tubes.instanceColor) tubes.instanceColor.needsUpdate = true;
         }
       }
       // 离得越近，手电越抖
-      const shake = stress * 0.02;
+      const shake = cameraShake && !reducedMotion.matches ? stress * 0.02 : 0;
       torch.position.x = 0.16 + Math.sin(elapsed * 21) * shake;
       torch.position.y = -0.12 + Math.cos(elapsed * 17) * shake;
 
       const rotation = previousYaw === undefined ? 0 : Math.abs(Math.sin(yaw - previousYaw)) / Math.max(dt, .02);
       previousYaw = yaw;
+      post.setCamcorder(canvas.classList.contains('dv-active'));
       post.setHeat(Math.max(heat, forcedHeat));
       post.setAnalog(elapsed, style === 'lobby' ? GAME_CONFIG.post.analogLobby : GAME_CONFIG.post.analogOther,
         reducedMotion.matches ? 0 : motionBlur * Math.min(1, state.actualSpeed / 9 + rotation * .19 + (dying > 0 ? .8 : 0)),
@@ -957,12 +996,10 @@ export function createWorld(init: WorldInit): WorldRender {
       powered = on;
       lobbyLighting.power.value = on ? 0.86 : 0.68;
     },
-    toggleTorch() {
-      torchOn = !torchOn;
-      torch.intensity = torchOn ? TORCH_INTENSITY : 0;
-      torch.castShadow = torchOn && shadows.map > 0;
-      return torchOn;
-    },
+    toggleTorch() { setTorch(!torchOn); return torchOn; },
+    setTorch,
+    setCameraShake(on) { cameraShake=on; if (!on) { strideBlend=0; cameraRoll=0; } },
+    setSmilerBlackout,
     resize,
     setResolutionScale(value) {
       const next = Math.max(.6, Math.min(1, value));
@@ -1017,6 +1054,7 @@ export function createWorld(init: WorldInit): WorldRender {
       houndModel?.dispose();
       delete canvas.dataset.houndModel;
       nightmareTexture.dispose();
+      nightmareFallback.dispose();
       nightmareMaterial.dispose();
       delete canvas.dataset.nightmare;
       for (const view of propViews.values()) view.dispose();

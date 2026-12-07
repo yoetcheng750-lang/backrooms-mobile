@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test:smoke:webgl": "node qa/webgl-post-smoke.mjs",
     "test:contracts": "node qa/check-contracts.cjs",
-    "test:smoke:startup": "node qa/startup-achievement-smoke.mjs"
+    "test:smoke:startup": "node qa/startup-achievement-smoke.mjs",
+    "test:smoke:intro": "node qa/level-intro-smoke.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.0",

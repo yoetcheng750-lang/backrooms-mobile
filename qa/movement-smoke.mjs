@@ -105,6 +105,8 @@ try {
   const stick = await center('#stick', 1);
   const full = { ...stick, y: stick.y - 45 };
   const runBtn = await center('#btnRun', 2);
+  assert.equal(await pick('#btnRun').getAttribute('aria-pressed'), 'true');
+  await pick('#btnRun').tap(); // walk before testing manual sprint toggles
   await touch('touchStart', [stick]);
   await touch('touchMove', [full]);
   await page.waitForFunction(() => window.stepAudio.play.length > 0);

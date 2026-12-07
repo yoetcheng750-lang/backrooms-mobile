@@ -116,15 +116,16 @@ try {
   console.log('✓ Task disclosure and landscape layout');
 
   for (const mode of ['full', 'compact', 'immersive']) {
+    await page.locator('#btnHudTools').tap();
     await page.locator('#btnHudMode').tap();
     await page.locator(`#hudModePanel [data-mode="${mode}"]`).tap();
     assert.equal(await page.locator('#hud').getAttribute('data-mode'), mode);
-    for (const selector of ['#stick', '#btnRun', '#btnCrouch', '#btnTorch', '#btnInteract', '#btnHudMode', '#btnSettings']) {
+    for (const selector of ['#stick', '#btnRun', '#btnCrouch', '#btnTorch', '#btnInteract', '#btnHudTools', '#btnSettings']) {
       await visible(page, selector);
     }
     for (const [panel, title] of [['bag', '背包'], ['map', '附近地图'], ['archive', '调查档案']]) {
-      if (mode !== 'full') await page.locator('#btnHudTools').tap();
-      await page.locator(`#hudTools [data-panel="${panel}"]`).tap();
+      if (panel !== 'bag') await page.locator('#btnHudTools').tap();
+      await page.locator(`#sideBar [data-panel="${panel}"]`).tap();
       await visible(page, '#hudPanel');
       assert.equal(await page.locator('#hudPanelTitle').textContent(), title);
       if (panel === 'bag') {
@@ -244,15 +245,13 @@ try {
   await page.locator('#hudTools [data-panel="archive"]').tap();
   assert.match(await page.locator('#hudPanelBody').innerText(), /调查档案 #1/);
   await page.locator('#btnHudPanelClose').tap();
-  await page.locator('#btnHudTools').tap();
-  await page.locator('#hudTools [data-panel="bag"]').tap();
+  await page.locator('#sideBar > [data-panel="bag"]').tap();
   assert.match(await page.locator('.bag-footer').innerText(), /20%/);
   assert.equal(await page.locator('[data-bag-slot]').count(), 10);
   await page.locator('#btnHudPanelClose').tap();
   await visible(page, '#btnUseHeld');
   await page.locator('#btnUseHeld').tap();
-  await page.locator('#btnHudTools').tap();
-  await page.locator('#hudTools [data-panel="bag"]').tap();
+  await page.locator('#sideBar > [data-panel="bag"]').tap();
   assert.match(await page.locator('.bag-footer').innerText(), /70%/);
   assert.match(await page.locator('[data-bag-slot="0"]').innerText(), /×1/);
   await page.locator('[data-discard-supply]').tap();
@@ -280,6 +279,7 @@ try {
   await page.locator('#saveList [data-save]').first().tap();
   await page.locator('#btnContinue').tap();
   await page.locator('#hud').waitFor({ state: 'visible', timeout: 60_000 });
+  await page.locator('#btnHudTools').tap();
   await page.locator('#btnHudMode').tap();
   await page.locator('#hudModePanel [data-mode="full"]').tap();
   await page.locator('#btnSettings').tap();

@@ -1,6 +1,6 @@
 import { GAME_CONFIG } from '../config';
 import { HEARING_THRESHOLD, hears, type SoundEvent } from './hearing';
-import { CELL_SIZE_METERS, findPath, isWalkable, neighbors, type GridPoint, type MazeGrid } from './maze';
+import { CELL_SIZE_METERS, findPath, isWalkable, isWalkableSegment, neighbors, type GridPoint, type MazeGrid } from './maze';
 
 export type EntityKind = 'bacteria' | 'wanderer' | 'hound' | 'skinstealer';
 
@@ -251,16 +251,13 @@ function followPath(state: EntityState, speed: number, dt: number): void {
 function worldLineClear(
   grid: MazeGrid, x: number, z: number, endX: number, endZ: number, margin = 0,
 ): boolean {
-  const steps = Math.max(1, Math.ceil(Math.hypot(endX - x, endZ - z) / 0.22));
-  const offsets = margin ? [[margin, 0], [-margin, 0], [0, margin], [0, -margin]] as const : [[0, 0]] as const;
-  for (let i = 1; i <= steps; i += 1) {
-    const t = i / steps;
-    for (const [ox, oz] of offsets) {
-      if (!isWalkable(grid, Math.floor((x + (endX - x) * t + ox) / CELL_SIZE_METERS),
-        Math.floor((z + (endZ - z) * t + oz) / CELL_SIZE_METERS))) return false;
-    }
-  }
-  return true;
+  if (!isWalkableSegment(grid, x, z, endX, endZ)) return false;
+  return margin === 0 || (
+    isWalkableSegment(grid, x + margin, z, endX + margin, endZ) &&
+    isWalkableSegment(grid, x - margin, z, endX - margin, endZ) &&
+    isWalkableSegment(grid, x, z + margin, endX, endZ + margin) &&
+    isWalkableSegment(grid, x, z - margin, endX, endZ - margin)
+  );
 }
 
 /** Move only along a clear walkable segment; never teleport through walls. */
@@ -330,6 +327,7 @@ export function stepEntity(
   playerLift = 0,
   /** 玩家是否蹲着：蹲下压低身体，远处不容易被看见 */
   playerCrouching = false,
+  holdHideSearch = false,
 ): StepInfo {
   // grabbed 是「这一帧抓到了」的单帧事件，不是持久状态。
   // 必须放在函数最开头复位：贴洞搜寻分支会提前 return，
@@ -340,17 +338,14 @@ export function stepEntity(
   const lift = Number.isFinite(playerLift) ? Math.abs(playerLift) : 0;
   const distance = Math.hypot(player.x - state.x, player.z - state.z, lift);
   const selfCell = entityCell(state);
-  const playerCell: GridPoint = {
-    x: Math.floor(player.x / CELL_SIZE_METERS),
-    y: Math.floor(player.z / CELL_SIZE_METERS),
-  };
 
   if (concealed && hideExit && (state.mode === 'chase' || state.mode === 'search')) {
     const near = Math.hypot(state.x - hideExit.x, state.z - hideExit.z);
+    if (!state.searchTime) { state.path = []; state.pathIndex = 0; state.repel = 0; }
     state.searchTime = (state.searchTime ?? 0) + dt;
     state.mode = 'search';
     // 玩家钻进洞口后，实体要在洞口附近搜寻满 10 秒才放弃（原来只有 4.5 秒，太快走开）
-    if (state.searchTime < 10) {
+    if (holdHideSearch || state.searchTime < 10) {
       if (near > 1.25) {
         state.repel -= dt;
         if (state.repel <= 0) {
@@ -378,6 +373,10 @@ export function stepEntity(
     return { mode: state.mode, distance, grabbed: false };
   }
   state.searchTime = 0;
+  if (concealed && !hideExit && (state.mode === 'chase' || state.mode === 'search' || state.mode === 'grab' || state.memory > 0)) {
+    state.mode = 'patrol'; state.memory = 0; state.alert = 0; state.lastKnown = null;
+    state.path = []; state.pathIndex = 0; state.repel = 0;
+  }
   // 朝向视锥：实体面朝的半平面（180°）内才算「看见」。
   // 之前只要在半径内、有视线就会追，等于背后长眼睛。
   const facingDot = Math.cos(state.yaw) * (player.x - state.x) + Math.sin(state.yaw) * (player.z - state.z);
@@ -386,8 +385,7 @@ export function stepEntity(
   // 贴脸距离下朝向没有意义（点积在 0 附近），此时直接算看见
   const pointBlank = distance <= 2;
   const sees = lift < 2.5 && !concealed && !crouchHide && distance <= config.sightRadius &&
-    (pointBlank || facingDot > 0) && hasLineOfSight(grid, selfCell, playerCell) &&
-    worldLineClear(grid, state.x, state.z, player.x, player.z);
+    (pointBlank || facingDot > 0) && worldLineClear(grid, state.x, state.z, player.x, player.z);
   const previousMode = state.mode;
   const spawnProtected = state.spawnProtection > 0;
   if (spawnProtected) state.spawnProtection = Math.max(0, state.spawnProtection - dt);

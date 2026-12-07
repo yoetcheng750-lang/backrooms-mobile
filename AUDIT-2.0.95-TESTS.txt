@@ -1,0 +1,156 @@
+Contract PASS (AST): 56 source modules; 166 unique HTML IDs; 251 ID references; 39 bundled assets; settings/HUD controls.
+Strict TypeScript logic PASS
+
+Standalone Node assertion adapter — not full Vitest:
+PASS 四组地图尺寸各 100 个种子都具备可达且不共格的主线物件
+PASS random jump scare checks every 300 seconds at 50 percent without forced rolls
+PASS successful scare roll waits for safe presentation and loaded art, survives save
+PASS hiding without a chase produces no escape; only captured pursuers release after ten seconds
+PASS early maps have at most one optional entrance, mounted on a solid wall; L2 remains two pockets
+PASS smiler positions are visible walkable points and never overlap the observer
+PASS 满 60 秒后，优先在约 20 米的可达墙后刷新
+PASS 死亡后重置保护和 AI，并留出旧刷新点与遇袭位置的距离
+PASS 开阔区也能刷新，空间不足时继续等待
+PASS 追逐速度高于快走、低于玩家冲刺
+PASS 开阔路面上，全速奔跑的玩家能拉开实际追逐距离
+PASS 真正游玩时只在 20–50 米的视野外刷新，并且不会回收追逐中的实体
+PASS reuses immutable presets instead of allocating a config per simulation tick
+PASS 同一行没有遮挡时可见，被墙挡住时不可见
+PASS 玩家在视野内且无遮挡时，警觉度拉满并进入 chase
+PASS 墙后的跑动声会被削弱，只引来调查不会立刻锁定
+PASS 同样距离但中间没墙时，警觉上升明显更快
+PASS 蹲行隔着墙几乎听不见
+PASS 玩家静止且距离超过听觉范围时警觉度保持 0
+PASS 跟丢之后警觉度衰减，最终回到 patrol
+PASS 实体刷新后 4 秒内保持巡逻，不进入追逐或抓取
+PASS 玩家躲进墙格后，记忆计时结束先转入调查而不是立即巡逻
+PASS 两个墙角之间无法直视或隔墙触发抓取
+PASS 追人时每一步所在格都可通行，不会穿墙
+PASS 贴近玩家会触发抓取
+PASS 相同 seed 与相同输入产生完全相同的轨迹
+PASS 追逐速度明显快过巡逻速度
+PASS 隔离的小房间仍能从连通的地面选出巡逻路线
+PASS 凹室中的玩家即使距离近也不会被直接抓取
+PASS 藏匿时实体保留搜寻状态，不能隔着洞口抓住玩家
+PASS ten inventory slots and two visible five-slot pages with safe wraparound
+PASS protected progression items cannot be discarded while consumables can
+PASS radio delivers at five-minute intervals, never stacks or bypasses the cooldown
+PASS radio cooldown migrates older saves and resumes persisted time safely
+PASS portal transition commits once after rendering time, ignores repeated activation and invalid dt
+PASS session cancellation prevents delayed teleport and allows a fresh transit
+PASS legacy flashlight inventory record cannot be removed independently of equipped torch
+PASS keeps original rows and objectives; generated pockets are isolated and internally reachable (96 layouts)
+PASS accepts unsigned map seeds only
+PASS does not count paused or ineligible scare time
+PASS uses bounded hysteresis for dynamic resolution
+PASS logs transitions only and limits the ring buffer
+PASS restricts anomaly displacement to walkable local cells
+PASS has surface categories and advice for every known death cause
+PASS darkness requires two consecutive seconds, light resets the timer
+PASS chase drain is exactly 1, 3 or 6 points per second
+PASS four seconds of actual jet exposure kills regardless of difficulty; no exposure causes no damage
+PASS ordinary and emergency jets both have four seconds of active spray
+PASS escape countdown is lethal at zero and cannot go negative
+PASS bacteria birth is blocked in light without discarding an existing entity
+PASS nightmare can spawn in a short corridor after two dark seconds despite looking toward a wall
+PASS colour tape timestamp starts in 1998 and advances correctly across midnight
+PASS 只在出生点可达的墙面生成，远离出生点并保持稳定数量
+PASS 避开物件已经占用的墙面
+PASS 生成后的关卡通过物件与躲藏点完整性校验
+PASS 必须在 1.3 米内并朝向洞口才可进入
+PASS 进入凹室后视线朝向洞口，不能朝向凹室背板
+PASS 进入和离开动画都平滑地连接入口与凹室内部
+PASS 先贴齐洞口并蹲低，从洞内完全退出后再起身
+PASS 所有物件都落在可达区域
+PASS 生成两个配电箱、一个总闸和预设出口候选
+PASS 不同种子会摆出不同位置，但始终合法
+PASS 可达集合至少覆盖出生点
+PASS 物件不会落在墙里
+PASS 前置未满足时不能推进
+PASS 计数到 need 才完成
+PASS 前置完成后自动解锁并可以完成整条任务
+PASS summary 返回正确的完成数
+PASS 堆叠到上限后开新格
+PASS 背包满时返回实际加入数量
+PASS 移除会清空空格
+PASS 快捷栏循环
+PASS hasItem 判断数量
+PASS 够近且朝向正确时能选中
+PASS 背对目标时选不中
+PASS 交互后进入冷却，不会重复触发
+PASS 中间隔着墙时交互会被遮挡
+PASS 三种布局的补给、任务和出口可达，出生区有近距离补给
+PASS 同一尺寸和种子下，仓库和检修通道使用不同布局
+PASS 同 seed 和尺寸生成完全一致的地图
+PASS 不同 seed 生成不同的墙地分布
+PASS 对 100 组可复现的随机种子和尺寸抽样，所有可通行格都与出生点连通
+PASS 最小尺寸与 27 格共墙布局也没有单向终止的可通行格
+PASS 最小地图保留一格厚的外墙和房间墙，以及两格宽的环形走廊
+PASS 拒绝过小或非整数的尺寸
+PASS 外墙封闭，越界和非整数坐标均不可通行
+PASS A* 返回出生点到出口的最短四向路径
+PASS 正确处理同格起终点、墙内终点、越界终点和断开的地面
+PASS 梦魇仅限 Level 2 的中高难度
+PASS 保护期内不出现，灯亮着不出现，灯暗满两秒才刷出
+PASS 刷出后不会因为灯重新亮起而消失
+PASS 被墙体挡住时刷不出来
+PASS 盯着它满五秒就消失，中途移开视线要重新计
+PASS 接近梦魇会触发死亡，藏匿期间隔墙安全
+PASS 三关 96 个种子，任务物资和预设门可走到，总闸附近的门均在可用半径内
+PASS 蒸汽在压力、预警、喷射、冷却四个阶段循环
+PASS 扣任务电池失败时不会部分扣除，也不会消耗手电电池
+PASS 蒸汽以实际经过时间结算，快跑穿过会受伤，离开喷射带后不掉血
+PASS 格子与世界坐标互为逆变换
+PASS 出生点位于 spawn 格子的中心
+PASS 摇杆幅度控制走路速度，走路和快走都恢复体力
+PASS 只有明确的持续跑步输入才能到达 5.4 m/s，松开后恢复快走
+PASS 巧克力只在有效时间提高 10% 跑速，并降低三分之一的消耗
+PASS 耗到零会强制降档，快走超过两秒且不到 30% 也继续锁跑
+PASS 蹲下更慢，且不消耗体力
+PASS 松手后会减速停下，不会无限滑行
+PASS yaw 决定朝向：yaw = π/2 时前进变为 +Z
+PASS 正面撞墙不会穿过去，且停在半径之外
+PASS 贴着墙按跑没有实际位移，体力不会继续下降
+PASS 斜向撞墙会沿墙滑行，不会卡死
+PASS 直角角落里不会陷进墙内，也能退出来
+PASS 低帧率（dt = 0.25s）也不会穿墙
+PASS 极端 dt 下位置仍然有限且不越界
+PASS 随机乱走 600 帧，任何时刻都不嵌进墙里
+PASS 移动时 bob 单调增长，静止时不变
+PASS bobOffset 落在 ±amplitude 内
+PASS 拒绝小数、非法数量和非法切换，避免空物品堆与非法下标
+PASS 任务提示优先显示已解锁且未完成的步骤
+PASS 梦魇暂停互动时不移动，墙体阻隔时不能直接穿墙靠近
+PASS high BPM never grants entity protection; attack is independent of BPM
+PASS contact frame, god mode or other ineligible conditions cannot activate will
+PASS repeated attacks do not extend the ten-second window or bypass cooldown
+PASS cooldown persists across sessions and app reloads with separate deadlines
+PASS a continuous high-rate episode cannot repeatedly activate after cooldown
+PASS bad storage is safe and preserves in-memory cooldown
+PASS invalid deadline is bounded and cannot lock rescue forever
+PASS old achievement ID is retained and only the survival-will signal awards it
+PASS knockback stays on a walkable segment instead of crossing a wall
+PASS normal and forced are 4 and 10 seconds respectively
+PASS hard mode disables both rescues without consuming either cooldown
+PASS easy mode retains both rescues
+PASS 任务事件在前置状态提交后才发布，异常 UI 不会阻断后续任务
+PASS 成功交互后立即清除目标，真实时间冷却，异常 dt 不会永久锁定物件
+PASS 释放器和错误日志同时抛错也不影响剩余资源释放
+PASS 旧档案默认满理智，存档里的零值保留
+PASS 活动时间每分钟消耗 2 点，理智下限为零
+PASS 杏仁水恢复 50 点并限制到满理智
+PASS 创建后能读回来
+PASS 可以创建多份互不影响
+PASS 更新会刷新 updatedAt 与内容
+PASS 删除后列表为空
+PASS 数据损坏时能识别出来
+PASS 结构不合法的存档会被过滤掉
+PASS 拒绝非法更新并保留原始存档
+PASS 拒绝覆盖损坏的原始存档数据
+PASS 保留同一存档列表中不能识别的旧记录
+PASS 拒绝种子或层级与快照不一致的新档案
+PASS 游玩时长格式化
+PASS 三张地图可进入，更大的地图各有独立档案标识
+PASS 未完成的层级都标记为 locked
+PASS aborts listeners before cleanup, releases in reverse order and survives a broken disposer
+{ pass: 151, fail: 0 }

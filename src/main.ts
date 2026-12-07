@@ -1,11 +1,13 @@
+import { createDarkGate, chaseDrain, steamHealth, escapeRemaining, tapeTime } from './logic/gameplayUpdate';
 import { createAchievementToast } from './ui/achievementToast';
 import { playStartup } from './ui/startup';
+import { createLevelIntro, shouldPlayLevelIntro } from './ui/levelIntro';
 import { GAME_CONFIG, DIFFICULTIES, type DifficultyId } from './config';
 import {
   ACHIEVEMENTS, FIRST_STEP_METERS, loadUnlocked, saveUnlocked,
   type AchievementId,
 } from './logic/achievements';
-import { BATTERIES_REQUIRED, CAUSE_LABELS, DEATH_ADVICE, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
+import { BATTERIES_REQUIRED, CAUSE_LABELS, DEATH_ADVICE, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, VALVE_SECONDS, finiteRange, steamExposureSeconds, steamPhase, canUseExit, type DeathCause } from './logic/operations';
 import { createSessionScope } from './logic/session';
 import { createRescueCooldowns, createRescueSession, WILL_STAMINA_FLOOR } from './logic/rescue';
 import { loadingPresentation, type LoadingMode } from './logic/loading';
@@ -16,7 +18,7 @@ import { createInput } from './input/touch';
 import { entityConfig, stepEntity, repelAfterAttack, type EntityState } from './logic/entity';
 import { createEncounter, type PreviousEncounter } from './logic/encounter';
 import { createNightmare, NIGHTMARE_GAZE_SECONDS, nightmareEnabled } from './logic/nightmare';
-import { CELL_SIZE_METERS, generate, isWalkable, spawnYaw, type MazeGrid } from './logic/maze';
+import { CELL_SIZE_METERS, generate, findPath, isWalkable, isWalkableSegment, spawnYaw, type MazeGrid } from './logic/maze';
 import { CHOCOLATE_SECONDS, createPlayer, DEFAULT_PLAYER_CONFIG, stepPlayer } from './logic/player';
 import { createMusic, type MusicPlayer } from './audio/music';
 import { createAmbient, type Ambient } from './audio/samples';
@@ -36,19 +38,19 @@ import {
 } from './logic/inventory';
 import { createLevel, reachableCells, requiredObjectives, validateLevel, type LevelDef, type PropDef } from './logic/level';
 import { clearErrors, formatErrors, installGlobalErrorHook, logError } from './logic/log';
-import { QuestLog } from './logic/quest';
+import { QuestLog, savedObjectiveIds } from './logic/quest';
 import { LEVELS, getLevel, openLevels, questIdFor } from './logic/levels';
 import {
   checkSaveHealth, createSave, deleteSave, formatDate, formatPlayTime,
-  getSave, listSaves, setActiveSave, updateSave, type SaveSlot,
+  getSave, listSaves, savedMapSize, setActiveSave, updateSave, type SaveSlot,
 } from './logic/save';
 import { createWorld, EYE_HEIGHT, type WorldRender } from './render/world';
 import { QUALITY_PRESETS, type ImageSharpness, type QualityLevel, type ShadowQuality } from './render/quality';
-import { canEnterHideSpot, hideTransitionPose, hideViewYaw, type HideSpot } from './logic/hiding';
+import { createHideEscape, canEnterHideSpot, hideTransitionPose, hideViewYaw, type HideSpot } from './logic/hiding';
 import { GRAB_DURATION } from './render/grab';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
-import { addExploration, anomalyDestination, BehaviourLog, createResolutionController, createScareClock, createRadioClock, createPortalTransit, parseSeed, pocketAt, RADIO_MESSAGES, randomSeed, seededRandom, type Position } from './logic/exploration';
+import { addExploration, anomalyDestination, BehaviourLog, createResolutionController, createScareClock, createSmilerClock, createRadioClock, createPortalTransit, parseSeed, pocketAt, preferredPocket, RADIO_MESSAGES, randomSeed, seededRandom, type Position } from './logic/exploration';
 
 const params = new URLSearchParams(location.search);
 
@@ -76,7 +78,7 @@ const achievementToast = achievementBox && achievementName && achievementNote
       () => achievementCue?.(), error => logError('achievement-cue', error)) : undefined;
 function syncAchievementVisibility(): void {
   achievementToast?.setAvailable(!document.hidden && !document.getElementById('startup') &&
-    (currentScreen === 'none' || currentScreen === 'menu' || currentScreen === 'deathTape'));
+    !document.body.classList.contains('dv-mode') && (currentScreen === 'none' || currentScreen === 'menu' || currentScreen === 'deathTape'));
 }
 function renderAchievementProgress(): void {
   const title = document.getElementById('achievementProgress');
@@ -97,10 +99,11 @@ function renderAchievementProgress(): void {
   }));
 }
 /** 跨档案首次解锁；事件发生时登记，通知按队列显示。 */
+let achievementSavePending = false;
 function unlock(id: AchievementId): void {
   if (unlockedAchievements.has(id)) return;
   unlockedAchievements.add(id);
-  if (!saveUnlocked(unlockedAchievements)) logError('achievement-save', new Error('成就记录无法写入本地存储'));
+  if ((achievementSavePending = !saveUnlocked(unlockedAchievements))) logError('achievement-save', new Error('成就记录无法写入本地存储'));
   achievementToast?.enqueue(id);
   if (currentScreen === 'settings') renderAchievementProgress();
 }
@@ -140,6 +143,7 @@ interface Settings {
   sharpness: ImageSharpness;
   soundDirection: boolean;
   motionBlur: number;
+  cameraShake?: boolean;
   /** 帧率上限，30 / 60 / 90 / 120 */
   fpsCap: number;
   /** 难度档位 */
@@ -185,6 +189,7 @@ function loadSettings(): Settings {
       sharpness: parsed.sharpness === 'sharp' || parsed.sharpness === 'standard' || parsed.sharpness === 'soft' ? parsed.sharpness : fallback.sharpness,
       soundDirection: typeof parsed.soundDirection === 'boolean' ? parsed.soundDirection : fallback.soundDirection,
       motionBlur: boundedSetting(parsed.motionBlur, .35, 0, 1),
+      cameraShake: parsed.cameraShake !== false,
       fpsCap: FPS_CAPS.includes(parsed.fpsCap ?? 0) ? parsed.fpsCap! : fallback.fpsCap,
       difficulty: parsed.difficulty === 'calm' || parsed.difficulty === 'nightmare' ? parsed.difficulty : 'standard',
       godUnlocked: parsed.godUnlocked === true,
@@ -242,6 +247,13 @@ const errorBox = document.querySelector<HTMLElement>('#err')!;
 let grid!: MazeGrid;
 let level!: LevelDef;
 let running = false;
+let starting = false;
+const introLayer = document.getElementById('levelIntro');
+const introVideo = document.querySelector<HTMLVideoElement>('#levelIntroVideo');
+const introPoster = document.querySelector<HTMLImageElement>('#levelIntroPoster');
+const introSkip = document.getElementById('levelIntroSkip');
+const levelIntro = introLayer && introVideo && introPoster && introSkip
+  ? createLevelIntro(introLayer, introVideo, introPoster, introSkip) : undefined;
 let exitCurrent: (() => boolean) | null = null;
 let pauseGameAudio: ((paused: boolean) => void) | null = null;
 let menuScene: MenuScene | null = null;
@@ -252,6 +264,7 @@ let levelMusic: MusicPlayer | null = null;
 let sfx: Sfx | null = null;
 let ambient: Ambient | null = null;
 let resetGameInput: (() => void) | null = null;
+let exitDV: (() => void) | null = null;
 let updateGameSensitivity: ((sensitivity: number) => void) | null = null;
 let updateGameVolume: ((volume: number) => void) | null = null;
 let updateGameMix: (() => void) | null = null;
@@ -332,6 +345,7 @@ const hudSession: {
   mapInterference?: () => Position | undefined;
   selectSlot: (index: number) => void;
   visibleExit?: () => string | undefined;
+  mapPropVisible?: (id: string) => boolean;
   discardSupply?: () => boolean;
   toggleTorch?: () => boolean;
   useSupply: () => 'battery' | 'almond_water' | 'chocolate' | null;
@@ -386,12 +400,26 @@ async function warmUpScene(signal: AbortSignal, mode: LoadingMode, started: numb
 }
 
 /** Each attempt owns its resources, even before the first render. */
-async function begin(slot: SaveSlot | null = null, continuingRun = false, loadingMode: LoadingMode = 'normal'): Promise<void> {
-  if (running) return;
+async function begin(slot: SaveSlot | null = null, continuingRun = false, loadingMode: LoadingMode = 'normal', newArchive = false): Promise<void> {
+  if (running || starting) return;
+  starting = true;
   const scope = createSessionScope(error => logError('session-cleanup', error));
   const release = (): void => { if (scope.release()) resetSessionState(); };
   try {
-    await beginSession(slot, continuingRun, scope.controller, scope.cleanups, release, loadingMode);
+    let arrival = Promise.resolve();
+    if (levelIntro && shouldPlayLevelIntro(newArchive, slot?.snapshot.levelId, continuingRun)) {
+      scope.cleanups.push(levelIntro.release);
+      showScreen('loading');
+      showLoading('正在准备场景', 0);
+      stopMenuScene();
+      music?.setActive(false); music?.rewind(); stopLevelMusic();
+      // Called on the create button gesture, before expensive synchronous scene creation.
+      arrival = levelIntro.play(scope.controller.signal, settings.volume);
+      // Let the poster/video reach the compositor before heavy map generation.
+      await new Promise<void>(resolve => window.setTimeout(resolve, 32));
+      scope.controller.signal.throwIfAborted();
+    } else levelIntro?.release();
+    await beginSession(slot, continuingRun, scope.controller, scope.cleanups, release, loadingMode, arrival);
     if (!running && !scope.controller.signal.aborted) release();
   }
   catch (error) {
@@ -399,7 +427,7 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false, loadin
     release();
     logError('session-start', error);
     showError('场景启动失败', error);
-  }
+  } finally { starting = false; }
 }
 
 function resetSessionState(): void {
@@ -415,18 +443,28 @@ function resetSessionState(): void {
   entityLogText = () => '暂无实体状态变化';
   Object.assign(hudSession, { inventory: createInventory(), player: {x:0,z:0}, props: [], archives: new Set<string>(), grid: null,
     radioMessages: undefined, getRadioRemaining: undefined, mapInterference: undefined, selectSlot: () => {}, useSupply: () => null,
-    canUseWater: () => false, discardSupply: undefined, toggleTorch: undefined, visibleExit: undefined, getSanity: () => 1, getTorchCharge: () => 0 });
+    canUseWater: () => false, discardSupply: undefined, toggleTorch: undefined, visibleExit: undefined, mapPropVisible: undefined, getSanity: () => 1, getTorchCharge: () => 0 });
   try { navigator.vibrate?.(0); } catch { /* unsupported */ }
   canvas.style.filter = '';
+  document.body.classList.remove('gameplay-visible', 'dv-mode');
+  hud.inert = false; exitDV = null;
+  canvas.classList.remove('dv-active');
+  document.getElementById('dvOverlay')!.hidden = true;
+  document.getElementById('btnDVExit')!.hidden = true;
+  document.getElementById('btnDV')!.setAttribute('aria-pressed', 'false');
+  setHudPopovers(null);
   canvas.dataset.encounter = 'idle';
   if (soundDirection) soundDirection.style.display = 'none';
   document.getElementById('levelCard')?.classList.add('hidden');
   document.getElementById('levelCard')?.classList.remove('show');
   document.getElementById('saveTip')?.classList.remove('show');
+  window.clearTimeout(noticeTimer); window.clearTimeout(noticeHideTimer);
+  document.getElementById('notice')?.classList.remove('show');
+  document.getElementById('notice')?.classList.add('hidden');
 }
 
 async function beginSession(slot: SaveSlot | null, continuingRun: boolean, session: AbortController,
-  cleanups: Array<() => void>, release: () => void, loadingMode: LoadingMode): Promise<void> {
+  cleanups: Array<() => void>, release: () => void, loadingMode: LoadingMode, arrival: Promise<void>): Promise<void> {
   // 从菜单进来的才是一次新运行；通关推进下一层要保留已累计的成绩
   if (running) return;
   if (!continuingRun) resetRunStats();
@@ -435,12 +473,12 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   let seed = slot?.snapshot.seed ?? SEED;
   const selectedLevel = slot ? getLevel(slot.snapshot.levelId) : lobby;
   if (!selectedLevel || selectedLevel.status !== 'open') {
-    showError('关卡无法进入', new Error('这份档案的地图尚未开放。'));
-    return;
+    throw new Error('这份档案的地图尚未开放。');
   }
   const map = selectedLevel;
   const questId = questIdFor(map);
-  const size = map.style === 'lobby' ? { w: MAP_W, h: MAP_H } : map.size;
+  const size = map.style === 'lobby' ? savedMapSize(slot?.snapshot.mapSize) ?? { w: MAP_W, h: MAP_H } : map.size;
+  const powerPrerequisite = map.id === 'level-0' ? 'breakers' : map.id === 'level-2' ? 'isolation' : undefined;
   const requiredObjectiveIds = requiredObjectives(map.id);
   let validation: ReturnType<typeof validateLevel> = { ok: false, problems: ['尚未生成地图'] };
   let missingObjectiveIds: string[] = [...requiredObjectiveIds];
@@ -483,20 +521,48 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     console.table(objectiveDiagnostics);
   }
   if (!validation.ok || missingObjectiveIds.length > 0) {
-    showError('关卡生成失败', new Error([...validation.problems, ...missingObjectiveIds.map((id) => `缺少任务物件：${id}`)].join('；')));
-    return;
+    throw new Error('关卡生成失败：' + [...validation.problems, ...missingObjectiveIds.map((id) => `缺少任务物件：${id}`)].join('；'));
   }
 
 
   if (slot && seed !== slot.snapshot.seed && (slot.snapshot.player.x !== 0 || slot.snapshot.player.z !== 0 || slot.snapshot.quest?.steps?.length)) {
-    showError('档案地图无法复现', new Error('原地图种子未通过关卡校验，已保留原档案，未将旧任务状态写入新地图。'));
-    return;
+    throw new Error('原地图种子未通过关卡校验，已保留原档案，未将旧任务状态写入新地图。');
   }
-  const expanded = addExploration(grid, level, seed);
+  const expanded = addExploration(grid, level, seed, preferredPocket(grid, slot?.snapshot.player, slot?.snapshot.explorationPocket));
   grid = expanded.grid; level = expanded.level;
   const pockets = expanded.pockets;
   const scareRandom = seededRandom(seed ^ 0x1138a);
   const scareClock = createScareClock(scareRandom);
+  const earlyLevel = map.id === 'level-0' || map.id === 'level-1';
+  const smilerRandom = seededRandom(seed ^ 0x72a18 ^ Math.floor(Math.random()*0xffffffff));
+  const smilerClock = createSmilerClock(smilerRandom, slot?.snapshot.smilerClock);
+  let smilerLeft = 0;
+  const randomSmiler = document.getElementById('randomSmiler')!;
+  const randomSmilerImage = document.getElementById('randomSmilerImage') as HTMLImageElement;
+  const dvOverlay = document.getElementById('dvOverlay')!;
+  const dvTime = document.getElementById('dvTime')!;
+  const dvButton = document.getElementById('btnDV')!;
+  const dvExit = document.getElementById('btnDVExit')!;
+  let dvActive = false, tapeSecond = -1;
+  function setDV(active: boolean) {
+    if (active === dvActive) return;
+    resetGameInput?.();
+    setHudPopovers(null);
+    dvActive = active;
+    document.body.classList.toggle('dv-mode', active);
+    hud.inert = active;
+    dvOverlay.hidden = !active;
+    dvExit.hidden = !active;
+    dvButton.setAttribute('aria-pressed', String(active));
+    canvas.classList.toggle('dv-active', active);
+    tapeSecond = -1;
+    if (active) { dvTime.textContent = tapeTime(worldAge); dvExit.focus({preventScroll:true}); }
+    else dvExit.blur();
+    syncAchievementVisibility();
+  }
+  exitDV = () => setDV(false);
+  randomSmiler.hidden = true;
+  cleanups.push(() => { setDV(false); exitDV = null; randomSmiler.hidden = true; canvas.classList.remove('sanity-dim'); canvas.style.removeProperty('--sanity-brightness'); });
   const resolution = createResolutionController();
   const behaviour = new BehaviourLog();
   entityLogText = () => behaviour.text();
@@ -525,7 +591,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
 
   stopMenuScene();
   music?.setActive(false);
-  music?.halt();
+  music?.rewind();
   stopLevelMusic();
   errorBox.classList.remove('show');
   errorBox.textContent = '';
@@ -552,20 +618,23 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   const remainingLoot = new Map<string, readonly ItemStack[]>();
   const operation = slot?.snapshot.operation;
   let cells = Math.floor(finiteRange(operation?.cells, 0, BATTERIES_REQUIRED));
-  let shutter = finiteRange(operation?.shutter, 0, SHUTTER_SECONDS);
+  let shutter = map.id === 'level-1' ? finiteRange(operation?.shutter, 0, SHUTTER_SECONDS) : 0;
   // 本局难度在进入关卡时定格：设置在游戏中途改动只影响下一局，
   // 结算页要显示这一局真正生效的档位。
   const runDifficultyId = settings.difficulty ?? 'standard';
   const diff = DIFFICULTIES[runDifficultyId];
   // 上限用本局难度的时间窗，读档回来的旧值也要按新窗口收进来
   const escapeWindow = diff.escapeSeconds;
-  let escape = operation?.escape === undefined ? undefined : finiteRange(operation.escape, escapeWindow, escapeWindow, -120);
-  let zeroElapsed = 0;
+  let escape = map.id === 'level-2' && operation?.escape !== undefined
+    ? finiteRange(operation.escape, escapeWindow, escapeWindow)
+    : undefined;
+  let zeroElapsed = finiteRange(operation?.zeroElapsed, 0, SANITY_COUNTDOWN);
   let health = finiteRange(operation?.health, 1, 1);
   let worldAge = 0;
+  let steamAge = finiteRange(operation?.steamAge, 0, Number.MAX_SAFE_INTEGER / 1000);
   let exitKey = level.exitOptions.includes(operation?.exitKey ?? '') ? operation!.exitKey : undefined;
   const circuits = new Map(Object.entries(operation?.circuits ?? {}).map(([id, value]) => [id, finiteRange(value, 0, LIGHT_SECONDS, -LIGHT_RECHARGE)]));
-  const valves = new Map(Object.entries(operation?.valves ?? {}).map(([id, value]) => [id, finiteRange(value, 0, 30)]));
+  const valves = new Map(Object.entries(operation?.valves ?? {}).map(([id, value]) => [id, finiteRange(value, 0, VALVE_SECONDS)]));
   const alarms = new Map<string, number>();
   const usedAlarms = new Set<string>();
   let valveWork: { def: PropDef; remaining: number } | undefined;
@@ -579,6 +648,8 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   let currentTarget: ReturnType<InteractRegistry['update']> = null;
   // 这次游戏会话的所有监听器都挂在它上面，退出时一次性清干净
   const sig = session.signal;
+  dvButton.addEventListener('click', () => { if (currentScreen === 'none' && dying === 0 && !cleared && !portalTransit.active) setDV(true); }, { signal: sig });
+  dvExit.addEventListener('click', () => setDV(false), { signal: sig });
   cleanups.push(() => { portalTransit.cancel(); portalFade?.cancel(); portalFade = undefined; });
 
   const player = createPlayer(grid);
@@ -589,7 +660,9 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   hudSession.player = player;
   const encounterKey = `${slot?.id ?? 'quick'}:${map.id}:${seed}`;
   flyLift = 0;
-  const tuning = { graceSeconds: diff.graceSeconds, spawnProtectionSeconds: diff.spawnProtectionSeconds };
+  const level2 = map.id === 'level-2';
+  const bacteriaDarkGate = createDarkGate(2);
+  const tuning = { graceSeconds: level2 ? 0 : diff.graceSeconds, spawnProtectionSeconds: level2 && runDifficultyId === 'nightmare' ? 0 : diff.spawnProtectionSeconds };
   // 实体分配（按层）：
   //   Level 0 —— 只有细菌
   //   Level 1 —— 狗 + 细菌
@@ -604,7 +677,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     : undefined;
   let secondEntity: EntityState | undefined;
   const nightmare = nightmareEnabled(map.id, runDifficultyId)
-    ? createNightmare(activeGrid, diff.graceSeconds, runDifficultyId === 'nightmare') : undefined;
+    ? createNightmare(activeGrid, 0, runDifficultyId === 'nightmare') : undefined;
   let nightmareStatus = '';
   const sanityCanvas = document.querySelector<HTMLCanvasElement>('#sanityOverlay')!;
   const sanityOverlay = createSanityOverlay(sanityCanvas);
@@ -775,6 +848,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     });
     initializedWorld.setSharpness(settings.sharpness);
     initializedWorld.setMotionBlur(settings.motionBlur);
+    initializedWorld.setCameraShake(settings.cameraShake !== false);
     const missingObjectiveViews = requiredObjectiveIds.filter((id) => !initializedWorld!.hasProp(id));
     if (missingObjectiveViews.length > 0) {
       throw new Error(`任务物件已生成但未能加入场景：${missingObjectiveViews.join('、')}`);
@@ -964,7 +1038,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           return map.id === 'level-1' ? '启动卷帘门' : map.id === 'level-2' ? '启动应急供电' : '拉下总闸';
         }
         if (def.kind === 'exit') {
-          return powered && def.id === exitKey ? '推开逃生门' : null;
+          return canUseExit(map.id, powered, shutter, exitKey, def.id) ? '推开逃生门' : null;
         }
         if (def.kind === 'locker') return featureLabel(def) ?? '打开储物柜';
         return def.name;
@@ -976,14 +1050,18 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           if (propState.get(def.id) === 'active') return false;
           setProp(def.id, 'active');
           quests.advance(questId, 'breakers');
+          if (quests.isStepDone(questId, 'breakers')) quests.advance(questId, 'cells', cells);
           audio.cue('switch');
           interactionSounds.push({ x: def.x, z: def.z, kind: 'switch', intensity: 0.72 });
           return true;
         }
 
         if (def.kind === 'mains') {
-          const prerequisite = map.id === 'level-0' ? 'breakers' : map.id === 'level-2' ? 'isolation' : undefined;
-          if (prerequisite && !quests.isStepDone(questId, prerequisite)) { audio.cue('blocked'); return false; }
+          if (powerPrerequisite && !quests.isStepDone(questId, powerPrerequisite)) {
+            audio.cue('blocked');
+            notify(powerPrerequisite === 'breakers' ? '先开启两座配电箱，再回来启动总闸。' : '先关闭两处主回路隔离阀，再启动应急供电。', 'warn', 4200, true);
+            return false;
+          }
           if (cells < BATTERIES_REQUIRED) {
             if (!removeItem(inventory, 'power_cell')) { notify('需要任务电池。搜查附近的补给容器。', 'warn'); return false; }
             cells += 1;
@@ -993,19 +1071,18 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
             refreshHotbar();
             return true;
           }
-          if (propState.get(def.id) === 'active') return false;
+          if (propState.get(def.id) === 'active' || !quests.complete(questId, 'mains')) return false;
           setProp(def.id, 'active');
           powered = true;
           unlock('first-power');
           if (map.id === 'level-0') world.setPowered(true);
-          quests.complete(questId, 'mains');
           if (map.id === 'level-1') {
             shutter = SHUTTER_SECONDS;
             audio.cue('shutter', def);
           } else {
             // Level 0 拉闸 / Level 2 启动应急供电：重物落下 + 电流回响
             audio.cue('power', def);
-            if (map.id === 'level-2') escape = diff.escapeSeconds;
+            if (map.id === 'level-2') escape = escapeWindow;
             revealExit();
           }
           // 供电恢复会惊动实体
@@ -1019,7 +1096,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         }
 
         if (def.kind === 'exit') {
-          if (!powered || def.id !== exitKey) { audio.cue('blocked'); return false; }
+          if (!canUseExit(map.id, powered, shutter, exitKey, def.id)) { audio.cue('blocked'); return false; }
           setProp(def.id, 'open');
           amb.door();
           audio.cue('door');
@@ -1048,7 +1125,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
             player.vx = player.vz = player.actualSpeed = 0; player.mode = 'idle';
             input.reset(); currentTarget = null;
             world.setPropState(def.id, 'idle'); // Visual only: the portal stays reusable.
-            scareLeft = 0; interferenceLeft = 0; world.setScareLight(1); world.setScareShadow();
+            scareLeft = 0; interferenceLeft = 0; smilerLeft=0; randomSmiler.hidden=true; world.setSmilerBlackout(); if (earlyLevel) world.setNightmare(); world.setScareLight(1); world.setScareShadow();
             if (hiddenPortal) { world.setPropVisible(hiddenPortal, true); hiddenPortal = undefined; }
             if (!reducedMotion) {
               portalFade?.cancel();
@@ -1060,9 +1137,12 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           };
           player.vx = player.vz = player.actualSpeed = 0; player.mode = 'idle';
           input.reset(); audio.stopFootsteps(); currentTarget = null;
-          audio.cue('door');
+          amb.door();
+          audio.cue('door', def);
           if (reducedMotion) finish();
           else {
+            portalFade?.cancel();
+            try { portalFade=document.getElementById('portalVeil')?.animate?.([{opacity:0},{opacity:1}], {duration:350,easing:'ease-in-out',fill:'forwards'}); } catch { /* optional */ }
             world.setPropState(def.id, 'open');
             portalTransit.start(finish);
           }
@@ -1178,6 +1258,13 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   }
 
   let lastTorchStep = -1;
+  let lastSanityPercent = -1;
+  const sanityValueEl = document.getElementById('hudSanityValue');
+  const torchValueEl = document.getElementById('hudTorchValue');
+  function refreshSanity(): void {
+    const percent = Math.round(sanity*100);
+    if (percent !== lastSanityPercent) { if (sanityValueEl) sanityValueEl.textContent=`${percent}%`; lastSanityPercent=percent; }
+  }
   let lastInteractLabel = '';
 
   let staminaFadeTimer = 0;
@@ -1199,6 +1286,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   }
 
   function refreshTorch(): void {
+    if (torchValueEl) torchValueEl.textContent = `${Math.round(torch.charge*100)}%${torch.on ? '' : ' · 关'}`;
     if (!torchMeter) return;
     torchMeter.style.width = `${Math.round(torch.charge * 100)}%`;
     torchMeter.classList.toggle('low', torch.charge < 0.2);
@@ -1246,7 +1334,8 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     refreshHotbar();
   };
   hudSession.canUseWater = () => sanity < 1;
-  hudSession.visibleExit = () => exitKey;
+  hudSession.visibleExit = () => exitKey && canUseExit(map.id, powered, shutter, exitKey, exitKey) ? exitKey : undefined;
+  hudSession.mapPropVisible = id => id !== hiddenPortal && propState.get(id) !== 'open' && world.hasProp(id);
   hudSession.discardSupply = () => {
     if (dying > 0 || cleared || portalTransit.active) return false;
     const index = inventory.selected;
@@ -1271,7 +1360,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     } else if (stack?.id === 'almond_water' && hudSession.canUseWater()) {
       sanity = restoreSanity(sanity);
       zeroElapsed = 0;
-      refreshStamina();
+      refreshSanity();
     } else if (stack?.id === 'chocolate') {
       player.stamina = Math.min(1, player.stamina + 0.20);
       player.chocolate = CHOCOLATE_SECONDS;
@@ -1313,34 +1402,28 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       torch.charge = Math.max(0, Math.min(1, snap.torch.charge));
       torch.on = snap.torch.on === true && torch.charge > 0;
     }
-    // 恢复任务进度
+    // 从物件状态和旧版计数恢复前置任务，再同步已装电池与总闸状态。
     const savedSteps = Array.isArray(snap.quest?.steps) && snap.quest.id === questId ? snap.quest.steps : [];
-    // 按关卡定义的依赖顺序恢复，而不是信任存档中的数组排列。
-    for (const state of quests.get(questId)?.steps ?? []) {
-      const step = savedSteps.find(entry => entry?.id === state.def.id);
-      if (!step) continue;
-      if (step.id === 'escape') continue;
-      if (step.id === 'mains' && !operation) continue;
-      if (step.done) quests.complete(questId, step.id);
-      else if (step.progress > 0) quests.advance(questId, step.id, step.progress);
+    if (powerPrerequisite) {
+      const feature = powerPrerequisite;
+      const objectives = level.props.filter(prop => feature === 'breakers' ? prop.kind === 'breaker' : prop.feature === feature);
+      const saved = savedSteps.find(step => step.id === feature);
+      const ids = savedObjectiveIds(objectives.map(prop => prop.id), snap.propStates, saved?.done ? objectives.length : saved?.progress ?? 0);
+      for (const id of ids) setProp(id, 'active');
+      quests.advance(questId, feature, ids.length);
     }
-    const savedBreakers = quests.get(questId)?.steps.find((step) => step.def.id === 'breakers')?.progress ?? 0;
-    const breakerIds = level.props.filter((prop) => prop.kind === 'breaker').map((prop) => prop.id);
-    const progressFallback = new Set(breakerIds.slice(0, savedBreakers));
-    const activeBreakers = breakerIds.filter((id) =>
-      snap.propStates?.[id] === 'active' ||
-      (snap.propStates?.[id] === undefined && progressFallback.has(id)));
-    activeBreakers.forEach((id) => setProp(id, 'active'));
+    const savedCells = savedSteps.find(step => step.id === 'cells');
+    const completedMains = snap.propStates?.mains === 'active' ||
+      (operation !== undefined && savedSteps.some(step => step.id === 'mains' && step.done));
+    cells = Math.max(cells, completedMains || savedCells?.done ? BATTERIES_REQUIRED
+      : Math.floor(finiteRange(savedCells?.progress, 0, BATTERIES_REQUIRED)));
+    if (!powerPrerequisite || quests.isStepDone(questId, powerPrerequisite)) quests.advance(questId, 'cells', cells);
+    if (completedMains) quests.complete(questId, 'mains');
+    powered = quests.isStepDone(questId, 'mains');
+
     for (const prop of level.props) {
-      if (prop.feature === 'isolation' && snap.propStates?.[prop.id] === 'active') setProp(prop.id, 'active');
       if (prop.feature === 'light' && (circuits.get(prop.id) ?? 0) > 0) setProp(prop.id, 'active');
       if (prop.feature === 'valve' && (valves.get(prop.id) ?? 0) > 0) setProp(prop.id, 'active');
-    }
-    powered = quests.isStepDone(questId, 'mains');
-    if (!operation && snap.propStates?.mains === 'active' && map.id === 'level-0') {
-      quests.complete(questId, 'cells');
-      cells = BATTERIES_REQUIRED;
-      powered = quests.complete(questId, 'mains') || quests.isStepDone(questId, 'mains');
     }
     if (powered) {
       setProp('mains', 'active');
@@ -1349,7 +1432,12 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         setRollup(shutter === 0);
       }
       if (map.id === 'level-0') world.setPowered(true);
+      if (map.id === 'level-2') escape ??= escapeWindow;
       if (map.id !== 'level-1' || shutter === 0) revealExit(false);
+    } else {
+      shutter = 0;
+      escape = undefined;
+      exitKey = undefined;
     }
     world.setPropCells('mains', cells);
     // 恢复玩家位置（只在可达格上才用）
@@ -1368,18 +1456,16 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       if (prop.kind !== 'locker' && prop.kind !== 'archive') continue;
       if (prop.feature && !['car', 'alarm-car', 'crate', 'camp'].includes(prop.feature)) continue;
       if (!operation && prop.loot?.some(item => item.id === 'power_cell' || item.id === 'wrench')) continue;
+      const pending = snap.remainingLoot?.[prop.id];
+      const loot = Array.isArray(pending) ? pending.filter((entry) => entry && typeof entry.id === 'string' && Object.hasOwn(ITEMS, entry.id) &&
+          Number.isSafeInteger(entry.count) && entry.count > 0) : [];
       if (prop.kind === 'archive' && snap.propStates?.[prop.id] === 'open') archives.add(archiveKey(prop.id));
-      if (snap.propStates?.[prop.id] === 'open' || (prop.kind === 'archive' &&
+      if (snap.propStates?.[prop.id] === 'open' || (prop.kind === 'archive' && !loot.length &&
           (archives.has(archiveKey(prop.id)) || (map.id === 'level-0' && archives.has(prop.id))))) {
         setProp(prop.id, 'open');
         continue;
       }
-      const pending = snap.remainingLoot?.[prop.id];
-      if (Array.isArray(pending)) {
-        const loot = pending.filter((entry) => entry && Object.hasOwn(ITEMS, entry.id) &&
-          Number.isSafeInteger(entry.count) && entry.count > 0);
-        if (loot.length) remainingLoot.set(prop.id, loot);
-      }
+      if (loot.length) remainingLoot.set(prop.id, loot);
     }
     refreshQuestUi();
     refreshQuestMini();
@@ -1403,15 +1489,16 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   let savedThrough = 0;
   function writeCurrentSave(): boolean {
     if (!currentSaveId) return false;
-    const delta = Math.floor(Math.max(0, worldAge - savedThrough));
+    const delta = Math.max(0, worldAge - savedThrough);
     const prev = getSave(currentSaveId);
     const saved = updateSave(currentSaveId, {
       playTime: (prev?.playTime ?? 0) + delta,
       snapshot: {
         seed,
         levelId: map.id,
+        ...(map.style === 'lobby' ? { mapSize: size } : {}),
         sanity,
-        operation: { cells, shutter, escape, zeroElapsed, health, exitKey,
+        operation: { cells, shutter, escape, zeroElapsed, health, exitKey, ...(level2 ? { steamAge } : {}),
           stamina: player.stamina, chocolate: player.chocolate, circuits: Object.fromEntries(circuits), valves: Object.fromEntries(valves) },
         player: hidingCheckpoint(),
         inventory: { slots: inventory.slots.map((s) => (s ? { ...s } : null)), selected: inventory.selected },
@@ -1425,16 +1512,18 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         archives: [...archives],
         radioMessages: [...radioMessages],
         radioRemaining: radioClock.remaining,
+        smilerClock: smilerClock.snapshot, ...(earlyLevel ? {explorationPocket: pockets[0]?.id} : {}),
         propStates: Object.fromEntries(propState),
         remainingLoot: Object.fromEntries(remainingLoot),
       },
     });
-    if (saved) savedThrough += delta;
+    if (saved) savedThrough = worldAge;
     return saved;
   }
 
   // 每 25 秒自动存一次；退出时再存一次
   const autoSaveTimer = window.setInterval(() => {
+    if (achievementSavePending) achievementSavePending = !saveUnlocked(unlockedAchievements);
     if (!running || !sessionReady || document.hidden || currentScreen !== 'none' || dying > 0 || cleared || !writeCurrentSave()) return;
     // 右上角短暂提示保存成功
     const tip = document.getElementById('saveTip');
@@ -1483,30 +1572,39 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   }
 
   function finishLevel(): void {
-    unlock('first-escape');
+    // Only commit the escape achievement after progression succeeds.
     // 累加本层用时后按整次运行结算
     const levelElapsedMs = worldAge * 1000;
     const seconds = Math.floor((runStats.elapsedMs + levelElapsedMs) / 1000);
     const next = map.id === 'level-0' ? 'level-1' : map.id === 'level-1' ? 'level-2' : undefined;
     const saveId = currentSaveId;
     const active = saveId ? getSave(saveId) : null;
+    if (next && saveId && !active) {
+      cleared = false; exitDelay = 0;
+      if (exitKey) setProp(exitKey, 'idle');
+      quests.resetStep(questId, 'escape');
+      notify('无法读取当前档案，未推进关卡。请检查存储后再次推门。', 'warn');
+      return;
+    }
     if (next && active) {
       const nextMap = getLevel(next);
       if (nextMap?.status === 'open') {
         const nextInventory = inventory.slots.map(stack => stack && stack.id !== 'power_cell' ? { ...stack } : null);
-        const advanced = updateSave(active.id, { playTime: active.playTime + Math.floor(Math.max(0, worldAge - savedThrough)),
+        const advanced = updateSave(active.id, { playTime: active.playTime + Math.max(0, worldAge - savedThrough),
           snapshot: { seed, levelId: next, sanity, player: { x: 0, z: 0, yaw: 0, pitch: 0 },
             inventory: { slots: nextInventory, selected: inventory.selected }, torch: { ...torch },
             quest: { id: questIdFor(nextMap), steps: [] }, archives: [...archives],
             radioMessages: [...radioMessages], radioRemaining: radioClock.remaining } });
-        if (advanced) { runStats.elapsedMs += levelElapsedMs; stop(false); void begin(getSave(active.id), true); return; }
+        if (advanced) { unlock('first-escape'); runStats.elapsedMs += levelElapsedMs; stop(false); void begin(getSave(active.id), true); return; }
         notify('无法写入存档，已保留关卡进度。请再次推门。', 'warn');
         cleared = false;
         exitDelay = 0;
         if (exitKey) setProp(exitKey, 'idle');
+        quests.resetStep(questId, 'escape');
         return;
       }
     }
+    unlock('first-escape');
     runStats.elapsedMs += levelElapsedMs;
     stop();
     // 顺序很重要：showMenuScreen 内部会把结算卡片隐藏（防止从其它入口回菜单时
@@ -1522,6 +1620,8 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   }
   const input = createInput(canvas, {
     sensitivity: settings.sensitivity / 100,
+    defaultSprint: true,
+    immersive: () => dvActive,
     enabled: () => currentScreen === 'none' && dying === 0 && !cleared && !portalTransit.active,
   });
   cleanups.push(() => input.dispose());
@@ -1550,6 +1650,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
 
   applyDebugUi();
   refreshStamina();
+  refreshSanity();
   updatePerformanceLabel();
 
   const crouchButton = document.getElementById('btnCrouch');
@@ -1557,8 +1658,12 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   let crouching = false;
   let activeHideSpot: HideSpot | null = null;
   let hideBlend = 0;
-  /** 躲藏时长：满 5 秒触发一次「脱身」把实体赶远 */
+  /** Level 2 keeps its existing hiding rules. Level 0/1 track actual pursuers. */
   let hideRestTimer = 0;
+  const hideEscape = createHideEscape<EntityState>();
+  function capturePursuers(): void {
+    if (earlyLevel) hideEscape.begin([entity,secondEntity].filter((e): e is EntityState => !!e && e.mode === 'chase'));
+  }
   /** 洞口探头：以洞口正前方为 0，左右各 54°（比原来的 34° 明显得多） */
   const PEEK_LIMIT = 0.95;
   let hideTransition: { spot: HideSpot; entering: boolean; elapsed: number; fromX: number; fromZ: number; fromYaw: number } | null = null;
@@ -1585,6 +1690,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   function toggleCrouchOrHide(): void {
     if (dying > 0 || cleared || hideTransition || portalTransit.active) return;
     if (activeHideSpot) {
+      hideEscape.clear();
       hideTransition = { spot: activeHideSpot, entering: false, elapsed: 0, fromX: player.x, fromZ: player.z, fromYaw: yaw };
       crouching = false;
       audio.cue('door');
@@ -1592,12 +1698,13 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       return;
     }
     const spot = level.hideSpots.find((candidate) => canEnterHideSpot(player, yaw, candidate) &&
-      countWalls(activeGrid, player.x, player.z, candidate.entryX, candidate.entryZ) === 0);
+      isWalkableSegment(activeGrid, player.x, player.z, candidate.entryX, candidate.entryZ));
     if (spot) {
       if ((hideCooldowns.get(spot.id) ?? 0) > 0) {
         notify('这个洞口还未冷却', 'warn');
         return;
       }
+      capturePursuers();
       hideTransition = { spot, entering: true, elapsed: 0, fromX: player.x, fromZ: player.z, fromYaw: yaw };
       crouching = true;
       audio.cue('locker');
@@ -1609,14 +1716,28 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   }
 
   /**
-   * 躲在洞里满 5 秒：所有实体被赶到 20 米外。
-   * 目标必须是可达、可走、且离玩家至少 20 米的格子，不会穿墙。
+   * Level 0/1: only recorded pursuers resume patrol after ten seconds.
+   * Level 2: keep the original five-second escape behavior.
    */
-  function repelEntities(): void {
-    const targets = [entity, secondEntity].filter((e): e is EntityState => !!e);
+  function repelEntities(targets = [entity, secondEntity].filter((e): e is EntityState => !!e)): void {
     if (!targets.length) return;
     let moved = 0;
     for (const active of targets) {
+      if (earlyLevel) {
+        active.mode='patrol'; active.alert=active.memory=0; active.lastKnown=null; active.searchTime=0;
+        const start={x:Math.floor(active.x/CELL_SIZE_METERS),y:Math.floor(active.z/CELL_SIZE_METERS)};
+        const reach=reachableCells(activeGrid,start.x,start.y);
+        const choices=[...reach].filter(([key,steps])=>{
+          if(steps<4 || steps>12) return false;
+          const [x,y]=key.split(',').map(Number) as [number,number];
+          return Math.hypot((x+.5)*CELL_SIZE_METERS-player.x,(y+.5)*CELL_SIZE_METERS-player.z)>12;
+        });
+        const target=choices[Math.floor(Math.random()*choices.length)];
+        const [x,y]=target ? target[0].split(',').map(Number) as [number,number] : [start.x,start.y];
+        active.path=target ? findPath(activeGrid,start,{x,y}) : []; active.pathIndex=0; active.repel=0;
+        moved++;
+        continue;
+      }
       const gx = Math.floor(player.x / CELL_SIZE_METERS);
       const gz = Math.floor(player.z / CELL_SIZE_METERS);
       const far: Array<{ x: number; y: number; dist: number }> = [];
@@ -1643,7 +1764,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       active.lastKnown = null;
       moved += 1;
     }
-    if (moved) notify('它们暂时走远了', 'good');
+    if (moved) notify(earlyLevel ? '它们似乎放弃搜寻了……' : '它们暂时走远了', 'good');
   }
 
   function hidingCheckpoint() {
@@ -1699,16 +1820,13 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     // 不看朝向，直接挑最近的可用洞口 —— 按钮出现的前提就是站在洞边
     const nearest = level.hideSpots
       .filter((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 1.35 &&
-        (hideCooldowns.get(spot.id) ?? 0) <= 0 && countWalls(activeGrid, player.x, player.z, spot.entryX, spot.entryZ) === 0)
+        (hideCooldowns.get(spot.id) ?? 0) <= 0 && isWalkableSegment(activeGrid, player.x, player.z, spot.entryX, spot.entryZ))
       .sort((a, b) => Math.hypot(player.x - a.entryX, player.z - a.entryZ) - Math.hypot(player.x - b.entryX, player.z - b.entryZ))[0];
     if (!nearest) {
       notify('附近没有可以进入的洞口', 'warn');
       return;
     }
-    if ((hideCooldowns.get(nearest.id) ?? 0) > 0) {
-      notify('这个洞口还没冷却完', 'warn');
-      return;
-    }
+    capturePursuers();
     hideTransition = { spot: nearest, entering: true, elapsed: 0, fromX: player.x, fromZ: player.z, fromYaw: yaw };
     crouching = true;
     audio.cue('locker');
@@ -1717,13 +1835,14 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
 
   crouchButton?.classList.remove('on');
   function setTorchOn(on: boolean): void {
-    if (torch.on !== on) world.toggleTorch?.();
-    torch.on = on;
+    torch.on = on && torch.charge > 0;
+    on = torch.on;
+    world.setTorch(on);
     torchButton?.classList.toggle('on', on);
     torchButton?.setAttribute('aria-pressed', String(on));
+    refreshTorch();
   }
-  // The renderer begins with its light enabled.
-  if (!torch.on) world.toggleTorch?.();
+  // Explicit state synchronizes rendering and persisted equipment.
   setTorchOn(torch.on);
 
   // 上帝模式：蹲下键按住 = 下降（松开悬停）；正常模式：点击切换蹲下 / 进出洞口
@@ -1755,11 +1874,17 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     if (torch.charge <= 0) { notify('手电筒没电了', 'warn'); return false; }
     setTorchOn(!torch.on);
     audio.cue('switch');
-    if (currentSaveId && !writeCurrentSave()) notify('手电状态尚未保存', 'warn');
+    // Auto-save and exit save persist this state without synchronous storage on touch.
     return true;
   };
-  torchButton?.addEventListener('click', () => {
-    if (currentScreen === 'none') hudSession.toggleTorch?.();
+  torchButton?.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || currentScreen !== 'none') return;
+    event.preventDefault();
+    hudSession.toggleTorch?.();
+  }, { signal: sig });
+  // Keyboard and accessibility-generated clicks, not the synthetic touch click.
+  torchButton?.addEventListener('click', (event) => {
+    if (event.detail === 0 && !(event as PointerEvent).pointerType && !(event as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities?.firesTouchEvents && currentScreen === 'none') hudSession.toggleTorch?.();
   }, { signal: sig });
 
   exitCurrent = () => {
@@ -1822,7 +1947,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
 
   function beginDeath(cause: DeathCause): void {
     if (dying > 0 || cleared) return;
-    scareLeft = 0; world.setScareShadow(); world.setScareLight(1);
+    scareLeft = 0; smilerLeft=0; randomSmiler.hidden=true; setDV(false); world.setSmilerBlackout(); if (earlyLevel) world.setNightmare(); world.setScareShadow(); world.setScareLight(1);
     runStats.deathCount += 1;
     dangerReason = cause;
     vibrate([100, 60, 130]);
@@ -1865,15 +1990,19 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   let nextSteamVibration = 0;
   let nextGateSound = 0;
   let lastStatus = '';
-  function updateOperations(dt: number, delta: number, speed: number, hiding: boolean, before: { x: number; z: number }): void {
-    worldAge += delta;
+  function updateOperations(dt: number, speed: number, hiding: boolean, before: { x: number; z: number }): void {
+    worldAge += dt;
+    const steamFrameStart = steamAge;
+    steamAge += dt;
     let status = '';
+    let closingValve: { id: string; after: number } | undefined;
     if (valveWork) {
       const { def } = valveWork;
       if (Math.hypot(player.x - def.x, player.z - def.z) > def.radius + 0.2 ||
           selectedItem(inventory)?.id !== 'wrench') valveWork = undefined;
       else {
-        valveWork.remaining -= delta;
+        const workLeft = valveWork.remaining;
+        valveWork.remaining -= dt;
         if (valveWork.remaining <= 0) {
           valveWork = undefined;
           setProp(def.id, 'active');
@@ -1882,6 +2011,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
             const ok = quests.advance(questId, 'isolation');
             const done = isolationClosed();
             if (quests.isStepDone(questId, 'isolation')) {
+              quests.advance(questId, 'cells', cells);
               audio.cue('alarm');
               notify('两处主回路隔离阀已关闭。去应急控制系统装电池。', 'good');
             } else if (ok) {
@@ -1891,7 +2021,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
               notify('这个阀门已经关过了。', 'warn');
             }
           } else {
-            valves.set(def.id, 30);
+            closingValve = { id: def.id, after: workLeft };
             notify('截止阀已关闭。它会缓慢回弹，支线不推进主线任务。', 'info');
           }
         }
@@ -1899,13 +2029,8 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       }
     }
     for (const [id, charge] of circuits) {
-      if (charge > 0 && charge <= delta) { circuits.set(id, -LIGHT_RECHARGE); setProp(id, 'idle'); }
-      else if (charge > 0) circuits.set(id, charge - delta);
-      else if (charge < 0) circuits.set(id, Math.min(0, charge + delta));
-    }
-    for (const [id, closed] of valves) {
-      if (closed <= delta) { valves.delete(id); setProp(id, 'idle'); }
-      else valves.set(id, closed - delta);
+      if (charge > 0 && charge <= dt) { circuits.set(id, -LIGHT_RECHARGE + (dt - charge)); setProp(id, 'idle'); }
+      else if (charge !== 0) circuits.set(id, charge > 0 ? charge - dt : Math.min(0, charge + dt));
     }
     world.setCircuits(circuits);
     if (speed > 3.8) for (const car of alarmCars) {
@@ -1925,7 +2050,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       }
     }
     if (shutter > 0) {
-      shutter = Math.max(0, shutter - delta);
+      shutter = escapeRemaining(shutter, dt);
       status = `卷帘门开启中 · ${Math.ceil(shutter)} 秒`;
       world.setPropEffect(rollupCell ? 'rollup' : 'mains', 1 - shutter / SHUTTER_SECONDS);
       if (worldAge >= nextGateSound) {
@@ -1937,15 +2062,17 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       if (shutter === 0) { setRollup(true); revealExit(); }
     }
     if (escape !== undefined) {
-      escape -= delta;
-      status = escape > 0 ? `蒸汽过载倒计时 · ${Math.ceil(escape)} 秒` : '高压蒸汽正在灼伤你';
-      if (escape < 0 && !godMode) health -= delta * Math.min(0.52, 0.06 + -escape * 0.033);
+      escape = escapeRemaining(escape, dt);
+      status = `蒸汽过载倒计时 · ${Math.ceil(escape)} 秒`;
+      if (escape <= 1e-8 && !godMode) { beginDeath('steam'); return; }
     }
     const emergency = quests.isStepDone(questId, 'isolation');
-    let heat = 0;
+    let heat = 0, jetExposure = 0;
     for (const [index, source] of steamSources.entries()) {
       const cutoff = steamCutoffs[index];
-      const phase = (cutoff && (valves.get(cutoff.id) ?? 0) > 0) ? 'cooldown' : steamPhase(worldAge, index, emergency);
+      const closedLeft = cutoff ? valves.get(cutoff.id) ?? 0 : 0;
+      const closesAfter = closingValve && cutoff?.id === closingValve.id ? closingValve.after : undefined;
+      const phase = closedLeft > dt || closesAfter !== undefined ? 'cooldown' : steamPhase(steamAge, index, emergency);
       const visual = phase === 'jet' ? 1 : phase === 'warning' ? 0.24 : phase === 'pressure' ? 0.10 : 0;
       const previousVisual = steamVisuals.get(source.id);
       if (previousVisual === undefined || Math.abs(previousVisual - visual) > GAME_CONFIG.steam.visualUpdateEpsilon) {
@@ -1958,25 +2085,33 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         nextSteamSound = worldAge + 1.1;
         audio.cue('steam', source);
       }
-      if (!hiding && !godMode && phase === 'jet' && near < GAME_CONFIG.operations.steamReach) {
-        const exposure = steamExposure(source, before, player);
+      if (!hiding && !godMode && closedLeft < dt) {
+        const exposure = steamExposureSeconds(source, before, player, steamFrameStart, steamAge, index, emergency,
+          steamFrameStart + closedLeft, closesAfter === undefined ? steamAge : steamFrameStart + closesAfter);
         if (exposure > 0) {
           if (worldAge >= nextSteamVibration) { vibrate(65); nextSteamVibration = worldAge + .7; }
-          health = Math.max(0, health - delta * exposure * diff.steamDamagePerSecond);
+          jetExposure = Math.max(jetExposure, exposure);
           if (!status) status = '高压蒸汽 · 立即离开喷射区';
         }
       }
     }
+    for (const [id, closed] of valves) {
+      if (closed <= dt) { valves.delete(id); setProp(id, 'idle'); }
+      else valves.set(id, closed - dt);
+    }
+    if (closingValve) valves.set(closingValve.id, VALVE_SECONDS - (dt - closingValve.after));
+    health = steamHealth(health, jetExposure, diff.steamDamagePerSecond);
     world.setEmergency(emergency, heat);
     if (anomaly && !hiding) {
       const meters = Math.hypot(player.x - anomaly.x, player.z - anomaly.z);
       if (meters < 6) status = '前方信号异常 · 请退回主通道';
       world.setPropEffect(anomaly.id, meters < 6 ? Math.max(0.08, Math.sin(worldAge * 9) * 0.6) : 0);
-      if (!godMode && meters < 0.72 && countWalls(activeGrid, player.x, player.z, anomaly.x, anomaly.z) === 0) beginDeath('anomaly');
+      if (!godMode && meters < 0.72 && isWalkableSegment(activeGrid, player.x, player.z, anomaly.x, anomaly.z)) beginDeath('anomaly');
     }
-    if (nightmareStatus && !status) status = nightmareStatus;
+    if (nightmareStatus) status = status ? `${status} | ${nightmareStatus}` : nightmareStatus;
     if (health < 1 && map.id === 'level-2' && !status) status = `蒸汽损伤 · 剩余生命 ${Math.max(0, Math.ceil(health * 100))}%`;
     if (health <= 0 && !godMode) beginDeath('steam');
+    if (dying > 0) return;
     if (sanity === 0) status = `理智耗尽 · ${Math.max(0, Math.ceil(SANITY_COUNTDOWN - zeroElapsed))} 秒内饮用杏仁水`;
     if ((player.chocolate ?? 0) > 0 && !status) status = `巧克力增益 · ${Math.ceil(player.chocolate!)} 秒`;
     if (status !== lastStatus) {
@@ -2092,10 +2227,15 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         // 躲进洞里：体力快速回复，同时启动「脱身」计时
         if (hiding) {
           player.stamina = Math.min(1, player.stamina + dt * 0.55);
-          hideRestTimer += dt;
-          if (hideRestTimer >= 5) {
-            hideRestTimer = -999;   // 一次躲藏只触发一次
-            repelEntities();
+          if (earlyLevel) {
+            const released = hideEscape.advance(dt, !!activeHideSpot && !hideTransition && !godMode);
+            if (released.length) repelEntities(released);
+          } else {
+            hideRestTimer += dt;
+            if (hideRestTimer >= 5) {
+              hideRestTimer = -999;   // Level 2 original behavior
+              repelEntities();
+            }
           }
         }
         else hideRestTimer = 0;
@@ -2125,13 +2265,13 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         const lights = world.getAudioLights(player.x, player.z);
         const delta = dt;
         const lit = world.isNightmareLit(player.x, player.z, player, yaw, pitch);
-        sanity = stepSanity(sanity, delta, inPocket?.safe ? diff.sanityDrain * .25 : diff.sanityDrain);
-        // 被实体追逐时理智急速下降：每秒 6%。
+        const allowBacteriaSpawn = !level2 || bacteriaDarkGate.advance(delta, !lit && !inPocket && !hiding && !godMode && smilerLeft <= 0);
+        // 被实体追逐时按本局难度每秒扣 1/3/6 点（替代普通消耗）。
         // 用上一帧的实体状态判断（此时本帧的 stepEntity 还没跑），差一帧无所谓。
         const chasedNow = !inPocket && !godMode && (entity?.mode === 'chase' || secondEntity?.mode === 'chase');
         if (chasedNow) {
-          sanity = Math.max(0, sanity - delta * GAME_CONFIG.chaseSanityDrainPerSecond);
-        }
+          sanity = chaseDrain(sanity, delta, runDifficultyId, true);
+        } else sanity = stepSanity(sanity, delta, inPocket?.safe ? diff.sanityDrain * .25 : diff.sanityDrain);
         // 上帝模式：理智锁定要放在 stepSanity 之后 —— 放在前面会被这一步直接覆盖掉，
         // 表现为开着上帝模式理智还在往下掉。
         if (godMode) {
@@ -2151,12 +2291,12 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         const protectedExit = worldAge <= lastHideUntil ? lastHideExit : undefined;
         const observer = lastHideExit && hiding ? lastHideExit : player;
         if (!sanityLost && !inPocket) {
-          entity = encounter.advance(delta, observer, yaw, protectedExit);
+          entity = encounter.advance(delta, observer, yaw, protectedExit, allowBacteriaSpawn);
           secondEntity = secondEncounter?.advance(delta, observer, yaw, protectedExit);
           if (entity || secondEntity) canvas.dataset.encounter = 'active';
         }
-        const concealed = hiding && !isWalkable(activeGrid, Math.floor(player.x / CELL_SIZE_METERS), Math.floor(player.z / CELL_SIZE_METERS));
-        updateOperations(dt, delta, speed, concealed, before);
+        const concealed = hiding && (earlyLevel || !isWalkable(activeGrid, Math.floor(player.x / CELL_SIZE_METERS), Math.floor(player.z / CELL_SIZE_METERS)));
+        updateOperations(dt, speed, concealed, before);
         if (dying > 0) { raf = requestAnimationFrame(loop); return; }
         // 每帧执行：实体最多两个，直接顺序处理，避免 filter/map/some 产生临时数组和闭包。
         const sanityLostNow = sanityLost;
@@ -2167,17 +2307,19 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         for (const active of [passOne, passTwo]) {
           if (!active) continue;
           // 互斥：梦魇正在台上时，实体不会被强制拉进追逐。
-          // 它仍然会巡逻、靠近、调查，但不会冲刺扑上来。
+          // 暂停细菌 AI，避免注视五秒期间被另一个实体强制击杀。
           if (escape !== undefined && active.spawnProtection <= 0 && !hiding && !nightmareOnStage) {
             active.mode = 'chase';
             active.memory = 3;
             active.lastKnown = { x: player.x, z: player.z };
-          } else if (nightmareOnStage && active.mode === 'chase') {
-            active.mode = 'investigate';
+          } else if (nightmareOnStage) {
+            if (active.mode === 'chase' || active.mode === 'grab') active.mode = 'investigate';
             active.alert = Math.min(active.alert, 0.5);
+            active.memory = 0; active.grabbed = false;
+            continue;
           }
           const event = stepEntity(activeGrid, active, player, loudness, dt, entityConfig(active.kind, lit, diff),
-            interactionSounds, concealed, concealed ? lastHideExit : undefined, player.flyY ?? 0, crouching);
+            interactionSounds, concealed, concealed && (!earlyLevel || hideEscape.has(active)) ? lastHideExit : undefined, player.flyY ?? 0, crouching, earlyLevel && hideEscape.has(active));
           // 上帝模式：抓取判定整条跳过。否则站在地面上开上帝模式照样被抓死
           // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
           behaviour.observe(active === secondEntity ? `${active.kind}-2` : active.kind, active.mode, worldAge, Math.hypot(active.x - player.x, active.z - player.z));
@@ -2264,7 +2406,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           // 贴近洞口约 1 米才出现（原来 2.4 米，走远一点也亮着，容易误以为是常驻按钮）
           const usableSpot = !activeHideSpot && !hideTransition && !godMode &&
             level.hideSpots.some((spot) => Math.hypot(player.x - spot.entryX, player.z - spot.entryZ) < 1.15 &&
-              (hideCooldowns.get(spot.id) ?? 0) <= 0 && countWalls(activeGrid, player.x, player.z, spot.entryX, spot.entryZ) === 0);
+              (hideCooldowns.get(spot.id) ?? 0) <= 0 && isWalkableSegment(activeGrid, player.x, player.z, spot.entryX, spot.entryZ));
           hideBtn.classList.toggle('hidden', !usableSpot);
         }
         interactElapsed += dt;
@@ -2294,7 +2436,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
             setTorchOn(false);
             refreshTorch();
           } else {
-            const percent = Math.round(torch.charge * 25);
+            const percent = Math.round(torch.charge * 100);
             if (percent !== lastTorchStep) {
               lastTorchStep = percent;
               refreshTorch();
@@ -2303,29 +2445,32 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         }
 
         refreshStamina(dt);
+        refreshSanity();
 
         // 梦魇只在「玩家不能操作」的状态下暂停：
         // 之前还加了 chaseMix < 0.1 和 !cleared，等于有实体在追、或拉闸之后
         // 整段时间都刷不出来，Level 2 几乎见不到它。
-        // 互斥规则：实体正在追你的时候不刷梦魇（用上一帧的实体状态判断）
+        // Level 2 黑暗持续满足条件即可刷新；细菌追逐不会阻止梦魇出生。
         const entityChasing = entity?.mode === 'chase' || secondEntity?.mode === 'chase';
         const canInteractNightmare = !inPocket && !sanityLost && !hiding && !godMode && dying === 0 && !cleared;
-        const canSpawnNightmare = canInteractNightmare && !entityChasing;
+        const canSpawnNightmare = canInteractNightmare && smilerLeft <= 0;
         const apparition = nightmare?.advance(delta, { x: player.x, z: player.z, yaw, pitch, eyeY: Number.isFinite(world.camera.position.y) ? world.camera.position.y : EYE_HEIGHT },
           canSpawnNightmare, canInteractNightmare, isNightmareLit);
         const presence = inPocket ? undefined : apparition?.presence;
         if (apparition?.spawned) {
           audio.cue('dream', { x: presence?.x ?? player.x, z: presence?.z ?? player.z });
         }
-        nightmareStatus = presence && apparition?.watching
+        nightmareStatus = presence
           ? `梦魇 · 注视 ${Math.floor(presence.gazeSeconds)}/${NIGHTMARE_GAZE_SECONDS} 秒 · 别靠近` : '';
-        world.setNightmare(presence);
+        if (!earlyLevel) world.setNightmare(presence);
         if (apparition?.banished) unlock('nightmare-banished');
-        if (!inPocket && apparition?.killed) beginDeath('nightmare');
+        if (!inPocket && apparition?.killed) { beginDeath('nightmare'); raf = requestAnimationFrame(loop); return; }
         hitFlash = Math.max(0, hitFlash - dt * 1.6);
         // 殊死一搏期间画面边缘泛红；被硬扛那一下更强
         world.setHeat?.(Math.max(rescue.protection > 0 ? 0.32 : 0, hitFlash));
-        canvas.style.filter = zeroElapsed > 0 ? `brightness(${Math.max(.17, 1 - zeroElapsed / SANITY_COUNTDOWN * .83)})` : '';
+        canvas.classList.toggle('sanity-dim', zeroElapsed > 0);
+        canvas.style.setProperty('--sanity-brightness', String(Math.max(.17, 1 - zeroElapsed / SANITY_COUNTDOWN * .83)));
+        if (dvActive && tapeSecond !== Math.floor(worldAge)) { tapeSecond = Math.floor(worldAge); dvTime.textContent = tapeTime(tapeSecond); }
         // Optional scares use gameplay time and never spawn an attacking entity.
         interferenceLeft = Math.max(0, interferenceLeft - dt);
         if (interferenceLeft <= 0 && hiddenPortal) { world.setPropVisible(hiddenPortal, true); hiddenPortal = undefined; }
@@ -2338,7 +2483,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           writeCurrentSave();
         }
         scareLeft = Math.max(0, scareLeft - dt);
-        const eligible = !inPocket && !entityChasing && !nightmare?.active && !hiding && !godMode && !sanityLost && !powered && dying === 0 && !cleared && escape === undefined && !valveWork;
+        const eligible = smilerLeft <= 0 && !inPocket && !entityChasing && !nightmare?.active && !hiding && !godMode && !sanityLost && !powered && dying === 0 && !cleared && escape === undefined && !valveWork;
         if (!eligible) scareLeft = 0;
         const scare = scareClock.advance(dt, eligible && scareLeft === 0);
         if (scare) {
@@ -2350,10 +2495,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
             audio.cue('phantom-step', { x: player.x - Math.cos(yaw) * 4, z: player.z - Math.sin(yaw) * 4 });
           } else if (scare === 'blackout') { scareLeft = 2.2; audio.cue('radio-static'); }
           else if (scare === 'shadow') {
-            const x = player.x + Math.cos(yaw) * 7, z = player.z + Math.sin(yaw) * 7;
-            if (isWalkable(activeGrid, Math.floor(x / CELL_SIZE_METERS), Math.floor(z / CELL_SIZE_METERS)) && countWalls(activeGrid, player.x, player.z, x, z) === 0) {
-              world.setScareShadow({ x, z }); scareLeft = .7;
-            } else audio.cue('phantom-step', { x, z });
+            audio.cue('phantom-step', { x: player.x + Math.cos(yaw)*7, z: player.z + Math.sin(yaw)*7 });
           } else if (scare === 'shift') {
             const dest = anomalyDestination(activeGrid, player, level.props, scareRandom);
             const distant = (e: EntityState | undefined) => !e || Math.hypot(e.x - player.x, e.z - player.z) > 22;
@@ -2363,14 +2505,31 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
               currentTarget = null; registry.update(activeGrid, player.x, player.z, yaw, 0); audio.stopFootsteps();
               scareLeft = .6; audio.cue('radio-static'); notify('空间信号失真 · 地图暂时不可信', 'warn');
               const nearbyPortal = pockets.find(p => Math.hypot(p.entry.x - player.x, p.entry.z - player.z) < 15);
-              if (nearbyPortal) { hiddenPortal = `explore-${nearbyPortal.id}-entry`; world.setPropVisible(hiddenPortal, false); }
+              if (nearbyPortal) {
+                const nextHidden = `explore-${nearbyPortal.id}-entry`;
+                if (hiddenPortal && hiddenPortal !== nextHidden) world.setPropVisible(hiddenPortal, true);
+                hiddenPortal = nextHidden; world.setPropVisible(hiddenPortal, false);
+              }
             } else { scareLeft = .8; scareType = 'blackout'; audio.cue('radio-static'); }
           }
         }
         world.setScareLight(scareLeft > 0 && (scareType === 'blackout' || scareType === 'shift') ? .15 + .45 * Math.abs(Math.sin(scareLeft * 12)) : 1);
         if (scareLeft <= 0 || scareType !== 'shadow') world.setScareShadow();
+        // Independent non-lethal scare: use the exact nightmare artwork in a camera overlay.
+        // A successful roll is not consumed until the image is loaded and the moment is safe.
+        const scareSafe = canInteractNightmare && scareLeft <= 0 && !entityChasing && !nightmare?.active && escape === undefined && !valveWork;
+        if (smilerLeft > 0) smilerLeft = Math.max(0, smilerLeft - dt);
+        if (!scareSafe) smilerLeft = 0;
+        smilerClock.advance(dt, scareSafe && smilerLeft <= 0, () => {
+          if (!randomSmilerImage.complete || randomSmilerImage.naturalWidth === 0) return false;
+          smilerLeft = 1; audio.cue('dream', player); return true;
+        });
+        randomSmiler.hidden = smilerLeft <= 0;
+        if (earlyLevel) world.setNightmare();
+        world.setSmilerBlackout();
         world.setSubject(undefined);
         world.setMotionBlur(settings.motionBlur);
+        world.setCameraShake(settings.cameraShake !== false);
         world.setSecondary(visibleEntity === passOne ? passTwo : passOne);
         world.render(player, yaw, pitch, visibleEntity, dt, 0, hideBlend);
         sanityOverlay.render(sanity, dt, zeroElapsed / SANITY_COUNTDOWN);
@@ -2442,7 +2601,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   };
   window.addEventListener('pointerdown', wakeAudio, { capture: true, signal: sig });
   // 资源就绪后等待最低展示时长，绝不跳过真实加载。
-  await warmUpScene(sig, loadingMode, loadingStarted);
+  await Promise.all([warmUpScene(sig, loadingMode, loadingStarted), arrival]);
   if (sig.aborted) return;
   if (!running) return;
   sessionReady = true;
@@ -2735,7 +2894,7 @@ function openHudPanel(kind: HudPanel): void {
       : selected === 'chocolate' ? `<button type="button" class="ui-btn" data-use-chocolate>吃巧克力棒</button>`
       : selected === 'flashlight' ? `<button type="button" class="ui-btn" data-toggle-torch ${hudSession.getTorchCharge() > 0 ? '' : 'disabled'}>手电开关</button>`
       : `<button type="button" class="ui-btn" data-use-battery ${selected === 'battery' && hudSession.getTorchCharge() < 1 ? '' : 'disabled'}>使用电池</button>`;
-    // 右侧大脑面板：理智从 HUD 挪到这里，和《逃离后室》的背包一致
+    // 背包保留完整理智面板；HUD 仅显示紧凑状态
     const sanityValue = Math.max(0, Math.min(1, hudSession.getSanity()));
     const sanityPct = Math.round(sanityValue * 100);
     const brainTone = sanityValue > 0.6 ? 'good' : sanityValue > 0.3 ? 'warn' : 'bad';
@@ -2765,7 +2924,10 @@ function openHudPanel(kind: HudPanel): void {
     const propCells = new Map<string, string>();
     for (const prop of props) {
       if (prop.kind === 'exit' && prop.id !== hudSession.visibleExit?.()) continue;
-      propCells.set(`${Math.floor(prop.x / CELL_SIZE_METERS)},${Math.floor(prop.z / CELL_SIZE_METERS)}`, prop.kind);
+      if (hudSession.mapPropVisible && !hudSession.mapPropVisible(prop.id)) continue;
+      const key = `${Math.floor(prop.x / CELL_SIZE_METERS)},${Math.floor(prop.z / CELL_SIZE_METERS)}`;
+      const priority = (kind: string | undefined) => kind === 'exit' ? 3 : kind === 'mains' ? 2 : kind === 'breaker' ? 1 : 0;
+      if (!propCells.has(key) || priority(prop.kind) >= priority(propCells.get(key))) propCells.set(key, prop.kind);
     }
 
     const cells: string[] = [];
@@ -2838,6 +3000,9 @@ function bindHudControls(): void {
     }
   });
 
+  document.addEventListener('pointerdown', event => {
+    if (currentScreen === 'none' && event.target instanceof Element && !event.target.closest('#sideBar, #hudModePanel')) setHudPopovers(null);
+  });
   document.getElementById('hudModePanel')?.addEventListener('click', (event) => {
     const mode = (event.target as Element).closest<HTMLButtonElement>('button[data-mode]')?.dataset.mode;
     if (mode === 'full' || mode === 'compact' || mode === 'immersive') applyHudMode(mode);
@@ -2874,7 +3039,7 @@ function bindHudControls(): void {
   });
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    if (currentScreen === 'none') setHudPopovers(null);
+    if (currentScreen === 'none') { if (document.body.classList.contains('dv-mode')) exitDV?.(); else setHudPopovers(null); }
     else closeOverlay();
   });
 }
@@ -2884,11 +3049,12 @@ let noticeTimer = 0;
 let noticeHideTimer = 0;
 
 /** 统一的短提示：拾取、任务、保存结果都走它 */
-function notify(text: string, tone: 'info' | 'warn' | 'good' = 'info'): void {
+function notify(text: string, tone: 'info' | 'warn' | 'good' = 'info', duration = 1800, centered = false): void {
   const box = document.getElementById('notice');
   if (!box) return;
   box.textContent = text;
   box.dataset.tone = tone;
+  box.classList.toggle('notice-center', centered);
   box.classList.remove('hidden');
   requestAnimationFrame(() => box.classList.add('show'));
   window.clearTimeout(noticeTimer);
@@ -2896,7 +3062,7 @@ function notify(text: string, tone: 'info' | 'warn' | 'good' = 'info'): void {
   noticeTimer = window.setTimeout(() => {
     box.classList.remove('show');
     noticeHideTimer = window.setTimeout(() => box.classList.add('hidden'), 200);
-  }, 1800);
+  }, duration);
 }
 
 // ---- 探索档案中心 ----
@@ -2913,6 +3079,7 @@ let currentScreen: ScreenName = 'menu';
 
 function showScreen(id: ScreenName): void {
   if (id !== 'none') {
+    exitDV?.();
     document.querySelector<HTMLCanvasElement>('#sanityOverlay')!.hidden = true;
     resetGameInput?.();
     flyLift = 0;
@@ -2923,6 +3090,14 @@ function showScreen(id: ScreenName): void {
   }
   hud.classList.toggle('hidden', id !== 'none' || !running);
   currentScreen = id;
+  if (id === 'menu' && !running) {
+    startMenuScene();
+    const backdrop = document.getElementById('menuCanvas');
+    if (backdrop) menuScene?.resize(backdrop.clientWidth, backdrop.clientHeight);
+  }
+  document.body.classList.toggle('gameplay-visible', id === 'none' && running);
+  if (id === 'saves' || id === 'saveForm') levelIntro?.prime();
+  else if (id !== 'loading') levelIntro?.release();
   pauseGameAudio?.(document.hidden || (id !== 'none' && id !== 'cutscene'));
   syncAchievementVisibility();
   if (id === 'settings') renderAchievementProgress();
@@ -3154,7 +3329,7 @@ function askConfirm(
 // ---- 主菜单背景与音乐 ----
 function startMenuScene(): void {
   if (menuScene) return;
-  const canvas = document.getElementById('menuCanvas') as HTMLCanvasElement | null;
+  const canvas = document.getElementById('menuCanvas') as HTMLElement | null;
   if (!canvas) return;
 
   try {
@@ -3205,7 +3380,7 @@ function playMenuMusic(): void {
 function prepareLevelZeroMusic(): void {
   // 先硬停止菜单曲，再启动 Level 0；不依赖淡出时序，避免两首 BGM 重叠。
   music?.setActive(false);
-  music?.halt();
+  music?.rewind();
   if (!levelMusic) {
     levelMusic = createMusic('music/level0-loop.ogg', settings.musicVolume * settings.volume, 0, true);
   }
@@ -3217,7 +3392,7 @@ function stopLevelMusic(): void {
   // halt 只暂停，不改 active。留着 active=true 的话，
   // 任何地方补一句 levelMusic.play() 就会和菜单曲叠在一起。
   levelMusic?.setActive(false);
-  levelMusic?.halt();
+  levelMusic?.rewind();
 }
 
 function ensureSfx(): Sfx {
@@ -3292,7 +3467,7 @@ function bindSaveScreens(): void {
   });
 
   document.getElementById('btnSaveFormOk')?.addEventListener('click', () => {
-    if (running || currentScreen !== 'saveForm') return;
+    if (running || starting || currentScreen !== 'saveForm') return;
     const name = (document.getElementById('saveName') as HTMLInputElement | null)?.value ?? '';
     const note = (document.getElementById('saveNote') as HTMLInputElement | null)?.value ?? '';
     const hint = document.getElementById('saveFormHint');
@@ -3332,6 +3507,7 @@ function bindSaveScreens(): void {
       snapshot: {
         seed,
         levelId: pendingLevelId,
+        ...(levelInfo.style === 'lobby' ? { mapSize: { w: MAP_W, h: MAP_H } } : {}),
         sanity: 1,
         player: { x: 0, z: 0, yaw: 0, pitch: 0 },
         inventory: createInventory(),
@@ -3347,7 +3523,7 @@ function bindSaveScreens(): void {
     }
 
     selectedSaveId = slot.id;
-    void begin(slot);
+    void begin(slot, false, 'normal', true);
   });
 
   // 确认框
@@ -3377,7 +3553,7 @@ function bindUiSounds(): void {
   document.addEventListener('pointerdown', (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
-    if (!target.closest('#btnInteract') && target.closest('button, [data-action], [data-quality]')) {
+    if (!target.closest('#btnInteract, #levelIntro') && target.closest('button, [data-action], [data-quality]')) {
       ensureSfx().play('click');
     }
   }, true);
@@ -3485,6 +3661,8 @@ function syncSettingsUi(): void {
 
   const blurSelect = document.getElementById('motionBlur') as HTMLSelectElement | null;
   if (blurSelect) blurSelect.value = String(settings.motionBlur);
+  const shakeToggle = document.getElementById('cameraShake') as HTMLInputElement | null;
+  if (shakeToggle) shakeToggle.checked = settings.cameraShake !== false;
   const sensitivity = document.getElementById('sensitivity') as HTMLInputElement | null;
   const volumeInput = document.getElementById('volume') as HTMLInputElement | null;
   const musicInput = document.getElementById('musicVolume') as HTMLInputElement | null;
@@ -3575,16 +3753,17 @@ function bindSettings(): void {
     markSettingsChanged();
   });
   document.getElementById('qualityGroup')?.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-quality]');
-    if (!button?.dataset.quality) return;
-    settings.quality = button.dataset.quality as QualityLevel;
+    const value = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-quality]')?.dataset.quality;
+    if (value !== 'low' && value !== 'medium' && value !== 'high') return;
+    settings.quality = value;
     syncSettingsUi();
     markSettingsChanged();
   });
 
+  document.getElementById('cameraShake')?.addEventListener('change', event => { settings.cameraShake = (event.target as HTMLInputElement).checked; markSettingsChanged(); });
   document.getElementById('motionBlur')?.addEventListener('change', (event) => {
-    settings.motionBlur = Number((event.target as HTMLSelectElement).value);
-    saveSettings();
+    settings.motionBlur = boundedSetting(Number((event.target as HTMLSelectElement).value), settings.motionBlur, 0, 1);
+    markSettingsChanged();
   });
   document.getElementById('sharpnessGroup')?.addEventListener('click', (event) => {
     const value = (event.target as Element | null)?.closest<HTMLElement>('[data-sharpness]')?.dataset.sharpness;
@@ -3603,22 +3782,23 @@ function bindSettings(): void {
   // 帧率上限
   document.getElementById('fpsGroup')?.addEventListener('click', (event) => {
     const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-fps]');
-    if (!button) return;
-    settings.fpsCap = Number(button.dataset.fps) || 60;
+    const fps = Number(button?.dataset.fps);
+    if (!FPS_CAPS.includes(fps)) return;
+    settings.fpsCap = fps;
     syncSettingsUi();
     markSettingsChanged();
   });
 
   // 滑块
   sensitivity?.addEventListener('input', () => {
-    settings.sensitivity = Number(sensitivity.value) || 100;
+    settings.sensitivity = boundedSetting(Number(sensitivity.value), settings.sensitivity, 30, 200);
     updateGameSensitivity?.(settings.sensitivity / 100);
     syncSettingsUi();
     markSettingsChanged();
   });
 
   volumeInput?.addEventListener('input', () => {
-    settings.volume = (Number(volumeInput.value) || 0) / 100;
+    settings.volume = boundedSetting(Number(volumeInput.value) / 100, settings.volume, 0, 1);
     updateGameVolume?.(settings.volume);
     music?.setVolume(settings.musicVolume * settings.volume);
     levelMusic?.setVolume(settings.musicVolume * settings.volume);
@@ -3629,7 +3809,7 @@ function bindSettings(): void {
   });
 
   musicInput?.addEventListener('input', () => {
-    settings.musicVolume = (Number(musicInput.value) || 0) / 100;
+    settings.musicVolume = boundedSetting(Number(musicInput.value) / 100, settings.musicVolume, 0, 1);
     music?.setVolume(settings.musicVolume * settings.volume);
     levelMusic?.setVolume(settings.musicVolume * settings.volume);
     syncSettingsUi();
@@ -3808,6 +3988,7 @@ function bindSettings(): void {
     // 这两项之前漏了：点「恢复默认」后难度和动态模糊还停在玩家改过的值
     settings.difficulty = 'standard';
     settings.motionBlur = 0.35;
+    settings.cameraShake = true;
     applyGameSharpness?.(settings.sharpness);
     debugMode = false;
     updateGameSensitivity?.(settings.sensitivity / 100);
@@ -3897,7 +4078,7 @@ function bindMenu(): void {
       items[(index + 1 + items.length) % items.length]!.focus();
     } else if (event.code === 'ArrowUp' || event.code === 'KeyW') {
       event.preventDefault();
-      items[(index - 1 + items.length) % items.length]!.focus();
+      items[index <= 0 ? items.length - 1 : index - 1]!.focus();
     } else if (event.code === 'Enter' || event.code === 'Space') {
       const active = document.activeElement as HTMLButtonElement | null;
       if (active && items.includes(active)) {
@@ -3936,14 +4117,16 @@ try {
   // 冷启动首帧尺寸可能不准：校正菜单画布
   [0, 80, 300, 800].forEach((delay) => {
     window.setTimeout(() => {
-      const c = document.getElementById('menuCanvas') as HTMLCanvasElement | null;
-      if (c) menuScene?.resize(c.clientWidth || window.innerWidth, c.clientHeight || window.innerHeight);
+      const c = document.getElementById('menuCanvas') as HTMLElement | null;
+      if (c && currentScreen === 'menu') menuScene?.resize(c.clientWidth, c.clientHeight);
     }, delay);
   });
-  window.visualViewport?.addEventListener('resize', () => {
-    const c = document.getElementById('menuCanvas') as HTMLCanvasElement | null;
-    if (c) menuScene?.resize(c.clientWidth || window.innerWidth, c.clientHeight || window.innerHeight);
-  });
+  const resizeMenu = (): void => {
+    const c = document.getElementById('menuCanvas');
+    if (c && currentScreen === 'menu') menuScene?.resize(c.clientWidth, c.clientHeight);
+  };
+  window.visualViewport?.addEventListener('resize', resizeMenu);
+  window.addEventListener('resize', resizeMenu);
   new ResizeObserver(() => {
     if (currentScreen === 'none') applyGameLayout();
   }).observe(hud);
@@ -3964,6 +4147,7 @@ try {
 /** 启动提示使用内嵌原画面，不依赖视频解码、网络或 WebView 播放策略。 */
 function playStartupThenMenu(): void {
   playStartup(document.getElementById('startup'), () => {
+    document.dispatchEvent(new Event('backrooms:boot-ready'));
     syncAchievementVisibility();
     if (!running) { try { playMenuMusic(); } catch (error) { logError('startup-music', error); } }
   });

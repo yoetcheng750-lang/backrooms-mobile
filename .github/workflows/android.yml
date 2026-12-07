@@ -44,6 +44,7 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:smoke:startup
+          npm run test:smoke:intro
           node qa/ui-only.mjs
 
       - name: 同步到 Android 工程
@@ -67,7 +68,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace \
             -PversionCode=${{ github.run_number }} \
-            -PversionName=2.0.${{ github.run_number }}
+            -PversionName=2.1.1
 
       - name: 收集 APK
         run: |

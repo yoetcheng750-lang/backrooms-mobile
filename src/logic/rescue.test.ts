@@ -7,7 +7,7 @@ import { isWalkable, type MazeGrid } from './maze';
 
 describe('independent rescue systems', () => {
   it('high BPM never grants entity protection; attack is independent of BPM', () => {
-    const rescue = createRescueSession(createRescueCooldowns());
+    const rescue = createRescueSession(createRescueCooldowns(), 'calm');
     expect(rescue.onHeartRate(189.99, true)).toBe(false);
     expect(rescue.onHeartRate(190, true)).toBe(true);
     expect(rescue.protection).toBe(0);
@@ -15,7 +15,7 @@ describe('independent rescue systems', () => {
     expect(rescue.protection).toBe(10);
   });
   it('contact frame, god mode or other ineligible conditions cannot activate will', () => {
-    const rescue = createRescueSession(createRescueCooldowns());
+    const rescue = createRescueSession(createRescueCooldowns(), 'calm');
     expect(rescue.onHeartRate(200, false)).toBe(false);
     expect(rescue.onAttack()).toBe('activated');
     expect(rescue.onHeartRate(200, true)).toBe(false);
@@ -24,7 +24,7 @@ describe('independent rescue systems', () => {
   });
   it('repeated attacks do not extend the ten-second window or bypass cooldown', () => {
     let now = 1000;
-    const rescue = createRescueSession(createRescueCooldowns(undefined, () => now));
+    const rescue = createRescueSession(createRescueCooldowns(undefined, () => now), 'calm');
     expect(rescue.onAttack()).toBe('activated');
     rescue.advance(9);
     expect(rescue.onAttack()).toBe('protected');
@@ -40,11 +40,11 @@ describe('independent rescue systems', () => {
     const data = new Map<string, string>();
     const storage = {getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => {data.set(key, value);}};
     let now = 1000;
-    const first = createRescueSession(createRescueCooldowns(storage, () => now));
+    const first = createRescueSession(createRescueCooldowns(storage, () => now), 'calm');
     expect(first.onHeartRate(200, true)).toBe(true);
     now += 3000;
     expect(first.onAttack()).toBe('activated');
-    const next = createRescueSession(createRescueCooldowns(storage, () => now));
+    const next = createRescueSession(createRescueCooldowns(storage, () => now), 'calm');
     expect(next.onHeartRate(200, true)).toBe(false);
     expect(next.onAttack()).toBe('unprotected');
     now = 1000 + RESCUE_COOLDOWN_MS;
@@ -55,7 +55,7 @@ describe('independent rescue systems', () => {
   });
   it('a continuous high-rate episode cannot repeatedly activate after cooldown', () => {
     let now = 0;
-    const rescue = createRescueSession(createRescueCooldowns(undefined, () => now));
+    const rescue = createRescueSession(createRescueCooldowns(undefined, () => now), 'calm');
     expect(rescue.onHeartRate(190, true)).toBe(true);
     now += RESCUE_COOLDOWN_MS;
     expect(rescue.onHeartRate(200, true)).toBe(false);
@@ -120,7 +120,8 @@ describe('difficulty rescue gate', () => {
     expect(hard.protection).toBe(0);
     const normal = createRescueSession(cooldowns, 'standard');
     expect(normal.onHeartRate(200, true)).toBe(true);
-    expect(normal.onAttack()).toBe('activated');
+    expect(normal.onAttack()).toBe('unprotected');
+    expect(createRescueSession(cooldowns,'calm').onAttack()).toBe('activated');
   });
   it('easy mode retains both rescues', () => {
     const easy = createRescueSession(createRescueCooldowns(), 'calm');

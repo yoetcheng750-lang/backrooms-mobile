@@ -56,11 +56,25 @@ html, body {
 
 /* ---------- 主菜单 ---------- */
 #menuCanvas {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  z-index: 0; opacity: .55;
+  position: absolute; inset: 0; overflow: hidden;
+  z-index: 0; pointer-events: none; background: #0a0805;
 }
-
-.menu-left { display: flex; flex-direction: column; }
+#menuCanvas img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center; display: block;
+  transform: scale(1.055); transform-origin: center;
+  will-change: transform; image-rendering: auto;
+}
+/* Keep the scene's original contrast; darken only behind menu lettering. */
+#menuCanvas::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(0,0,0,.58), rgba(0,0,0,.24) 37%, transparent 72%);
+}
+.menu-left { position: relative; z-index: 1; display: flex; flex-direction: column; }
+#menu .menu-foot { position: relative; z-index: 1; }
+#menu #menuItems button { color: #ded7bf; text-shadow: 0 1px 4px #000; }
+#menu #menuItems button:hover, #menu #menuItems button:focus-visible { color: #fff5d6; }
+#menu .eyebrow, #menu .level, #menu .tip { color: #d4c9a9; text-shadow: 0 1px 4px #000; }
 .eyebrow {
   margin: 0 0 6px; font-size: 9px; letter-spacing: 6px;
   color: var(--faint); text-transform: uppercase;
@@ -1735,17 +1749,20 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .hud-tools { display: flex; gap: 6px; }
 .hud-icons { gap: 6px; z-index: 46; }
-#hud[data-mode="full"] #btnHudTools,
-#hud:not([data-mode="full"]) .hud-tools:not(.open),
+#hud .hud-tools:not(.open),
 #hud:not([data-mode="full"]) .hud-quest,
 #hud:not([data-mode="full"]) .hud-hotbar,
 #hud:not([data-mode="compact"]) .hud-quest--mini { display: none; }
-#hud[data-mode="immersive"] .hud-status > :not(#heartRow):not(#rescueText) { display: none; }
-#hud:not([data-mode="full"]) .hud-tools {
-  position: absolute; top: 52px; right: 0;
-  padding: 5px; border: 1px solid var(--line);
-  background: rgba(12, 13, 10, .94);
+#hud[data-mode="immersive"] .hud-status > :not(#heartRow):not(#rescueText):not(#hudVitals) { display: none; }
+#hud .hud-tools {
+  position: absolute; top: 52px; right: 0; display:grid;
+  grid-template-columns: repeat(3, minmax(56px, 1fr)); gap:5px;
+  padding: 6px; border: 1px solid var(--line); border-radius: 8px;
+  background: rgba(12, 13, 10, .94); max-width: min(88vw, 228px);
 }
+#hud .hud-tools button { width:100%; min-width:56px; min-height:42px; }
+#hud .hud-tools button span { white-space:nowrap; letter-spacing:0; }
+#hud .hud-icons > button { width:var(--nav-size); }
 .hud-modes button { min-height: 38px; }
 
 [data-drag="stick"] {
@@ -2001,11 +2018,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* UI integration: retain BPM in all modes; keep full HUD usable in narrow viewports. */
 #hud[data-mode="immersive"] .hud-heart { margin-top: 0; }
-@media (max-width: 620px) {
-  #hud[data-mode="full"] #btnHudTools { display: flex; }
-  #hud[data-mode="full"] .hud-tools:not(.open) { display: none; }
-  #hud[data-mode="full"] .hud-tools { position: absolute; top: 52px; right: 0; flex-wrap: wrap; width: max-content; max-width: 85vw; padding: 5px; background: rgba(12,13,10,.94); }
-}
+
 @media (prefers-reduced-motion: reduce) { .hud-heart__icon { transform: none !important; } }
 .death-advice { color: #ffe3c5; font-size: clamp(10px,2.4vmin,14px); text-align: center; margin: .4em 0; }
 #saveSeed { flex: 1; min-width: 0; }
@@ -2040,3 +2053,50 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 #portalVeil { position: fixed; inset: 0; background: #050504; opacity: 0; pointer-events: none; z-index: 19; }
+
+/* Compact flashlight/sanity readings independent of developer HUD. */
+.hud-vitals { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.hud-vital { display:flex; align-items:center; gap:4px; padding:3px 7px; border-radius:99px; background:rgba(0,0,0,.38); color:#e7dfc8; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.hud-vital svg { width:14px; height:14px; fill:currentColor; flex:none; }
+.hud-vital b { font-weight:500; }
+.hud-vital-meter { width:24px;height:3px;border-radius:3px;background:#656052;overflow:hidden; }
+.hud-vital-meter i { display:block;height:100%;width:100%;background:#e2c978; }
+.hud-vital-meter i.low {background:#cc8b64;}
+#btnTorch { touch-action:none; }
+#notice { max-width:min(75vw,440px); text-align:center; line-height:1.5; }
+
+#notice.notice-center { top:32%; bottom:auto; font-size:clamp(13px,1.8vw,17px); border-radius:6px; padding:10px 16px; }
+
+/* Level 0 arrival: no native controls, no black bars, first frame underneath the decoder. */
+#levelIntro { position: fixed; inset: 0; z-index: 85; isolation: isolate; overflow: hidden;
+  background: #000; touch-action: none; opacity: 1; transition: opacity 220ms ease; }
+#levelIntro.is-prewarming { inset: auto; width: 1px; height: 1px; top: 0; left: 0;
+  opacity: 0; pointer-events: none; z-index: -1; }
+#levelIntro.is-out { opacity: 0; }
+#levelIntroPoster, #levelIntroVideo { position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center; pointer-events: none; }
+#levelIntroVideo { opacity: 0; }
+#levelIntro.has-frame #levelIntroVideo { opacity: 1; }
+#levelIntroVideo::-webkit-media-controls, #levelIntroVideo::-webkit-media-controls-start-playback-button { display: none !important; }
+#levelIntroSkip { position:absolute; right:max(12px, env(safe-area-inset-right));
+  bottom:max(8px, env(safe-area-inset-bottom)); background:transparent; border:0; box-shadow:none;
+  color:rgba(255,255,255,.72); padding:12px 6px; font-weight:400; line-height:1.3;
+  font-family:inherit; font-size:clamp(11px, 1.45vw, 15px); letter-spacing:0;
+  text-shadow:0 1px 3px #000; touch-action:manipulation; }
+#levelIntroSkip:focus-visible { outline:1px solid #ffffff75; outline-offset:1px; }
+@media (prefers-reduced-motion: reduce) { #levelIntro { transition: none; } }
+
+/* Camera mode: actual game view, subtle analog color, no screen-sized texture or frame. */
+.dv-overlay, .random-smiler { position:fixed; inset:0; pointer-events:none; overflow:hidden; }
+.dv-overlay[hidden], .random-smiler[hidden], #btnDVExit[hidden] { display:none !important; }
+.dv-overlay { z-index:23; }
+.dv-time { position:absolute; bottom:max(12px,env(safe-area-inset-bottom)); left:max(14px,env(safe-area-inset-left)); color:#f1eedf; font:400 clamp(12px,2vw,19px)/1.1 monospace; letter-spacing:.04em; text-shadow:1px 1px 2px #191911; opacity:.83; }
+#btnDVExit { position:fixed; right:max(12px,env(safe-area-inset-right)); top:max(10px,env(safe-area-inset-top)); z-index:49; background:transparent; color:#f1eedf; border:1px solid #f1eedf45; border-radius:4px; padding:9px 12px; font:inherit; font-size:12px; text-shadow:0 1px 3px #000; }
+body.dv-mode #hud, body.dv-mode #notice, body.dv-mode #saveTip, body.dv-mode #achievementToast, body.dv-mode #levelCard, body.dv-mode #survivalStatus { visibility:hidden !important; pointer-events:none !important; }
+body:not(.gameplay-visible) #btnDVExit { display:none !important; }
+.random-smiler { z-index: 4; background:rgba(0,0,0,.80); display:flex; align-items:center; justify-content:center; }
+.random-smiler img { width:min(35vw,53vh); height:auto; object-fit:contain; }
+
+
+#view.sanity-dim { filter: brightness(var(--sanity-brightness,1)); }
+body:not(.gameplay-visible) .dv-overlay, body:not(.gameplay-visible) .random-smiler { display:none !important; }

@@ -143,3 +143,27 @@ describe('层级表', () => {
     expect(locked.every((level) => level.code.startsWith('LEVEL'))).toBe(true);
   });
 });
+
+it('rejects incomplete or invalid core save data without overwriting the raw slot',()=>{
+ installStorage(); const invalid={...snapshot(1),levelId:'level-999',torch:undefined};
+ const raw=JSON.stringify([{id:'bad',name:'B',note:'',playTime:0,createdAt:1,updatedAt:1,snapshot:invalid}]);
+ localStorage.setItem('backrooms.saves.v1',raw); expect(listSaves()).toHaveLength(0); expect(checkSaveHealth('bad')).toBe('corrupt');expect(localStorage.getItem('backrooms.saves.v1')).toBe(raw);
+});
+
+it('same timestamp/random never creates duplicate save IDs or deletes another slot', () => {
+  installStorage();
+  const oldNow=Date.now, oldRandom=Math.random;
+  try {
+    Date.now=()=>100; Math.random=()=>0;
+    const a=createSave({name:'A',note:'',seed:1,levelId:'level-0',snapshot:snapshot(1)})!;
+    const b=createSave({name:'B',note:'',seed:1,levelId:'level-0',snapshot:snapshot(1)})!;
+    expect(a.id).not.toBe(b.id);
+    expect(deleteSave(a.id)).toBe(true);
+    expect(getSave(b.id)?.name).toBe('B');
+  } finally { Date.now=oldNow; Math.random=oldRandom; }
+});
+it('rejects non-string item identifiers even when coercible to a real item',()=>{
+  installStorage(); const snap=snapshot(1);
+  snap.inventory.slots[0]={id:['battery'] as unknown as 'battery',count:1};
+  expect(createSave({name:'A',note:'',seed:1,levelId:'level-0',snapshot:snap})).toBeNull();
+});

@@ -98,7 +98,7 @@ export function createAmbient(initialVolume = 1): Ambient {
     if (!unlocked || wind) return;
     if (style && (roomStyle !== style || !room)) {
       if (room) room.src = '';
-      room = new Audio(`${import.meta.env.BASE_URL}audio/ambience/${style}.flac`);
+      room = new Audio(`./audio/ambience/${style}.flac`);
       roomStyle = style;
       room.loop = true;
     }

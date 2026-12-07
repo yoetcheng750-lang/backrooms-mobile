@@ -24,7 +24,7 @@ export function createEventAudio(context: AudioContext, output: AudioNode, entit
   let chaseGain = 0.84;
 
   async function load(name: string): Promise<AudioBuffer> {
-    const response = await fetch(`${import.meta.env.BASE_URL}audio/event/${name}`, { signal: abort.signal });
+    const response = await fetch(`./audio/event/${name}`, { signal: abort.signal });
     if (!response.ok) throw new Error('Audio sample unavailable');
     return context.decodeAudioData(await response.arrayBuffer());
   }
