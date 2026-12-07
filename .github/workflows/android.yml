@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, legacy-2050]
   workflow_dispatch:
 
 permissions:
@@ -60,7 +60,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace \
             -PversionCode=${{ github.run_number }} \
-            -PversionName=2.0.${{ github.run_number }}
+            -PversionName=2.0.50
 
       - name: 收集 APK
         run: |
