@@ -3,6 +3,9 @@ import {
   BoxGeometry,
   BufferGeometry,
   CylinderGeometry,
+  ExtrudeGeometry,
+  Shape,
+  ShapeGeometry,
   TorusGeometry,
   Group,
   Mesh,
@@ -18,7 +21,7 @@ import type { PropDef, PropKind } from '../logic/level';
 import { DOOR_FRAME_HEIGHT, DOOR_FRAME_WIDTH } from './doorway';
 
 /**
- * 关卡物件的 3D 表现。全是基础几何体，状态用少量材质变色表示。
+ * 关卡物件的 3D 表现。可交互部件独立建模；不改变关卡坐标和任务 ID。
  */
 
 export type PropState = 'idle' | 'active' | 'open';
@@ -64,6 +67,7 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
   let effectModel: Group | undefined;
   let vapor: ShaderMaterial | undefined;
   let action = 0;
+  let leverTarget: { axis: 'x' | 'z'; angle: number } | undefined;
   const sockets: MeshBasicMaterial[] = [];
   const rust = track(new MeshStandardMaterial({ color: 0x694430, roughness: 0.95 }));
   function block(w: number, h: number, d: number, x: number, y: number, z: number, mat: Material = trimMat, parent: Group | Mesh = group) {
@@ -80,6 +84,24 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     return mesh;
   }
 
+  // Real beveled edges at near-view silhouettes; front z is always in local room direction.
+  function beveled(w: number, h: number, d: number, x: number, y: number, z: number, mat: Material, parent: Group = group, bevel = .008) {
+    const shape = new Shape();
+    shape.moveTo(-w / 2 + bevel, -h / 2 + bevel);
+    shape.lineTo(w / 2 - bevel, -h / 2 + bevel);
+    shape.lineTo(w / 2 - bevel, h / 2 - bevel);
+    shape.lineTo(-w / 2 + bevel, h / 2 - bevel); shape.closePath();
+    const geo = track(new ExtrudeGeometry(shape, { depth: d - 2 * bevel, bevelEnabled: true, bevelSegments: 1,
+      bevelSize: bevel, bevelThickness: bevel, steps: 1 }));
+    geo.translate(0, 0, -d / 2 + bevel);
+    const mesh = new Mesh(geo, mat); mesh.position.set(x, y, z); parent.add(mesh); return mesh;
+  }
+  // Planar graphic meshes avoid a runtime image fetch and render in node geometry tests as well.
+  function pictogram(points: readonly (readonly [number, number])[], parent: Group, mat: Material, z: number) {
+    const shape = new Shape();
+    points.forEach(([x,y], i) => i === 0 ? shape.moveTo(x,y) : shape.lineTo(x,y)); shape.closePath();
+    const mesh = new Mesh(track(new ShapeGeometry(shape)), mat); mesh.position.z = z; parent.add(mesh);
+  }
   if (feature === 'rollup') {
     group.rotation.y = Math.PI/2;
     effectModel = new Group();
@@ -211,113 +233,128 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     for (let n = 0; n < 9; n += 1) block(.046,.035,.02,(n-4)*.053,1.27+(n-4)**2*.011,.06,plasma);
   } else if (kind === 'breaker' || kind === 'mains' || feature === 'light') {
     const isMains = kind === 'mains';
-    const w = isMains ? 1.24 : 0.52;
-    const h = isMains ? 1.29 : 0.67;
-
-    const boxGeo = track(new BoxGeometry(w, h, 0.22));
-    const box = new Mesh(boxGeo, bodyMat);
+    const w = isMains ? 1.24 : .58, h = isMains ? 1.29 : .74;
+    const cy = .72 + h / 2;
+    const enamel = track(new MeshStandardMaterial({color: 0x62675f, roughness: .73, metalness: .32}));
+    const gasket = track(new MeshStandardMaterial({color: 0x252923, roughness: .95}));
+    const steel = track(new MeshStandardMaterial({color: 0x92938a, roughness: .53, metalness: .55}));
+    // Local wall plane is z=-.125 for normal breaker/mains anchors. All cabinet surfaces
+    // lie in front of it, with mounting feet reaching to the plane without intersecting it.
+    block(w+.06,h+.06,.028,0,cy,-.103,steel);
+    for (const x of [-w*.36,w*.36]) for (const y of [-h*.39,h*.39]) block(.085,.065,.028,x,cy+y,-.075,gasket);
+    const box = beveled(w,h,.205,0,cy,.035,enamel);
     box.name = `${kind}-housing`;
-    box.position.set(0, h / 2 + 0.72, 0.02);
-    group.add(box);
-
-    // Keep the backing plate slightly proud of the wall plane to avoid coplanar z-fighting.
-    const frameGeo = track(new BoxGeometry(w + 0.09, h + 0.09, 0.05));
-    const frame = new Mesh(frameGeo, trimMat);
-    frame.position.set(0, box.position.y, -0.07);
-    group.add(frame);
-
-    const fascia = new Mesh(track(new BoxGeometry(w - 0.08, h - 0.08, 0.022)), trimMat);
-    fascia.position.set(0, box.position.y, 0.137);
-    group.add(fascia);
-    const plate = new Mesh(track(new BoxGeometry(w * 0.48, 0.055, 0.008)), paperMat);
-    plate.position.set(0, box.position.y + h * 0.3, 0.153);
-    group.add(plate);
-
-    // High-contrast, self-lit objective badge: readable without adding a PointLight.
-    const badge = new Mesh(track(new BoxGeometry(w * 0.68, 0.10, 0.035)), isMains ? markerCoolMat : markerMat);
-    badge.name = 'objective-marker';
-    badge.position.set(0, box.position.y + h * 0.39, 0.16);
-    group.add(badge);
-    const lampGeo = track(new BoxGeometry(0.11, 0.11, 0.035));
-    const lamp = new Mesh(lampGeo, lampMat);
-    lamp.name = 'objective-status';
-    lamp.position.set(w * 0.3, box.position.y + h * 0.3, 0.16);
-    group.add(lamp);
-
-    for (const x of [-1,1]) for (const y of [-1,1]) cylinder(.018,.018,.033,x*(w/2-.055),box.position.y+y*(h/2-.043),.157,bodyMat).rotation.x = Math.PI/2;
-    for (let i=0;i<5;i+=1) block(.16,.01,.012, -w*.24, box.position.y - h*.34 + i*.027, .154,bodyMat);
-    for (const y of [-.18,.17]) block(.07,.13,.05,w*.43,box.position.y+y,.146,rust);
-    for (let i=0;i<8;i+=1) {
-      const chip=block(.048 + .025*(i%4),.007 + .004*(i%4),.002,(i%4-1.5)*w*.204,box.position.y-h*.34+(i%7)*h*.104,.151,rust);
-      chip.rotation.z = Math.sin(i)*.33;
+    block(w-.036,h-.036,.016,0,cy,.146,gasket);
+    beveled(w-.062,h-.06,.038,0,cy,.173,enamel);
+    // Recess-like inset rails, vent slots, screw heads and hinge barrels; none are coplanar.
+    for (const y of [-h*.43,h*.43]) block(w-.09,.018,.012,0,cy+y,.199,steel);
+    for (const x of [-w*.43,w*.43]) for (const y of [-h*.39,h*.39]) {
+      cylinder(.012,.012,.009,x,cy+y,.204,steel).rotation.x = Math.PI/2;
+      block(.014,.003,.002,x,cy+y,.210,gasket);
     }
-    for (const x of [-w*.31,w*.3]) cylinder(.032,.032,.4,x,.55,.01,bodyMat);
+    for (const y of [-h*.28,h*.28]) cylinder(.023,.023,.085,-w*.49,cy+y,.178,steel);
+    for (let i=0;i<5;i++) block(w*.30,.009,.005,-w*.20,cy-h*.39+i*.022,.201,gasket);
+    // Small luminous location strip + separate status LED, not a solid glowing box front.
+    const badge = block(w*.55,.043,.008,-w*.085,cy+h*.355,.203,isMains?markerCoolMat:markerMat);
+    badge.name = 'objective-marker';
+    block(w*.55,.014,.006,-w*.085,cy+h*.29,.205,paperMat);
+    const lamp = cylinder(.026,.026,.013,w*.34,cy+h*.35,.207,lampMat);
+    lamp.rotation.x = Math.PI/2; lamp.name='objective-status';
+    const warning = new Group(); warning.position.set(-w*.28,cy+.018,.205); group.add(warning);
+    pictogram([[-.057,-.043],[.057,-.043],[0,.055]], warning, markerMat, 0);
+    pictogram([[-.006,.031],[-.025,-.004],[-.002,-.004],[-.012,-.032],[.025,.008],[.004,.008],[.013,.031]],warning,gasket,.001);
+    for (const x of [-w*.31,w*.30]) {
+      cylinder(.038,.038,.30,x,.57,.008,bodyMat);
+      cylinder(.049,.049,.055,x,.735,.008,steel);
+      for (const y of [.48,.66]) block(.095,.028,.018,x,y,-.015,steel);
+    }
     if (isMains) {
       for (const x of [-.36,0,.36]) {
-        block(.27,.38,.055,x,box.position.y+.13,.16,bodyMat);
-        const mat=track(new MeshBasicMaterial({ color: 0x67472e }));
-        sockets.push(mat);
-        block(.18,.24,.039,x,box.position.y+.13,.197,mat);
-        block(.095,.028,.035,x,box.position.y+.26,.205,rust);
+        beveled(.27,.38,.035,x,cy+.12,.211,gasket);
+        const mat=track(new MeshBasicMaterial({color:0x67472e})); sockets.push(mat);
+        block(.18,.24,.025,x,cy+.12,.241,mat);
+        block(.095,.028,.027,x,cy+.25,.246,steel);
       }
-      // 拉杆
-      const leverGeo = track(new BoxGeometry(0.07, 0.34, 0.07));
-      lever = new Mesh(leverGeo, trimMat);
-      lever.position.set(0, box.position.y - 0.1, 0.2);
-      lever.rotation.x = -0.5;
-      block(.14,.07,.09,0,.15,.018,bodyMat,lever);
-      block(.13,.013,.092,0,.165,.018,trimMat,lever);
-      group.add(lever);
+      block(.21,.40,.032,0,cy-.31,.215,gasket);
+      lever=block(.07,.30,.06,0,cy-.31,.251,steel);
+      block(.15,.065,.075,0,.13,.015,bodyMat,lever);
       if (feature === 'shutter') {
-        effectModel = new Group();
-        for (let row = 0; row < 14; row += 1) block(2.5,.12,.078,0,.10+row*.145,0,row%2 ? trimMat : bodyMat,effectModel);
-        effectModel.position.set(-2.0,0,.10);
-        group.add(effectModel);
+        effectModel=new Group();
+        for(let row=0;row<14;row++) block(2.5,.12,.078,0,.10+row*.145,0,row%2?trimMat:bodyMat,effectModel);
+        effectModel.position.set(-2,0,.10); group.add(effectModel);
       }
-    } else lever = block(.065,.22,.08,0,box.position.y-.09,.215,bodyMat);
+    } else {
+      beveled(.20,.31,.032,w*.13,cy-.08,.215,gasket);
+      lever=block(.072,.16,.055,w*.13,cy-.08,.255,steel);
+      block(.13,.05,.055,0,.055,.022,bodyMat,lever);
+    }
+    if (lever) lever.rotation.x=-.5;
   } else if (kind === 'exit' || feature === 'portal' || feature === 'portal-red') {
-    if (dynamic) block(1.08,2.35,.032,0,1.19,-.058,bodyMat);
-    const frameW = DOOR_FRAME_WIDTH;
-    const frameH = DOOR_FRAME_HEIGHT;
-    const jambWidth = 0.11;
-    const headerHeight = 0.16;
-    for (const side of [-1, 1]) {
-      const jamb = new Mesh(track(new BoxGeometry(jambWidth, frameH, 0.2)), trimMat);
-      jamb.position.set(side * (frameW - jambWidth) / 2, frameH / 2, 0);
-      group.add(jamb);
+    const isExit = kind === 'exit';
+    const isRed = feature === 'portal-red';
+    const frameW = DOOR_FRAME_WIDTH, frameH = DOOR_FRAME_HEIGHT;
+    const jambWidth = .11, headerHeight = .16;
+    const frameMat = track(new MeshStandardMaterial({color: isRed ? 0x59413b : 0x73766a, roughness:.72, metalness:.28}));
+    const leafMat = track(new MeshStandardMaterial({color: isExit ? 0x47594d : isRed ? 0x6e2927 : 0x726b55, roughness:.76, metalness:isExit?.35:.18}));
+    const hardware = track(new MeshStandardMaterial({color:0xa09d8e,roughness:.48,metalness:.55}));
+    const seal = track(new MeshStandardMaterial({color:0x1b211d,roughness:.95}));
+    if (dynamic) {
+      // Teleport doors have a dark recessed backing, rather than a visibly thin floating plate.
+      block(frameW-.18,frameH-.12,.045,0,(frameH-.12)/2,-.072,seal);
     }
-    const header = new Mesh(track(new BoxGeometry(frameW - 2 * jambWidth, headerHeight, 0.2)), trimMat);
-    header.position.set(0, frameH - headerHeight / 2, 0);
-    group.add(header);
-    const exitMarker = new Mesh(track(new BoxGeometry(frameW * 0.62, 0.12, 0.035)), markerCoolMat);
-    exitMarker.name = 'objective-marker';
-    exitMarker.position.set(0, frameH + 0.12, 0.12);
-    group.add(exitMarker);
-
-    const doorWidth = frameW - 2 * jambWidth - 0.024;
-    const doorHeight = frameH - headerHeight - 0.03;
-    hinge = new Group();
-    hinge.position.set(-doorWidth / 2, doorHeight / 2 + 0.016, 0.126);
-    group.add(hinge);
-
-    const doorPanel = new Mesh(track(new BoxGeometry(doorWidth, doorHeight, 0.065)), doorMat);
-    doorPanel.position.set(doorWidth / 2, 0, 0.0325);
-    hinge.add(doorPanel);
-
-    const knob = new Mesh(track(new BoxGeometry(0.06, 0.08, 0.08)), trimMat);
-    knob.position.set(doorWidth - 0.14, -0.05, 0.095);
-    hinge.add(knob);
-    for (const y of [-doorHeight * .35, doorHeight * .35]) {
-      block(.042,.17,.056,.022,y,.052,trimMat,hinge);
+    for (const side of [-1,1]) {
+      beveled(jambWidth,frameH,.20,side*(frameW-jambWidth)/2,frameH/2,0,frameMat);
+      block(.038,frameH-.04,.028,side*(frameW/2-.115),frameH/2,.105,seal);
+      for (const y of [.16,1.1,2.04]) {
+        cylinder(.014,.014,.009,side*(frameW/2-.044),y,.11,hardware).rotation.x=Math.PI/2;
+      }
     }
-    block(doorWidth * .87,.27,.016,doorWidth / 2,-doorHeight * .34,.071,bodyMat,hinge);
-    block(.13,.23,.014,doorWidth - .14,-.05,.072,rust,hinge);
-
-    const lampGeo = track(new BoxGeometry(0.13, 0.13, 0.05));
-    const lamp = new Mesh(lampGeo, lampMat);
-    lamp.name = 'objective-status';
-    lamp.position.set(0, frameH - headerHeight / 2, 0.12);
-    group.add(lamp);
+    beveled(frameW-2*jambWidth,headerHeight,.20,0,frameH-headerHeight/2,0,frameMat);
+    block(frameW-.05,.024,.20,0,.012,0,hardware);
+    const doorWidth = frameW-2*jambWidth-.024, doorHeight = frameH-headerHeight-.03;
+    hinge = new Group(); hinge.name='door-hinge'; hinge.position.set(-doorWidth/2,doorHeight/2+.025,.126); group.add(hinge);
+    const panel=beveled(doorWidth,doorHeight,.065,doorWidth/2,0,.0325,leafMat,hinge); panel.name='door-leaf';
+    // Keep handle second child for geometry regression; all hardware travels with the hinge.
+    const handle=block(.045,.10,.095,doorWidth-.14,-.055,.108,hardware,hinge); handle.name='door-handle';
+    for (const y of [-doorHeight*.35,doorHeight*.35]) block(.038,.15,.043,.022,y,.075,hardware,hinge);
+    for (const side of [-1,1]) block(.018,doorHeight-.05,.01,doorWidth/2+side*(doorWidth/2-.025),0,.072,seal,hinge);
+    if (isExit) {
+      // Press bar, kick plate, closer and an actual illuminated running-person exit pictogram.
+      block(doorWidth*.79,.075,.048,doorWidth/2,-.055,.110,hardware,hinge).name = 'exit-push-bar';
+      for(const x of [.17,doorWidth-.17]) block(.11,.14,.045,x,-.055,.082,seal,hinge);
+      block(doorWidth*.91,.25,.014,doorWidth/2,-doorHeight*.39,.075,hardware,hinge);
+      block(.28,.063,.07,.22,doorHeight*.43,.10,hardware,hinge);
+      const signGroup=new Group(); signGroup.name='objective-marker'; signGroup.position.set(0,frameH+.15,.095); group.add(signGroup);
+      const green=track(new MeshBasicMaterial({color:0x087e45,toneMapped:false}));
+      const white=track(new MeshBasicMaterial({color:0xe9ffe6,toneMapped:false}));
+      beveled(.95,.25,.065,0,0,0,frameMat,signGroup);
+      block(.90,.21,.012,0,0,.037,green,signGroup);
+      // White door outline, running figure and directional arrow. A game-art interpretation.
+      block(.085,.155,.003,.20,0,.045,white,signGroup);
+      block(.055,.122,.004,.20,-.006,.047,green,signGroup);
+      const head=new Mesh(track(new CylinderGeometry(.023,.023,.003,12)),white); head.rotation.x=Math.PI/2; head.position.set(-.08,.064,.048); signGroup.add(head);
+      pictogram([[-.09,.034],[-.035,.015],[.016,-.027],[.064,-.025],[.064,-.049],[.003,-.052],[-.045,-.02],[-.07,-.06],[-.135,-.086],[-.146,-.066],[-.10,-.035],[-.093,.008],[-.142,-.012],[-.156,.011]],signGroup,white,.049);
+      pictogram([[-.36,.015],[-.29,.015],[-.29,.055],[-.21,0],[-.29,-.055],[-.29,-.015],[-.36,-.015]],signGroup,white,.049);
+    } else if (isRed) {
+      // Unmarked anomalous red door: raised panels and old brass pull, no evacuation sign.
+      for (const y of [-.53,.43]) {
+        beveled(doorWidth*.77,.72,.024,doorWidth/2,y,.075,seal,hinge);
+        beveled(doorWidth*.69,.64,.027,doorWidth/2,y,.088,leafMat,hinge).name = 'red-raised-panel';
+      }
+      block(.12,.22,.016,doorWidth-.14,-.05,.111,hardware,hinge);
+    } else {
+      // Shelter utility door: neutral paint, small wired-glass window and ventilation louvers.
+      const glass=track(new MeshStandardMaterial({color:0x344c49,roughness:.38,metalness:.25}));
+      beveled(.40,.31,.032,doorWidth/2,.56,.081,seal,hinge);
+      block(.33,.24,.012,doorWidth/2,.56,.103,glass,hinge).name = 'shelter-wired-glass';
+      for (let i=-2;i<=2;i++) block(.004,.235,.003,doorWidth/2+i*.052,.56,.111,hardware,hinge);
+      for (let i=-1;i<=1;i++) block(.325,.004,.003,doorWidth/2,.56+i*.075,.112,hardware,hinge);
+      block(.55,.24,.015,doorWidth/2,-.64,.077,seal,hinge);
+      for(let row=0;row<6;row++) block(.49,.015,.018,doorWidth/2,-.73+row*.035,.091,hardware,hinge);
+      block(.16,.045,.01,doorWidth/2,.31,.078,paperMat,hinge);
+    }
+    const lamp=block(.085,.055,.018,0,frameH-headerHeight/2,.116,lampMat);
+    lamp.name='objective-status';
   } else if (feature === 'camp') {
     const fabric = track(new MeshStandardMaterial({ color: 0x646b53, roughness: .95 }));
     block(1.8,.12,.78,0,.36,0,trimMat);
@@ -415,11 +452,11 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
       state = next;
       if (feature === 'valve' || feature === 'isolation') {
         lampMat.color.setHex(next === 'active' ? LAMP_ON : LAMP_OFF);
-        if (lever) lever.rotation.z = next === 'active' ? Math.PI/2 : 0;
+        if (lever) leverTarget = { axis: 'z', angle: next === 'active' ? Math.PI/2 : 0 };
       } else if (kind === 'breaker' || kind === 'mains' || feature === 'light') {
         lampMat.color.setHex(state === 'active' ? LAMP_ON : LAMP_OFF);
-        if (lever) lever.rotation.x = state === 'active' ? 0.5 : -0.5;
-      } else if (kind === 'exit') {
+        if (lever) leverTarget = { axis: 'x', angle: state === 'active' ? 0.5 : -0.5 };
+      } else if (kind === 'exit' || feature === 'portal' || feature === 'portal-red') {
         lampMat.color.setHex(state === 'open' ? LAMP_ON : LAMP_OFF);
       } else if (kind === 'archive') {
         group.visible = state !== 'open';
@@ -443,14 +480,19 @@ export function createPropView(kind: PropKind, feature?: PropDef['feature'], dyn
     },
     update(dt) {
       if (vapor && action >= 0.24) vapor.uniforms.time!.value += dt;
+      if (!Number.isFinite(dt) || dt <= 0) return;
+      if (lever && leverTarget) {
+        const axis=leverTarget.axis, difference=leverTarget.angle-lever.rotation[axis];
+        lever.rotation[axis]=Math.abs(difference)<.002?leverTarget.angle:lever.rotation[axis]+difference*(1-Math.exp(-12*dt));
+      }
       if (!hinge) return;
       if (feature === 'car' || feature === 'alarm-car') {
-        hinge.rotation.z += ((state === 'open' ? .9 : 0) - hinge.rotation.z) * Math.min(1, dt*9);
+        hinge.rotation.z += ((state === 'open' ? .9 : 0) - hinge.rotation.z) * (1-Math.exp(-9*dt));
         return;
       }
       const target = state === 'open' ? -Math.PI / 2 : 0;
       const difference = target - hinge.rotation.y;
-      hinge.rotation.y = Math.abs(difference) < 0.004 ? target : hinge.rotation.y + difference * Math.min(1, dt * 12);
+      hinge.rotation.y = Math.abs(difference) < 0.004 ? target : hinge.rotation.y + difference * (1-Math.exp(-12*dt));
     },
     dispose() {
       for (const item of disposables) item.dispose();

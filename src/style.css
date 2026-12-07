@@ -2021,3 +2021,22 @@ input[type="range"]::-webkit-slider-thumb {
 .achievement-list__row { display: grid; gap: 2px; padding: 7px 0; border-bottom: 1px solid #e8e2cc20; font-size: 13px; }
 .achievement-list__row small { color: var(--dim); font-size: 11px; }
 .achievement-list__row[data-unlocked="true"] strong { color: var(--accent); }
+
+/* 10-slot backpack / five visible quick slots: keep mobile HUD footprint unchanged. */
+#hud .hud-use-held {
+  position: absolute; pointer-events: auto; z-index: 43;
+  left: 50%; bottom: calc(var(--slot-size) + 2 * var(--control-gap));
+  transform: translateX(-50%); padding: 8px 16px; min-height: 34px;
+  border: 1px solid rgba(212,183,106,.55); border-radius: 7px;
+  background: rgba(17,19,13,.85); color: #f5dfaa; font-size: 12px;
+  touch-action: manipulation;
+}
+#hud:not([data-mode="full"]) .hud-use-held { bottom: var(--control-gap); }
+.bag-footer { flex-wrap: wrap; margin-top: 12px; }
+.bag-items { grid-template-columns: repeat(5,minmax(0,1fr)); }
+@media (max-width: 520px) {
+  #hud[data-mode="full"] .hud-use-held { bottom: calc(var(--stick-size) + var(--slot-size) + 3 * var(--control-gap)); }
+  .bag-items { gap: 5px; }
+}
+
+#portalVeil { position: fixed; inset: 0; background: #050504; opacity: 0; pointer-events: none; z-index: 19; }

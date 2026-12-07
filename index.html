@@ -476,15 +476,17 @@
       </button>
     </div>
 
+    <!-- 选中可用物品后直接操作；不需要打开背包。 -->
+    <button type="button" id="btnUseHeld" class="hud-use-held hidden" aria-label="使用手持物品">使用物品</button>
     <!-- 底部：快捷物品栏 -->
     <div class="hud-hotbar" data-drag="hotbar">
-      <button type="button" class="hud-hotbar__arrow" data-hot="prev" aria-label="上一格">‹</button>
+      <button type="button" class="hud-hotbar__arrow" data-hot="prev" aria-label="上一页物品">‹</button>
       <button type="button" class="hud-slot" data-slot="0"><b>1</b><i>空</i></button>
       <button type="button" class="hud-slot" data-slot="1"><b>2</b><i>空</i></button>
       <button type="button" class="hud-slot" data-slot="2"><b>3</b><i>空</i></button>
       <button type="button" class="hud-slot" data-slot="3"><b>4</b><i>空</i></button>
       <button type="button" class="hud-slot" data-slot="4"><b>5</b><i>空</i></button>
-      <button type="button" class="hud-hotbar__arrow" data-hot="next" aria-label="下一格">›</button>
+      <button type="button" class="hud-hotbar__arrow" data-hot="next" aria-label="下一页物品">›</button>
     </div>
 
     <!-- 左下：摇杆与奔跑 -->
@@ -501,6 +503,7 @@
     </button>
   </div>
 
+  <div id="portalVeil" aria-hidden="true"></div>
   <div id="loading" class="hidden" role="status">
     <div class="loading-box">
       <div class="spinner" aria-hidden="true"></div>

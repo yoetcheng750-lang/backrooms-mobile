@@ -1,0 +1,19 @@
+Contract PASS (AST): 53 source modules; 150 unique HTML IDs; 230 ID references; 35 bundled assets; settings/HUD controls.
+Selected modules strict type check PASS
+
+--- Chromium isolated checks ---
+PASS startup embedded original image and skip
+PASS normal startup automatic removal
+PASS achievement storage adapter, FIFO, duplicate suppression, screen pause/resume, audio error
+PASS 4 actual OGG decoded [0.16498866213151928, 0.16498866213151928, 0.16498866213151928, 0.16498866213151928]
+PASS 4 movement modes use recorded carpet buffers
+
+--- Dependency installation limitation ---
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: '@capacitor/cli@9.1.0',
+npm warn EBADENGINE   required: { node: '>=24.0.0' },
+npm warn EBADENGINE   current: { node: 'v22.16.0', npm: '10.9.2' }
+npm warn EBADENGINE }
+npm error code ENOTCACHED
+npm error request to https://registry.npmjs.org/yauzl failed: cache mode is 'only-if-cached' but no cached response is available.
+npm error A complete log of this run can be found in: /home/oai/.npm/_logs/2026-12-07T10_12_57_394Z-debug-0.log

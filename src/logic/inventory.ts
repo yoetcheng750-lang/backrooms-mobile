@@ -41,7 +41,20 @@ export interface InventoryState {
   selected: number;
 }
 
-export const SLOT_COUNT = 5;
+export const SLOT_COUNT = 10;
+export const HOTBAR_PAGE_SIZE = 5;
+/** Keep the visible five-slot HUD aligned with the selected backpack page. */
+export function hotbarPageStart(inv: InventoryState): number {
+  return Math.floor(inv.selected / HOTBAR_PAGE_SIZE) * HOTBAR_PAGE_SIZE;
+}
+/** Protect progression items and the separately managed flashlight equipment. */
+export function canDiscard(id: ItemId): boolean {
+  return !['power_cell', 'wrench', 'archive', 'key', 'keycard', 'flashlight'].includes(id);
+}
+export function discardSelected(inv: InventoryState): ItemStack | null {
+  const stack = selectedItem(inv);
+  return stack && canDiscard(stack.id) ? dropSelected(inv) : null;
+}
 
 /** 手电电量（0..1），单独存在，不占背包格 */
 export interface TorchState {

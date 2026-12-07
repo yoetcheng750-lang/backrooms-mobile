@@ -4,6 +4,43 @@ import { reachableCells, type LevelDef, type PropDef } from './level';
 export type Surface = 'carpet' | 'concrete' | 'metal' | 'water';
 export type Scare = 'shadow' | 'footsteps' | 'blackout' | 'radio' | 'shift';
 export type Position = { x: number; z: number };
+export const RADIO_INTERVAL_SECONDS = 300;
+/** Simulation seconds, not loading or paused wall-clock time. Hold a due signal until safe. */
+export function createRadioClock(saved?: number) {
+  let remaining = typeof saved === 'number' && Number.isFinite(saved)
+    ? Math.max(0, Math.min(RADIO_INTERVAL_SECONDS, saved)) : RADIO_INTERVAL_SECONDS;
+  return {
+    get remaining() { return remaining; },
+    advance(dt: number, eligible: boolean): boolean {
+      if (!Number.isFinite(dt) || dt <= 0) return false;
+      remaining = Math.max(0, remaining - dt);
+      if (remaining > 0 || !eligible) return false;
+      remaining = RADIO_INTERVAL_SECONDS;
+      return true;
+    },
+  };
+}
+/** One pending doorway animation per session; paused frames never advance it. */
+export function createPortalTransit(duration = 0.35) {
+  let pending: { remaining: number; finish: () => void } | undefined;
+  return {
+    get active() { return pending !== undefined; },
+    start(finish: () => void): boolean {
+      if (pending) return false;
+      pending = { remaining: duration, finish };
+      return true;
+    },
+    advance(dt: number): void {
+      if (!pending || !Number.isFinite(dt) || dt <= 0) return;
+      pending.remaining -= dt;
+      if (pending.remaining > 1e-9) return;
+      const finish = pending.finish;
+      pending = undefined;
+      finish();
+    },
+    cancel(): void { pending = undefined; },
+  };
+}
 export const RADIO_MESSAGES = [
   'M.E.G.：保持冷静。不要跟随来源不明的脚步声。',
   '幸存者：我留下了一些补给，找找没有编号的门。',

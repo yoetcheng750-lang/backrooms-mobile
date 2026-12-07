@@ -1,4 +1,5 @@
 import { GAME_CONFIG } from '../config';
+import { createFixtureGeometries } from './fixture';
 import type { DeathCause } from '../logic/operations';
 import type { EntityKind } from '../logic/entity';
 import {
@@ -438,15 +439,16 @@ export function createWorld(init: WorldInit): WorldRender {
   const pipes = style === 'service' ? createServicePipes(grid) : undefined;
   if (pipes) scene.add(pipes.root);
 
-  const housingGeo = new BoxGeometry(1.65, 0.11, 0.65);
-  const glassGeo = new PlaneGeometry(1.48, 0.49);
-  const tubeGeo = new BoxGeometry(1.26, 0.038, 0.052);
+  const fixture = createFixtureGeometries();
+  const housingGeo = fixture.housing;
+  const glassGeo = fixture.reflector;
+  const tubeGeo = fixture.tube;
   const housingMat = new MeshStandardMaterial({
-    color: 0x77715f, roughness: 0.76, metalness: 0.12,
+    color: 0x9c9989, roughness: 0.69, metalness: 0.22,
     emissive: 0x211708, emissiveIntensity: 0.28,
   });
-  const glassMat = new MeshBasicMaterial({ color: 0xffd58b, map: library?.lamp.albedo, toneMapped: false });
-  const tubeMat = new MeshBasicMaterial({ color: 0xffc66f, toneMapped: false });
+  const glassMat = new MeshBasicMaterial({ color: 0xc7b28a, map: library?.lamp.albedo, toneMapped: false });
+  const tubeMat = new MeshBasicMaterial({ color: 0xffe4ac, toneMapped: false });
   const housings = new InstancedMesh(housingGeo, housingMat, lamps.length);
   const glasses = new InstancedMesh(glassGeo, glassMat, lamps.length);
   const tubes = new InstancedMesh(tubeGeo, tubeMat, lamps.length * 2);
@@ -456,7 +458,7 @@ export function createWorld(init: WorldInit): WorldRender {
     dummy.rotation.set(0, rotation, 0);
     dummy.updateMatrix();
     housings.setMatrixAt(index, dummy.matrix);
-    dummy.position.y -= 0.057;
+    dummy.position.y -= 0.025;
     dummy.rotation.set(Math.PI / 2, rotation, 0, 'YXZ');
     dummy.updateMatrix();
     glasses.setMatrixAt(index, dummy.matrix);
@@ -611,7 +613,15 @@ export function createWorld(init: WorldInit): WorldRender {
   for (const def of propDefs) {
     const view = createPropView(def.kind, def.feature, def.dynamic);
     view.group.position.set(def.x, 0, def.z);
-    if (def.wall) view.group.rotation.y = Math.atan2(-def.wall.dx, -def.wall.dz);
+    if (def.wall) {
+      view.group.rotation.y = Math.atan2(-def.wall.dx, -def.wall.dz);
+      // Match cabinet model's rear plane to the actual wall without moving the registry anchor.
+      if (def.kind === 'breaker' || def.kind === 'mains' || def.feature === 'light') {
+        const wallX=(def.wall.gx+.5+def.wall.dx*.5)*CELL_SIZE_METERS;
+        const wallZ=(def.wall.gy+.5+def.wall.dz*.5)*CELL_SIZE_METERS;
+        view.group.position.set(wallX-def.wall.dx*.119,0,wallZ-def.wall.dz*.119);
+      }
+    }
     view.group.traverse((mesh) => {
       if (mesh instanceof Mesh && !mesh.material.transparent) mesh.castShadow = mesh.receiveShadow = true;
     });
@@ -693,6 +703,9 @@ export function createWorld(init: WorldInit): WorldRender {
   let torchOn = true;
   let powered = false;
   let elapsed = 0;
+  let crouchOffset = 0;
+  let strideBlend = 0;
+  let cameraRoll = 0;
   let resolutionScale = 1;
   let scareLight = 1;
   function resize(w: number, h: number): void {
@@ -830,7 +843,13 @@ export function createWorld(init: WorldInit): WorldRender {
     },
     render(state: PlayerState, yaw: number, pitch: number, entity: EntityView | undefined, dt: number, dying = 0, hideBlend = 0) {
       elapsed += dt;
+      const smooth = 1 - Math.exp(-10 * Math.max(0, dt));
       const motion = grabPose(dying, reducedMotion.matches);
+      const allowSway = !reducedMotion.matches && dying <= 0 && hideBlend <= .01;
+      const targetStride = allowSway ? Math.min(1, state.actualSpeed / 3.6) : 0;
+      strideBlend += (targetStride - strideBlend) * smooth;
+      crouchOffset += ((state.crouching && hideBlend <= .01 ? -.32 : 0) - crouchOffset) * smooth;
+      cameraRoll += ((allowSway ? Math.sin(state.bob * .5) * strideBlend * .012 : 0) - cameraRoll) * smooth;
       const baseFov = camera.aspect > 1.4 ? 60 : 74;
 
       if (dying > 0 && entity) {
@@ -854,12 +873,12 @@ export function createWorld(init: WorldInit): WorldRender {
         camera.rotation.set(pitch + direction * progress * .57, -yaw - Math.PI/2 + sway, progress * .20);
       } else {
         const hidden = Math.max(0, Math.min(1, hideBlend));
-        const eyeHeight = EYE_HEIGHT + bobOffset(state) * (1 - hidden) + (NICHE_EYE_HEIGHT - EYE_HEIGHT) * hidden;
+        const eyeHeight = EYE_HEIGHT + (bobOffset(state) * strideBlend + crouchOffset) * (1 - hidden) + (NICHE_EYE_HEIGHT - EYE_HEIGHT) * hidden;
         // 上帝模式飞行：flyY 直接叠到眼高上，可以升到天花板之外或沉到地板以下
         camera.position.set(state.x, eyeHeight + (state.flyY ?? 0), state.z);
         const hidePitch = Math.max(-HIDE_PITCH_LIMIT, Math.min(HIDE_PITCH_LIMIT, pitch));
         const viewPitch = pitch * (1 - hidden) + hidePitch * hidden;
-        camera.rotation.set(viewPitch, -yaw - Math.PI / 2, 0);
+        camera.rotation.set(viewPitch, -yaw - Math.PI / 2, cameraRoll * (1-hidden));
         const targetFov = baseFov + hidden * (58 - baseFov);
         if (Math.abs(camera.fov - targetFov) > 0.01) {
           camera.fov = targetFov;

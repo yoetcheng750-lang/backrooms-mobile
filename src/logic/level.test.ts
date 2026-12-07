@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generate, CELL_SIZE_METERS } from './maze';
 import { createLevel0, placeLevel, reachableCells, validateLevel } from './level';
-import { addItem, countItem, createInventory, cycleSlot, hasItem, removeItem } from './inventory';
+import { addItem, countItem, createInventory, cycleSlot, hasItem, removeItem, SLOT_COUNT } from './inventory';
 import { QuestLog, type QuestDef } from './quest';
 import { InteractRegistry, type Interactable } from './interact';
 
@@ -122,7 +122,7 @@ describe('背包', () => {
 
   it('背包满时返回实际加入数量', () => {
     const inv = createInventory();
-    for (let i = 0; i < 5; i += 1) addItem(inv, 'key', 1);
+    for (let i = 0; i < SLOT_COUNT; i += 1) addItem(inv, 'key', 1);
     const added = addItem(inv, 'battery', 2);
     expect(added).toBe(0);
   });
@@ -138,7 +138,7 @@ describe('背包', () => {
     const inv = createInventory();
     expect(cycleSlot(inv, 1)).toBe(1);
     expect(cycleSlot(inv, -1)).toBe(0);
-    expect(cycleSlot(inv, -1)).toBe(4);
+    expect(cycleSlot(inv, -1)).toBe(SLOT_COUNT - 1);
   });
 
   it('hasItem 判断数量', () => {

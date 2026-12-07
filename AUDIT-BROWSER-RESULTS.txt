@@ -1,0 +1,5 @@
+PASS startup embedded original image and skip
+PASS normal startup automatic removal
+PASS achievement storage adapter, FIFO, duplicate suppression, screen pause/resume, audio error
+PASS 4 actual OGG decoded [0.16498866213151928, 0.16498866213151928, 0.16498866213151928, 0.16498866213151928]
+PASS 4 movement modes use recorded carpet buffers

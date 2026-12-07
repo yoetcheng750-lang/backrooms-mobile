@@ -247,9 +247,16 @@ try {
   await page.locator('#btnHudTools').tap();
   await page.locator('#hudTools [data-panel="bag"]').tap();
   assert.match(await page.locator('.bag-footer').innerText(), /20%/);
-  await page.locator('[data-use-battery]').tap();
+  assert.equal(await page.locator('[data-bag-slot]').count(), 10);
+  await page.locator('#btnHudPanelClose').tap();
+  await visible(page, '#btnUseHeld');
+  await page.locator('#btnUseHeld').tap();
+  await page.locator('#btnHudTools').tap();
+  await page.locator('#hudTools [data-panel="bag"]').tap();
   assert.match(await page.locator('.bag-footer').innerText(), /70%/);
   assert.match(await page.locator('[data-bag-slot="0"]').innerText(), /×1/);
+  await page.locator('[data-discard-supply]').tap();
+  assert.match(await page.locator('[data-bag-slot="0"]').innerText(), /空/);
   await page.locator('#btnHudPanelClose').tap();
   await page.locator('#btnSettings').tap();
   await page.locator('#settingsNav [data-tab="game"]').tap();
@@ -262,6 +269,8 @@ try {
   assert.equal(snapshot.propStates['breaker-2'], 'active');
   assert.equal(snapshot.propStates.mains, 'active');
   assert.equal(snapshot.torch.charge, 0.7);
+  assert.equal(snapshot.inventory.slots.length, 10);
+  assert.equal(snapshot.inventory.slots[0], null);
   assert.deepEqual(snapshot.archives, ['archive-1']);
 
   console.log('✓ Settings, cache recovery and old saves');

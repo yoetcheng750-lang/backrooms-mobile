@@ -29,6 +29,7 @@ export interface SaveSnapshot {
   /** 已解锁的档案条目 */
   archives: string[];
   radioMessages?: string[];
+  radioRemaining?: number;
   propStates?: Record<string, 'idle' | 'active' | 'open'>;
   remainingLoot?: Record<string, readonly ItemStack[]>;
 }
