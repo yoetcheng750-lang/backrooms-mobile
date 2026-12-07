@@ -1,4 +1,3 @@
-import type { Surface } from '../logic/exploration';
 import type { MoveMode } from '../logic/player';
 import { createEventAudio } from './events';
 import type { EntityKind } from '../logic/entity';
@@ -56,7 +55,6 @@ export interface AudioState {
   sanity?: number;
   chaseMix?: number;
   bacteriaChase?: boolean;
-  surface?: Surface;
 }
 
 export interface AudioRig {
@@ -102,6 +100,18 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
   let lastLampKey = '';
   let running = false;
   let disposed = false;
+  const cueTimers = new Set<number>();
+  function scheduleCue(action: () => void, delay: number): void {
+    const id = window.setTimeout(() => {
+      cueTimers.delete(id);
+      if (!disposed && !paused) action();
+    }, delay);
+    cueTimers.add(id);
+  }
+  function cancelCues(): void {
+    for (const id of cueTimers) window.clearTimeout(id);
+    cueTimers.clear();
+  }
 
   function makeNoise(context: AudioContext): AudioBuffer {
     const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
@@ -381,7 +391,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         /* 手势上下文不足时忽略，下次点击再试 */
       }
 
-      if (context.state !== 'running' || ctx !== context || paused) return;
+      if (context.state !== 'running' || ctx !== context || paused || disposed) return;
 
       if (!noise) noise = makeNoise(context);
 
@@ -430,15 +440,16 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       normalMix?.gain.setTargetAtTime(environmentVolume * (sanityLost ? .16 : 1), ctx.currentTime, .035);
     },
     setPaused(value) {
+      if (disposed) return;
       paused = value;
       if (value) {
+        cancelCues();
         footsteps?.reset();
         danger?.reset();
         events?.setHum(false);
         events?.setChase(false);
       }
       const context = ctx;
-      if (disposed) return;
       if (context && master) master.gain.setTargetAtTime(value ? 0 : volume, context.currentTime, 0.025);
       if (!value) void this.start().catch(() => {});
     },
@@ -460,7 +471,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           thump(ctx, normalMix, now, .48);
           for (let index = 0; index < 3; index += 1) {
             const context = ctx;
-            window.setTimeout(() => {
+            scheduleCue(() => {
               if (ctx === context && normalMix && !paused)
                 noiseBurst(context, normalMix, .35, 1900-index*310, 9, .20/(index+1), 'bandpass', 0, position);
             }, 105 * index);
@@ -535,7 +546,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           // 两声上行：A5 → E6，各约 0.18 秒，第二声更亮
           for (const [index, freq] of [880, 1318.5].entries()) {
             const context = ctx;
-            window.setTimeout(() => {
+            scheduleCue(() => {
               if (ctx !== context || !normalMix || paused) return;
               const start = context.currentTime;
               for (const [mult, gainValue] of [[1, 0.19], [2, 0.06]] as const) {
@@ -561,7 +572,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           thump(ctx, normalMix, now, 0.62);
           for (let index = 0; index < 3; index += 1) {
             const context = ctx;
-            window.setTimeout(() => {
+            scheduleCue(() => {
               if (ctx !== context || !normalMix || paused) return;
               const osc = context.createOscillator();
               const gain = context.createGain();
@@ -594,7 +605,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           noiseBurst(ctx, normalMix, 0.55, 420, 2.6, 0.10, 'bandpass', 0, position);
           for (let index = 0; index < 3; index += 1) {
             const context = ctx;
-            window.setTimeout(() => {
+            scheduleCue(() => {
               if (ctx === context && normalMix && !paused) {
                 noiseBurst(context, normalMix, 0.19, 1650 + index * 240, 3.4,
                   0.075 / (index + 1), 'bandpass', 0, position);
@@ -613,7 +624,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
           thump(ctx, normalMix, now, 0.42);
           for (let index = 0; index < 7; index += 1) {
             const context = ctx;
-            window.setTimeout(() => {
+            scheduleCue(() => {
               if (ctx !== context || !normalMix || paused) return;
               noiseBurst(context, normalMix, 0.9, 660 + (index % 3) * 90, 1.35,
                 0.075, 'bandpass', 0.03, position);
@@ -658,7 +669,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       if (airGain) airGain.gain.value = 0.015 + 0.0035 * Math.sin(ctx.currentTime * 0.23);
       if (ventGain) ventGain.gain.value = 0.0038 + 0.0011 * Math.sin(ctx.currentTime * 0.11 + 1.2);
 
-      footsteps?.update(dt, state.hidden ? 0 : state.speed, state.hidden ? 'idle' : (state.movement ?? 'idle'), state.surface);
+      footsteps?.update(dt, state.hidden ? 0 : state.speed, state.hidden ? 'idle' : (state.movement ?? 'idle'));
       danger?.update(dt, state.threat, state.mode === 'chase', state.exhausted ?? false, state.hidden ?? false);
 
       // 心跳由主循环的实际 BPM 唯一驱动，避免两套节拍同时播放。
@@ -676,7 +687,7 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
         } : undefined;
         noiseBurst(ctx, normalMix, 0.44, 1050 + Math.random() * 950, 5, 0.035, 'bandpass', Math.random() * 1.6 - 0.8, position);
         if (Math.random() > 0.55) {
-          window.setTimeout(() => {
+          scheduleCue(() => {
             if (ctx && normalMix && !paused) noiseBurst(ctx, normalMix, 0.4, 820 + Math.random() * 820, 5, 0.012, 'highpass', 0, position);
           }, 260 + Math.random() * 380);
         }
@@ -700,7 +711,9 @@ export function createAudio(options: AudioOptions = {}): AudioRig {
       noiseBurst(ctx, output, 0.18, 2400, 3.5, 0.12, 'highpass');
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
+      cancelCues();
       events?.dispose();
       events = null;
       normalMix = null;

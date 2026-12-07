@@ -47,7 +47,7 @@ export class QuestLog {
   private readonly states = new Map<string, QuestState>();
   private readonly listeners = new Set<QuestListener>();
 
-  constructor(defs: readonly QuestDef[]) {
+  constructor(defs: readonly QuestDef[], private readonly onListenerError: (error: unknown) => void = () => {}) {
     for (const def of defs) {
       const steps: QuestStepState[] = def.steps.map((step) => ({
         def: step,
@@ -87,21 +87,22 @@ export class QuestLog {
 
     const need = step.def.need ?? 1;
     step.progress = Math.min(need, step.progress + amount);
-    this.emit({
+    const events: QuestEvent[] = [{
       type: 'progress',
       quest: questId,
       step: stepId,
       progress: step.progress,
       need,
-    });
+    }];
 
     if (step.progress >= need) {
       step.done = true;
-      this.emit({ type: 'step-done', quest: questId, step: stepId });
+      events.push({ type: 'step-done', quest: questId, step: stepId });
     }
 
-    this.refreshUnlocks(state);
-    this.checkDone(state);
+    this.refreshUnlocks(state, events);
+    this.checkDone(state, events);
+    this.publish(events);
     return true;
   }
 
@@ -113,9 +114,10 @@ export class QuestLog {
     if (!step || step.done || !step.unlocked) return false;
     step.progress = step.def.need ?? 1;
     step.done = true;
-    this.emit({ type: 'step-done', quest: questId, step: stepId });
-    this.refreshUnlocks(state);
-    this.checkDone(state);
+    const events: QuestEvent[] = [{ type: 'step-done', quest: questId, step: stepId }];
+    this.refreshUnlocks(state, events);
+    this.checkDone(state, events);
+    this.publish(events);
     return true;
   }
 
@@ -145,27 +147,32 @@ export class QuestLog {
     };
   }
 
-  private refreshUnlocks(state: QuestState): void {
+  private refreshUnlocks(state: QuestState, events: QuestEvent[]): void {
     for (const step of state.steps) {
       if (step.unlocked || step.done) continue;
       const requires = step.def.requires ?? [];
       const ok = requires.every((id) => state.steps.find((s) => s.def.id === id)?.done === true);
       if (ok) {
         step.unlocked = true;
-        this.emit({ type: 'unlocked', quest: state.def.id, step: step.def.id });
+        events.push({ type: 'unlocked', quest: state.def.id, step: step.def.id });
       }
     }
   }
 
-  private checkDone(state: QuestState): void {
+  private checkDone(state: QuestState, events: QuestEvent[]): void {
     if (state.done) return;
     if (state.steps.every((s) => s.done)) {
       state.done = true;
-      this.emit({ type: 'quest-done', quest: state.def.id });
+      events.push({ type: 'quest-done', quest: state.def.id });
     }
   }
 
-  private emit(event: QuestEvent): void {
-    for (const listener of this.listeners) listener(event);
+  /** Commit state and dependencies before notifying the UI. A broken observer must
+   * not leave a completed task locked or interrupt item/prop operations. */
+  private publish(events: readonly QuestEvent[]): void {
+    for (const event of events) for (const listener of [...this.listeners]) {
+      try { listener(event); }
+      catch (error) { try { this.onListenerError(error); } catch { /* observer logging is optional */ } }
+    }
   }
 }

@@ -73,6 +73,7 @@ export function createMusic(
   let crossTimer = 0;
   /** 正在交接时不要再启动第二次 */
   let crossing = false;
+  let disposed = false;
 
   const seekToStart = (audio: HTMLAudioElement): void => {
     try {
@@ -210,7 +211,7 @@ export function createMusic(
       return players.some((audio) => !audio.paused);
     },
     play() {
-      if (!active || (wanted && players.some(audio => !audio.paused))) return;
+      if (disposed || !active || (wanted && players.some(audio => !audio.paused))) return;
       wanted = true;
       const token = ++generation;
       if (pauseTimer) window.clearTimeout(pauseTimer);
@@ -227,9 +228,11 @@ export function createMusic(
       });
     },
     pause() {
+      if (disposed || !wanted && players.every(audio => audio.paused)) return;
       wanted = false; generation++; disarmGesture();
       if (crossTimer) window.clearTimeout(crossTimer); crossTimer = 0; crossing = false;
       if (pauseTimer) window.clearTimeout(pauseTimer);
+      if (watchTimer) window.clearInterval(watchTimer); watchTimer = 0;
       fadeTo(0, 700);
       pauseTimer = window.setTimeout(() => {
         pauseTimer = 0;
@@ -255,12 +258,14 @@ export function createMusic(
       }
     },
     setActive(next: boolean) {
+      if (disposed) return;
       active = next;
       if (!next) {
         wanted = false; generation++;
         if (crossTimer) window.clearTimeout(crossTimer); crossTimer = 0; crossing = false;
         disarmGesture();
         if (fadeTimer) window.clearInterval(fadeTimer);
+        if (pauseTimer) window.clearTimeout(pauseTimer); pauseTimer = 0;
         if (watchTimer) window.clearInterval(watchTimer);
         fadeTimer = 0;
         watchTimer = 0;
@@ -276,6 +281,8 @@ export function createMusic(
       if (wanted && active && players[current] && !players[current]!.paused) fadeTo(target, 300);
     },
     dispose() {
+      if (disposed) return;
+      disposed = true; active = false;
       wanted = false; generation++; disarmGesture();
       if (crossTimer) window.clearTimeout(crossTimer); crossTimer = 0; crossing = false;
       disarmGesture();

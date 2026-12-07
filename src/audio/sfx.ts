@@ -69,6 +69,8 @@ export function createSfx(masterVolume = 1): Sfx {
       }
     },
     dispose() {
+      window.removeEventListener('pointerdown', unlock, true);
+      unlocked = false;
       for (const list of pools.values()) {
         for (const audio of list) {
           audio.pause();

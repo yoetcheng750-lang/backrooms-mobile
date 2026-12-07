@@ -62,9 +62,10 @@ export class InteractRegistry {
    * yaw 是玩家朝角（弧度），与 world 的约定一致。
    */
   update(grid: MazeGrid, px: number, pz: number, yaw: number, dt: number): InteractTarget | null {
-    // 冷却递减
+    // 冷却递减；异常帧时间不得污染冷却表。
+    const elapsed = Number.isFinite(dt) && dt > 0 ? dt : 0;
     for (const [id, left] of this.cooldowns) {
-      const next = left - dt;
+      const next = left - elapsed;
       if (next <= 0) this.cooldowns.delete(id);
       else this.cooldowns.set(id, next);
     }
@@ -80,8 +81,9 @@ export class InteractRegistry {
 
       const dx = item.x - px;
       const dz = item.z - pz;
-      const distance = Math.hypot(dx, dz);
-      if (distance > item.radius) continue;
+      const distanceSq = dx * dx + dz * dz;
+      if (distanceSq > item.radius * item.radius) continue;
+      const distance = Math.sqrt(distanceSq);
 
       // 朝向：距离很近时不看方向也能交互
       if (distance > 0.6) {
@@ -119,6 +121,7 @@ export class InteractRegistry {
     const ok = target.item.onInteract();
     if (ok) {
       this.cooldowns.set(target.item.id, target.item.cooldown ?? DEFAULT_COOLDOWN);
+      this.current = null;
     }
     return ok ? target.label : null;
   }

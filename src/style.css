@@ -25,7 +25,7 @@ html, body {
    !important 是为了压过 .hud-actions button { display: flex } 这类更具体的选择器。 */
 .hidden { display: none !important; }
 
-/* 启动过渡：全屏黑底 + 视频，播完淡出 */
+/* 启动过渡：原视频静帧，CSS 淡入淡出 */
 .startup {
   position: fixed;
   inset: 0;
@@ -38,17 +38,19 @@ html, body {
 
 .startup.is-out {
   opacity: 0;
-  pointer-events: none;
 }
 
 .startup.hidden { display: none; }
 
-.startup__video {
+.startup__art {
   width: 100%;
   height: 100%;
   object-fit: contain;
   background: #000;
+  animation: startup-art-in .35s ease-out both;
 }
+@keyframes startup-art-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .startup__art { animation: none; } }
 
 .screen.hidden { display: none; }
 
@@ -279,9 +281,10 @@ html, body {
   position: fixed;
   top: max(16px, env(safe-area-inset-top));
   right: max(16px, env(safe-area-inset-right));
-  z-index: 60;
+  z-index: 76;
   display: grid;
   gap: 2px;
+  max-width: min(320px, calc(100vw - 32px));
   min-width: 190px;
   padding: 10px 16px 11px;
   border-radius: 12px;
@@ -2012,3 +2015,9 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* Keep the extra loading action accessible on narrow displays. */
 .saves-foot .right { flex-wrap: wrap; justify-content: flex-end; }
+
+/* 成就记录：沿用设置页的低对比配色，不改变主菜单布局。 */
+.achievement-list { display: grid; gap: 6px; width: 100%; }
+.achievement-list__row { display: grid; gap: 2px; padding: 7px 0; border-bottom: 1px solid #e8e2cc20; font-size: 13px; }
+.achievement-list__row small { color: var(--dim); font-size: 11px; }
+.achievement-list__row[data-unlocked="true"] strong { color: var(--accent); }

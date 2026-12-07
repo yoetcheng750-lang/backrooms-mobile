@@ -10,7 +10,9 @@ export function createSessionScope(onCleanupError: (error: unknown) => void) {
       controller.abort();
       while (cleanups.length) {
         const cleanup = cleanups.pop()!;
-        try { cleanup(); } catch (error) { onCleanupError(error); }
+        try { cleanup(); } catch (error) {
+          try { onCleanupError(error); } catch { /* logging cannot interrupt cleanup */ }
+        }
       }
       return true;
     },

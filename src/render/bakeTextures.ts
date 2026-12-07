@@ -160,12 +160,31 @@ const DB_VERSION = 1;
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    let expired = false;
+    const timeout = window.setTimeout(() => {
+      expired = true;
+      reject(new Error('材质缓存连接超时'));
+    }, 1800);
+    const fail = (): void => {
+      window.clearTimeout(timeout);
+      expired = true;
+      reject(request.error ?? new Error('材质缓存不可用'));
+    };
+    request.onblocked = () => {
+      window.clearTimeout(timeout);
+      expired = true;
+      reject(new Error('材质缓存升级被阻塞'));
+    };
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      window.clearTimeout(timeout);
+      if (expired) request.result.close();
+      else resolve(request.result);
+    };
+    request.onerror = fail;
   });
 }
 
@@ -368,10 +387,13 @@ export async function bakeLibrary(options: BakeOptions): Promise<BakedLibrary> {
           renderer.render(scene, camera);
           blobs.push(await readPixels(renderer, target));
           renderer.setRenderTarget(previousTarget);
-          await new Promise((resolve) => requestAnimationFrame(resolve));
+          // RAF can be suspended indefinitely in the background. Yield without
+          // keeping the bake dependent on a visible frame.
+          await new Promise<void>(resolve => window.setTimeout(resolve, 0));
         }
         result[kind] = await decodeMaterial(blobs, kindSize);
-        await writeCache(key, blobs);
+        // Cache persistence is optional; it must not hold the loading screen open.
+        void writeCache(key, blobs);
       }
       signal?.throwIfAborted();
       onProgress?.(index + 1, total, kind);

@@ -31,7 +31,7 @@ function makePool(sources: readonly string[], volume: number, loop = false): Poo
 
 export interface Ambient {
   playSample(name: SampleName, volume?: number): void;
-  /** 循环的环境风，返回是否成功启动 */
+  /** 尝试启动循环环境风 */
   startWind(style?: MazeStyle): void;
   stopWind(): void;
   setVolume(volume: number): void;
@@ -123,16 +123,20 @@ export function createAmbient(initialVolume = 1): Ambient {
       room?.pause();
       for (const clip of pools.wind.clips) {
         clip.pause();
-        clip.currentTime = 0;
+        try { clip.currentTime = 0; } catch { /* metadata unavailable */ }
       }
       wind = null;
     },
     setVolume(volume: number) {
-      master = Math.max(0, Math.min(1, volume));
+      const next = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : master;
+      if (master === next) return;
+      master = next;
       applyVolume();
     },
     setDucked(ducked: boolean) {
-      mix = ducked ? 0.16 : 1;
+      const next = ducked ? 0.16 : 1;
+      if (mix === next) return;
+      mix = next;
       applyVolume();
     },
     door() {

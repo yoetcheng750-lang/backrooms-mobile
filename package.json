@@ -11,7 +11,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "test:smoke:webgl": "node qa/webgl-post-smoke.mjs"
+    "test:smoke:webgl": "node qa/webgl-post-smoke.mjs",
+    "test:contracts": "node qa/check-contracts.cjs",
+    "test:smoke:startup": "node qa/startup-achievement-smoke.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.0",

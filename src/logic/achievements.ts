@@ -23,7 +23,7 @@ export interface AchievementDef {
 
 export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'first-step', name: '第一次行走', note: '在这层走廊里迈出第一步' },
-  { id: 'first-loot', name: '第一次实验', note: '打开第一个容器' },
+  { id: 'first-loot', name: '第一次搜寻', note: '打开第一个容器' },
   { id: 'first-hide', name: '屏住呼吸', note: '第一次躲进墙洞里' },
   { id: 'first-shaft', name: '握紧管钳', note: '第一次拿起重型管钳' },
   { id: 'first-scare', name: '它看见你了', note: '第一次被实体追逐' },
@@ -52,9 +52,11 @@ export interface AchievementSignals {
 }
 
 /** 判断这一帧有哪些成就应该解锁（已经解锁过的由调用方过滤） */
+export const FIRST_STEP_METERS = 10;
+
 export function evaluateAchievements(signals: AchievementSignals): AchievementId[] {
   const out: AchievementId[] = [];
-  if (signals.travelled >= 10) out.push('first-step');
+  if (signals.travelled >= FIRST_STEP_METERS) out.push('first-step');
   if (signals.openedContainers >= 1) out.push('first-loot');
   if (signals.hidInNiche) out.push('first-hide');
   if (signals.pickedWrench) out.push('first-shaft');

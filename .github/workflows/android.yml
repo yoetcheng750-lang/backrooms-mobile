@@ -33,11 +33,18 @@ jobs:
 
       - name: 类型检查与单元测试
         run: |
+          npm run test:contracts
           npx tsc --noEmit
           npx vitest run
 
       - name: 构建 Web 产物
         run: npx vite build
+
+      - name: 浏览器启动与成就回归
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:smoke:startup
+          node qa/ui-only.mjs
 
       - name: 同步到 Android 工程
         run: npx cap sync android

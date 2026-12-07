@@ -1,7 +1,9 @@
+import { createAchievementToast } from './ui/achievementToast';
+import { playStartup } from './ui/startup';
 import { GAME_CONFIG, DIFFICULTIES, type DifficultyId } from './config';
 import {
-  achievementById, evaluateAchievements, loadUnlocked, saveUnlocked,
-  type AchievementId, type AchievementSignals,
+  ACHIEVEMENTS, FIRST_STEP_METERS, loadUnlocked, saveUnlocked,
+  type AchievementId,
 } from './logic/achievements';
 import { BATTERIES_REQUIRED, CAUSE_LABELS, DEATH_ADVICE, LIGHT_RECHARGE, LIGHT_SECONDS, SHUTTER_SECONDS, finiteRange, steamExposure, steamPhase, type DeathCause } from './logic/operations';
 import { createSessionScope } from './logic/session';
@@ -45,7 +47,7 @@ import { canEnterHideSpot, hideTransitionPose, hideViewYaw, NICHE_EYE_HEIGHT, ty
 import { GRAB_DURATION } from './render/grab';
 import { createRenderDevice } from './render/device';
 import { countWalls, type SoundEvent } from './logic/hearing';
-import { addExploration, anomalyDestination, BehaviourLog, createResolutionController, createScareClock, parseSeed, pocketAt, RADIO_MESSAGES, randomSeed, seededRandom, surfaceAt, type Position } from './logic/exploration';
+import { addExploration, anomalyDestination, BehaviourLog, createResolutionController, createScareClock, parseSeed, pocketAt, RADIO_MESSAGES, randomSeed, seededRandom, type Position } from './logic/exploration';
 
 const params = new URLSearchParams(location.search);
 
@@ -62,40 +64,44 @@ let godMode = false;
 /** 已解锁的成就（跨局保留） */
 const unlockedAchievements = loadUnlocked();
 const rescueCooldowns = createRescueCooldowns((() => { try { return localStorage; } catch { return undefined; } })());
-let achievementToastTimer = 0;
-let achievementHideTimer = 0;
-/** 由 begin() 注册：成就音效要用关卡内的 WebAudio 上下文 */
+/** 由 begin() 注册：成就音效使用当前关卡的 WebAudio 上下文。 */
 let achievementCue: (() => void) | undefined;
-/** 由 begin() 注册：心跳声 */
 let heartCue: (() => void) | undefined;
-
-function showAchievement(id: AchievementId): void {
-  const def = achievementById(id);
-  const box = document.getElementById('achievementToast');
-  const name = document.getElementById('achvName');
-  const note = document.getElementById('achvNote');
-  if (!box) return;
-  if (name) name.textContent = def.name;
-  if (note) note.textContent = def.note;
-  box.classList.remove('hidden');
-  // 强制回流，让滑入动画每次都重新播
-  void box.offsetWidth;
-  box.classList.add('show');
-  window.clearTimeout(achievementToastTimer);
-  window.clearTimeout(achievementHideTimer);
-  achievementToastTimer = window.setTimeout(() => {
-    box.classList.remove('show');
-    achievementHideTimer = window.setTimeout(() => box.classList.add('hidden'), 320);
-  }, 3200);
-  achievementCue?.();
+const achievementBox = document.getElementById('achievementToast');
+const achievementName = document.getElementById('achvName');
+const achievementNote = document.getElementById('achvNote');
+const achievementToast = achievementBox && achievementName && achievementNote
+  ? createAchievementToast(achievementBox, achievementName, achievementNote,
+      () => achievementCue?.(), error => logError('achievement-cue', error)) : undefined;
+function syncAchievementVisibility(): void {
+  achievementToast?.setAvailable(!document.hidden && !document.getElementById('startup') &&
+    (currentScreen === 'none' || currentScreen === 'menu' || currentScreen === 'deathTape'));
 }
-
-/** 解锁并提示；已经解过的直接跳过 */
+function renderAchievementProgress(): void {
+  const title = document.getElementById('achievementProgress');
+  const list = document.getElementById('achievementList');
+  if (title) title.textContent = `成就 ${unlockedAchievements.size}/${ACHIEVEMENTS.length}`;
+  if (!list) return;
+  list.replaceChildren(...ACHIEVEMENTS.map(def => {
+    const row = document.createElement('div');
+    row.className = 'achievement-list__row';
+    const earned = unlockedAchievements.has(def.id);
+    row.dataset.unlocked = String(earned);
+    const name = document.createElement('strong');
+    name.textContent = `${earned ? '已解锁' : '未解锁'} · ${def.name}`;
+    const note = document.createElement('small');
+    note.textContent = def.note;
+    row.append(name, note);
+    return row;
+  }));
+}
+/** 跨档案首次解锁；事件发生时登记，通知按队列显示。 */
 function unlock(id: AchievementId): void {
   if (unlockedAchievements.has(id)) return;
   unlockedAchievements.add(id);
-  saveUnlocked(unlockedAchievements);
-  showAchievement(id);
+  if (!saveUnlocked(unlockedAchievements)) logError('achievement-save', new Error('成就记录无法写入本地存储'));
+  achievementToast?.enqueue(id);
+  if (currentScreen === 'settings') renderAchievementProgress();
 }
 
 const runStats = {
@@ -264,7 +270,10 @@ function showError(stage: string, error: unknown): void {
 
   // 出错时必须把加载页收掉，否则它盖在菜单上面，用户看不到错误信息
   document.getElementById('loading')?.classList.add('hidden');
-  try { showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。'); }
+  try {
+    showMenuScreen(stage, '重新加载', '画面无法启动。下面这行是具体原因。');
+    if (!running) startMenuScene();
+  }
   catch (menuError) { logError('error-menu', menuError); }
   errorBox.textContent = error instanceof Error ? error.message : String(error);
   errorBox.classList.add('show');
@@ -378,7 +387,10 @@ async function begin(slot: SaveSlot | null = null, continuingRun = false, loadin
   if (running) return;
   const scope = createSessionScope(error => logError('session-cleanup', error));
   const release = (): void => { if (scope.release()) resetSessionState(); };
-  try { await beginSession(slot, continuingRun, scope.controller, scope.cleanups, release, loadingMode); }
+  try {
+    await beginSession(slot, continuingRun, scope.controller, scope.cleanups, release, loadingMode);
+    if (!running && !scope.controller.signal.aborted) release();
+  }
   catch (error) {
     if (scope.controller.signal.aborted) return;
     release();
@@ -442,29 +454,31 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       seed = (Math.imul(seed ^ (0x9e3779b9 + generationAttempts), 1664525) + 1013904223) >>> 0;
     }
   }
-  const activeGridForValidation = grid!;
-  const levelForValidation = level!;
-  const reachableObjectiveCells = reachableCells(activeGridForValidation, activeGridForValidation.spawn.x, activeGridForValidation.spawn.y);
-  const objectiveDiagnostics = levelForValidation.props
-    .filter((prop) => requiredObjectiveIds.includes(prop.id))
-    .map((prop) => {
-      const gx = Math.floor(prop.x / CELL_SIZE_METERS);
-      const gy = Math.floor(prop.z / CELL_SIZE_METERS);
-      return {
-        id: prop.id,
-        kind: prop.kind,
-        x: Number(prop.x.toFixed(2)),
-        z: Number(prop.z.toFixed(2)),
-        cell: `${gx},${gy}`,
-        reachable: reachableObjectiveCells.has(`${gx},${gy}`),
-        wall: prop.wall ? `${prop.wall.dx},${prop.wall.dz}` : 'none',
-      };
+  if (debugMode || !validation.ok || missingObjectiveIds.length > 0) {
+    const activeGridForValidation = grid!;
+    const levelForValidation = level!;
+    const reachableObjectiveCells = reachableCells(activeGridForValidation, activeGridForValidation.spawn.x, activeGridForValidation.spawn.y);
+    const objectiveDiagnostics = levelForValidation.props
+      .filter((prop) => requiredObjectiveIds.includes(prop.id))
+      .map((prop) => {
+        const gx = Math.floor(prop.x / CELL_SIZE_METERS);
+        const gy = Math.floor(prop.z / CELL_SIZE_METERS);
+        return {
+          id: prop.id,
+          kind: prop.kind,
+          x: Number(prop.x.toFixed(2)),
+          z: Number(prop.z.toFixed(2)),
+          cell: `${gx},${gy}`,
+          reachable: reachableObjectiveCells.has(`${gx},${gy}`),
+          wall: prop.wall ? `${prop.wall.dx},${prop.wall.dz}` : 'none',
+        };
+      });
+    console.info('[THE BACKROOMS] 任务物件生成诊断', {
+      level: map.id, seed, size, attempts: generationAttempts + 1,
+      valid: validation.ok, missing: missingObjectiveIds, problems: validation.problems,
     });
-  console.info('[THE BACKROOMS] 任务物件生成诊断', {
-    level: map.id, seed, size, attempts: generationAttempts + 1,
-    valid: validation.ok, missing: missingObjectiveIds, problems: validation.problems,
-  });
-  console.table(objectiveDiagnostics);
+    console.table(objectiveDiagnostics);
+  }
   if (!validation.ok || missingObjectiveIds.length > 0) {
     showError('关卡生成失败', new Error([...validation.problems, ...missingObjectiveIds.map((id) => `缺少任务物件：${id}`)].join('；')));
     return;
@@ -511,7 +525,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   errorBox.classList.remove('show');
   errorBox.textContent = '';
 
-  const quests = new QuestLog(level.quests);
+  const quests = new QuestLog(level.quests, error => logError('quest-ui', error));
   const inventory = createInventory();
   const archives = new Set(Array.isArray(slot?.snapshot.archives) ? slot.snapshot.archives : []);
   const archiveKey = (id: string) => `${map.id}:${id}`;
@@ -555,7 +569,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   let lastHideUntil = 0;
   let cleared = false;
   const interactionSounds: SoundEvent[] = [];
-  let interactTick = 0;
+  let interactElapsed = 0;
   let currentTarget: ReturnType<InteractRegistry['update']> = null;
   // 这次游戏会话的所有监听器都挂在它上面，退出时一次性清干净
   const sig = session.signal;
@@ -661,18 +675,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   }
 
   // ---- 成就信号 ----
-  let achievementClock = 0;
-  const signals = {
-    travelled: 0, openedContainers: 0, hidInNiche: false, pickedWrench: false,
-    chasedByEntity: false, restoredPower: false, escapedLevel: false, banishedNightmare: false,
-    survivalWill: false,
-  };
-  function tickAchievements(delta: number): void {
-    achievementClock += delta;
-    if (achievementClock < 0.5) return;
-    achievementClock = 0;
-    for (const id of evaluateAchievements(signals satisfies AchievementSignals)) unlock(id);
-  }
+  let achievementTravelled = 0;
 
   const survivalStatus = document.getElementById('survivalStatus')!;
   cleanups.push(() => { survivalStatus.hidden = true; });
@@ -715,10 +718,12 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       size,
       signal: sig,
       onProgress: (done, total, material) => {
+        if (sig.aborted) return;
         const stage = `正在准备${MATERIAL_LABELS[material] ?? material}（${done}/${total}）`;
         showLoading(startup ? initialLoadingStage(stage) : stage, startup ? .75 * done / total : done / total);
       },
     });
+    if (sig.aborted) { disposeBakedLibrary(result); sig.throwIfAborted(); }
     lastBakeMs = Math.round(performance.now() - started);
     bakeSizeUsed = size;
     textureMemoryMB = estimateTextureMemory(result);
@@ -735,7 +740,18 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     if (!glContext) throw new Error('当前设备不支持 WebGL 2');
 
     renderer = createRenderDevice(canvas, glContext);
-    bakedLibrary = await loadMaterials(renderer, initialQuality);
+    const onLoadingContextLost = (event: Event): void => {
+      event.preventDefault();
+      release();
+      showError('图形连接中断', new Error('WebGL 2 在加载期间断开，请重新进入。'));
+    };
+    canvas.addEventListener('webglcontextlost', onLoadingContextLost, { signal: sig });
+    try {
+      bakedLibrary = await loadMaterials(renderer, initialQuality);
+      sig.throwIfAborted();
+    } finally {
+      canvas.removeEventListener('webglcontextlost', onLoadingContextLost);
+    }
     showLoading(initialLoadingStage('正在构建场景…'), .8);
 
     initializedWorld = createWorld({
@@ -756,7 +772,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     if (missingObjectiveViews.length > 0) {
       throw new Error(`任务物件已生成但未能加入场景：${missingObjectiveViews.join('、')}`);
     }
-    console.info('[THE BACKROOMS] 任务物件场景挂载完成', {
+    if (debugMode) console.info('[THE BACKROOMS] 任务物件场景挂载完成', {
       required: requiredObjectiveIds,
       attached: requiredObjectiveIds.every((id) => initializedWorld!.hasProp(id)),
     });
@@ -973,7 +989,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           if (propState.get(def.id) === 'active') return false;
           setProp(def.id, 'active');
           powered = true;
-          signals.restoredPower = true;
+          unlock('first-power');
           if (map.id === 'level-0') world.setPowered(true);
           quests.complete(questId, 'mains');
           if (map.id === 'level-1') {
@@ -990,7 +1006,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
             entity.mode = 'investigate';
             entity.alert = Math.max(entity.alert, 0.6);
           }
-          audio.cue('power');
+          if (map.id === 'level-1') audio.cue('power', def);
           interactionSounds.push({ x: def.x, z: def.z, kind: 'impact', intensity: 0.9 });
           return true;
         }
@@ -1051,7 +1067,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           const added = addItem(inventory, entry.id, entry.count);
           if (added > 0) {
             gained.push(`${ITEMS[entry.id].name}${added > 1 ? ` ×${added}` : ''}`);
-            if (entry.id === 'wrench') signals.pickedWrench = true;
+            if (entry.id === 'wrench') unlock('first-shaft');
             runStats.itemsFound += added;
           }
           if (added < entry.count) pending.push({ id: entry.id, count: entry.count - added });
@@ -1064,11 +1080,12 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           remainingLoot.delete(def.id);
           setProp(def.id, 'open');
           runStats.propsOpened += 1;
-          signals.openedContainers += 1;
+          unlock('first-loot');
           notify(`获得 ${gained.join('、')}`, 'good');
         }
 
         if (gained.length) {
+          unlock('first-loot');
           if (def.kind === 'archive') archives.add(archiveKey(def.id));
           audio.cue(def.kind === 'archive' ? 'paper' : 'locker');
           if (def.kind === 'locker') interactionSounds.push({ x: def.x, z: def.z, kind: 'door', intensity: 0.48 });
@@ -1129,17 +1146,21 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   let lastInteractLabel = '';
 
   let staminaFadeTimer = 0;
+  let lastStaminaPercent = -1;
+  const staminaBar = document.getElementById('staminaBar');
+  const staminaRow = document.getElementById('staminaRow');
   function refreshStamina(dt = 0): void {
-    const bar = document.getElementById('staminaBar');
-    const row = document.getElementById('staminaRow');
     const percent = Math.round(player.stamina * 100);
-    if (bar) bar.style.width = `${percent}%`;
-    if (!row) return;
+    if (staminaBar && percent !== lastStaminaPercent) {
+      staminaBar.style.width = `${percent}%`;
+      lastStaminaPercent = percent;
+    }
+    if (!staminaRow) return;
     // 平时不显示；冲刺中、或体力没满、或力竭时才淡入
     const busy = player.exhausted || player.stamina < 0.995 || player.actualSpeed > 3.6;
     if (busy) staminaFadeTimer = 1.6;
     else staminaFadeTimer = Math.max(0, staminaFadeTimer - dt);
-    row.classList.toggle('is-shown', staminaFadeTimer > 0 || busy);
+    staminaRow.classList.toggle('is-shown', staminaFadeTimer > 0 || busy);
   }
 
   function refreshTorch(): void {
@@ -1153,6 +1174,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     if (activeHideSpot || hideTransition || cleared) return;
     registry.update(activeGrid, player.x, player.z, yaw, 0);
     const label = registry.trigger();
+    currentTarget = registry.target;
     if (label) refreshHotbar();
     else if (!registry.target) audio.cue('empty');
   }, { capture: true, signal: sig });
@@ -1170,16 +1192,6 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     box.textContent = `${current.def.text}${progress}`;
   }
 
-  quests.onChange((event) => {
-    refreshQuestUi();
-    refreshQuestMini();
-    ensureSfx().play('toggle');
-    if (event.type === 'step-done') {
-      const step = quests.get(event.quest)?.steps.find((st) => st.def.id === event.step);
-      if (step) notify(`任务完成：${step.def.text}`, 'good');
-    }
-    if (event.type === 'quest-done') notify('本层任务全部完成', 'good');
-  });
   refreshQuestUi();
   refreshQuestMini();
   refreshHotbar();
@@ -1320,6 +1332,17 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     refreshTorch();
   }
 
+  quests.onChange((event) => {
+    refreshQuestUi();
+    refreshQuestMini();
+    if (event.type === 'step-done' || (event.type === 'progress' && event.progress < event.need)) ensureSfx().play('toggle');
+    if (event.type === 'step-done') {
+      const step = quests.get(event.quest)?.steps.find((st) => st.def.id === event.step);
+      if (step) notify(`任务完成：${step.def.text}`, 'good');
+    }
+    if (event.type === 'quest-done') notify('本层任务全部完成', 'good');
+  });
+
   /** 把当前状态写回存档 */
   // 只统计实际模拟时间，不包含加载、设置、后台挂起。
   let savedThrough = 0;
@@ -1404,8 +1427,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   }
 
   function finishLevel(): void {
-    signals.escapedLevel = true;
-    tickAchievements(1);
+    unlock('first-escape');
     // 累加本层用时后按整次运行结算
     const levelElapsedMs = worldAge * 1000;
     const seconds = Math.floor((runStats.elapsedMs + levelElapsedMs) / 1000);
@@ -1464,27 +1486,10 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     if (paused || currentScreen !== 'none' || map.id === 'level-0') amb.stopWind();
     else amb.startWind(map.style);
   };
-  if (map.id === 'level-0') {
-    playLevelZeroMusic();
-  } else {
-    stopLevelMusic();
-  }
-  void audio.start().catch((error: unknown) => {
-    console.warn('音频启动失败，本次静音运行。', error);
-  });
-
-  // 进场显示选中关卡，随后淡出。
-  const levelCard = document.getElementById('levelCard');
-  if (levelCard) {
-    levelCard.querySelector('.level-num')!.textContent = map.code.replace('LEVEL ', '');
-    levelCard.querySelector('.level-name')!.textContent = map.name;
-    levelCard.classList.remove('hidden');
-    later(() => levelCard.classList.add('show'), 0);
-    later(() => {
-      levelCard.classList.remove('show');
-      later(() => levelCard.classList.add('hidden'), 900);
-    }, 1500);
-  }
+  // Prepare the music player without playing underneath the loading screen.
+  if (map.id === 'level-0') prepareLevelZeroMusic();
+  else stopLevelMusic();
+  pauseGameAudio(true);
 
   applyDebugUi();
   refreshStamina();
@@ -1614,7 +1619,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       if (transition.entering) {
         activeHideSpot = transition.spot;
         hideBlend = 1;
-        signals.hidInNiche = true;
+        unlock('first-hide');
         notify('按住屏幕左右拖动可以探头观察', 'info');
       } else {
         hideCooldowns.set(transition.spot.id, 20);
@@ -1733,13 +1738,14 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
       input.reset();
       flyLift = 0;
       pauseGameAudio?.(true);
-      if (dying === 0 && !cleared) writeCurrentSave();
+      if (sessionReady && dying === 0 && !cleared) writeCurrentSave();
       if (raf) cancelAnimationFrame(raf);
       hudElapsed = 0; hudFrames = 0;
       raf = 0;
     } else if (raf === 0 && sessionReady && !sig.aborted) {
       pauseGameAudio?.(currentScreen !== 'none' && currentScreen !== 'cutscene');
       last = performance.now();
+      nextRender = 0;
       raf = requestAnimationFrame(loop);
     }
   }
@@ -2010,11 +2016,6 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
 
         let speed = result.speed;
         if (hiding && player.chocolate) player.chocolate = Math.max(0, player.chocolate - dt);
-        // 成就：累计水平位移
-        signals.travelled += Math.hypot(player.x - before.x, player.z - before.z);
-        const inPocket = pocketAt(pockets, player);
-        attackedThisFrame = false;
-        tickHeart(dt);
 
         // 躲进洞里：体力快速回复，同时启动「脱身」计时
         if (hiding) {
@@ -2036,6 +2037,14 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
             player.vx = player.vz = player.actualSpeed = speed = 0;
             break;
           }
+        }
+        const inPocket = pocketAt(pockets, player);
+        attackedThisFrame = false;
+        tickHeart(dt);
+        // 成就：累计水平位移
+        if (!unlockedAchievements.has('first-step') && !godMode && !hiding) {
+          achievementTravelled += Math.hypot(player.x - before.x, player.z - before.z);
+          if (achievementTravelled >= FIRST_STEP_METERS) unlock('first-step');
         }
         // 蹲着几乎没声，跑动最响
         const loudness = hiding ? 0 : player.crouching
@@ -2060,7 +2069,11 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         const sanityLost = sanity === 0;
         zeroElapsed = sanityLost ? zeroElapsed + delta : 0;
 
-        if (zeroElapsed >= SANITY_COUNTDOWN) beginDeath('sanity');
+        if (zeroElapsed >= SANITY_COUNTDOWN) {
+          beginDeath('sanity');
+          raf = requestAnimationFrame(loop);
+          return;
+        }
         const spot = activeHideSpot ?? hideTransition?.spot;
         if (spot) { lastHideExit = { x: spot.entryX, z: spot.entryZ }; lastHideUntil = worldAge + 22; }
         const protectedExit = worldAge <= lastHideUntil ? lastHideExit : undefined;
@@ -2096,7 +2109,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           // 上帝模式：抓取判定整条跳过。否则站在地面上开上帝模式照样被抓死
           // （之前只有飞高 >2.5m 才免疫，等于「上帝模式」在平地没用）。
           behaviour.observe(active === secondEntity ? `${active.kind}-2` : active.kind, active.mode, worldAge, Math.hypot(active.x - player.x, active.z - player.z));
-          if (active.mode === 'chase') signals.chasedByEntity = true;
+          if (active.mode === 'chase' || event.grabbed) unlock('first-scare');
           if (event.grabbed && !nightmareOnStage && !cleared && !godMode && dying === 0) {
             attackedThisFrame = true;
             const outcome = rescue.onAttack();
@@ -2122,11 +2135,9 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         if (rescue.onHeartRate(heartRate, !attackedThisFrame && !godMode && !cleared && !inPocket && !hiding && !sanityLost && !nightmareOnStage)) {
           player.stamina = Math.max(player.stamina, WILL_STAMINA_FLOOR);
           player.exhausted = false;
-          signals.survivalWill = true;
           unlock('last-stand'); // Preserve the old achievement ID and existing unlocks.
           showRescueText('我还不能在这里倒下');
         }
-        tickAchievements(dt);
         // 最近实体与追逐混合度：单次遍历算出，距离只开方一次。
         let visibleEntity: EntityState | undefined;
         let nearestSq = Infinity;
@@ -2184,11 +2195,13 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
               (hideCooldowns.get(spot.id) ?? 0) <= 0 && countWalls(activeGrid, player.x, player.z, spot.entryX, spot.entryZ) === 0);
           hideBtn.classList.toggle('hidden', !usableSpot);
         }
-        interactTick += 1;
-        if (interactTick % 2 === 0) {
-          const target = registry.update(activeGrid, player.x, player.z, yaw, dt * 2);
-          currentTarget = target;
+        interactElapsed += dt;
+        if (interactElapsed >= 1 / 60) {
+          const target = registry.update(activeGrid, player.x, player.z, yaw, interactElapsed);
+          interactElapsed = 0;
+          currentTarget = hiding ? null : target;
         }
+        if (hiding) currentTarget = null;
         if (interactBtn) {
           const label = currentTarget?.label ?? '交互';
           if (label !== lastInteractLabel) {
@@ -2235,7 +2248,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
         nightmareStatus = presence && apparition?.watching
           ? `梦魇 · 注视 ${Math.floor(presence.gazeSeconds)}/${NIGHTMARE_GAZE_SECONDS} 秒 · 别靠近` : '';
         world.setNightmare(presence);
-        if (apparition?.banished) signals.banishedNightmare = true;
+        if (apparition?.banished) unlock('nightmare-banished');
         if (!inPocket && apparition?.killed) beginDeath('nightmare');
         hitFlash = Math.max(0, hitFlash - dt * 1.6);
         // 殊死一搏期间画面边缘泛红；被硬扛那一下更强
@@ -2306,7 +2319,6 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
           bacteriaChase,
           powered,
           movement: player.mode,
-          surface: surfaceAt(map.style, player.x, player.z),
           exhausted: player.exhausted,
           hidden: hiding,
           listener: { x: player.x, y: 1.62 + hideBlend * (NICHE_EYE_HEIGHT - 1.62), z: player.z, yaw, pitch },
@@ -2360,8 +2372,7 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
     else amb.stopWind();
     void audio.start().catch(() => {});
   };
-  canvas.addEventListener('pointerdown', wakeAudio, { signal: sig });
-  window.addEventListener('pointerdown', wakeAudio, { signal: sig });
+  window.addEventListener('pointerdown', wakeAudio, { capture: true, signal: sig });
   // 资源就绪后等待最低展示时长，绝不跳过真实加载。
   await warmUpScene(sig, loadingMode, loadingStarted);
   if (sig.aborted) return;
@@ -2369,6 +2380,19 @@ async function beginSession(slot: SaveSlot | null, continuingRun: boolean, sessi
   sessionReady = true;
   if (slot && seed !== slot.snapshot.seed && !writeCurrentSave()) notify('新地图种子尚未保存，请检查存储空间', 'warn');
   showScreen('none');
+  // 进场显示选中关卡，随后淡出。
+  const levelCard = document.getElementById('levelCard');
+  if (levelCard) {
+    levelCard.querySelector('.level-num')!.textContent = map.code.replace('LEVEL ', '');
+    levelCard.querySelector('.level-name')!.textContent = map.name;
+    levelCard.classList.remove('hidden');
+    later(() => levelCard.classList.add('show'), 0);
+    later(() => {
+      levelCard.classList.remove('show');
+      later(() => levelCard.classList.add('hidden'), 900);
+    }, 1500);
+  }
+
   resize();
   last = performance.now();
   if (!document.hidden && !raf) raf = requestAnimationFrame(loop);
@@ -2826,6 +2850,8 @@ function showScreen(id: ScreenName): void {
   hud.classList.toggle('hidden', id !== 'none' || !running);
   currentScreen = id;
   pauseGameAudio?.(document.hidden || (id !== 'none' && id !== 'cutscene'));
+  syncAchievementVisibility();
+  if (id === 'settings') renderAchievementProgress();
   if (id === 'none') applyGameLayout();
 }
 
@@ -3068,11 +3094,12 @@ function startMenuScene(): void {
   let last = performance.now();
 
   const loop = (now: number): void => {
-    menuRaf = requestAnimationFrame(loop);
-    if (!menuScene) return;
+    if (!menuScene) { menuRaf = 0; return; }
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
-    if (dt > 0) menuScene.render(dt);
+    try { if (dt > 0 && !document.hidden && currentScreen === 'menu') menuScene.render(dt); }
+    catch (error) { logError('menu-render', error); stopMenuScene(); return; }
+    menuRaf = requestAnimationFrame(loop);
   };
   menuRaf = requestAnimationFrame(loop);
 }
@@ -3101,7 +3128,7 @@ function playMenuMusic(): void {
   player.play();
 }
 
-function playLevelZeroMusic(): void {
+function prepareLevelZeroMusic(): void {
   // 先硬停止菜单曲，再启动 Level 0；不依赖淡出时序，避免两首 BGM 重叠。
   music?.setActive(false);
   music?.halt();
@@ -3110,7 +3137,6 @@ function playLevelZeroMusic(): void {
   }
   levelMusic.setActive(true);
   levelMusic.setVolume(settings.musicVolume * settings.volume);
-  levelMusic.play();
 }
 
 function stopLevelMusic(): void {
@@ -3821,6 +3847,7 @@ function bootstrap(): void {
 }
 
 installGlobalErrorHook();
+document.addEventListener('visibilitychange', syncAchievementVisibility);
 
 try {
   const initSteps: Array<[string, () => void]> = [
@@ -3853,47 +3880,17 @@ try {
     else closeOverlay();
   });
   // 主题音乐不在这里起 —— 等启动视频播完再放
-  void playStartupThenMenu();
+  playStartupThenMenu();
 } catch (error) {
   showError('地图生成失败', error);
   // 初始化失败也要把启动覆盖层收掉，否则它盖在最上面，用户点不动任何东西
-  void playStartupThenMenu();
+  playStartupThenMenu();
 }
 
-/**
- * 启动过渡：先播「佩戴耳机」提示（视频本身无音轨，可自动播放），
- * 播完淡出，再进主菜单并起主题音乐。
- */
-async function playStartupThenMenu(): Promise<void> {
-  const layer = document.getElementById('startup');
-  const video = document.getElementById('startupVideo') as HTMLVideoElement | null;
-  let done = false;
-  let watchdog = 0;
-  const finish = (): void => {
-    if (done) return;
-    done = true;
-    window.clearTimeout(watchdog);
-    layer?.removeEventListener('pointerdown', finish);
-    video?.removeEventListener('ended', finish);
-    video?.removeEventListener('error', finish);
-    video?.pause();
-    if (layer) {
-      layer.classList.add('is-out');
-      window.setTimeout(() => {
-        layer.classList.add('hidden');
-        // 彻底从布局里移除，避免残留节点拦截指针
-        layer.remove();
-      }, 460);
-    }
+/** 启动提示使用内嵌原画面，不依赖视频解码、网络或 WebView 播放策略。 */
+function playStartupThenMenu(): void {
+  playStartup(document.getElementById('startup'), () => {
+    syncAchievementVisibility();
     if (!running) { try { playMenuMusic(); } catch (error) { logError('startup-music', error); } }
-  };
-  if (!layer || !video) { finish(); return; }
-  // 兜底：视频加载失败、解码不了、或者被策略挂起时，最多等 4 秒就放行。
-  // 没有这个看门狗，覆盖层会一直盖在界面上，用户点不动任何东西。
-  watchdog = window.setTimeout(finish, 4000);
-  // 点任意位置也能跳过
-  layer.addEventListener('pointerdown', finish, { once: true });
-  video.addEventListener('ended', finish, { once: true });
-  video.addEventListener('error', finish, { once: true });
-  try { void video.play().catch(finish); } catch { finish(); }
+  });
 }

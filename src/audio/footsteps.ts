@@ -1,5 +1,4 @@
 import { holdAudioParam } from './automation';
-import type { Surface } from '../logic/exploration';
 import type { MoveMode } from '../logic/player';
 
 const STEP_SOURCES = [1, 2, 3, 4].map((index) => `${import.meta.env.BASE_URL}audio/step/carpet-${index}.ogg`);
@@ -40,6 +39,7 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
   const samples: Sample[] = [];
   let nextSample = 0;
   let active: ActiveStep | null = null;
+  let disposed = false;
   let gait: Gait | null = null;
   let distance = 0;
 
@@ -68,10 +68,10 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
     source.stop(end);
   }
 
-  function play(kind: Gait, speed: number, surface: Surface): void {
+  function play(kind: Gait, speed: number): void {
     release();
     const spec = GAITS[kind];
-    const sample = surface === 'carpet' && samples.length ? samples[nextSample++ % samples.length] : undefined;
+    const sample = samples.length ? samples[nextSample++ % samples.length] : undefined;
     const source = ctx.createBufferSource();
     source.buffer = sample?.buffer ?? noise;
     const offset = sample?.offset ?? Math.random() * Math.max(0, noise.duration - spec.duration);
@@ -90,12 +90,13 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
     else {
       filterNode = ctx.createBiquadFilter();
       filterNode.type = 'bandpass';
-      filterNode.frequency.value = { carpet: 340, concrete: 720, metal: 1800, water: 1250 }[surface];
-      filterNode.Q.value = surface === 'metal' ? 4 : surface === 'water' ? .7 : 1.2;
+      filterNode.frequency.value = 340;
+      filterNode.Q.value = 1.2;
       source.connect(filterNode).connect(gain);
     }
     gain.connect(output);
     source.onended = () => {
+      if (active?.source === source) active = null;
       source.disconnect();
       filterNode?.disconnect();
       gain.disconnect();
@@ -111,7 +112,8 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
   }
 
   return {
-    update(dt: number, speed: number, mode: MoveMode, surface: Surface = 'carpet') {
+    update(dt: number, speed: number, mode: MoveMode) {
+      if (disposed || !Number.isFinite(dt) || dt <= 0 || !Number.isFinite(speed)) return;
       if (mode === 'idle' || speed <= 0.32) {
         if (gait !== null) reset();
         return;
@@ -122,18 +124,20 @@ export function createFootsteps(ctx: AudioContext, output: AudioNode, noise: Aud
         gait = next;
         distance = 0;
         if (wasRunning) release();
-        else play(next, speed, surface);
+        else play(next, speed);
         return;
       }
       const stride = GAITS[next].stride;
       distance += speed * dt;
       if (distance >= stride) {
         distance %= stride;
-        play(next, speed, surface);
+        play(next, speed);
       }
     },
     reset,
     dispose() {
+      if (disposed) return;
+      disposed = true;
       reset();
       loading.abort();
     },
